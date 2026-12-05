@@ -12,6 +12,7 @@ Koinographa is an Electron application, built with electron-vite and packaged wi
 
 ```bash
 npm ci                 # install the dependencies
+node node_modules/electron/install.js   # unpack Electron's runtime (Electron 43 has no install script)
 npm run dev            # start the app with live reload
 npm run build          # bundle the app into out/
 npm run build:dist     # bundle, then package installers into dist/
