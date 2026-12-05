@@ -79,13 +79,30 @@ export async function isStraySidecar(path) {
   return (await exists(sidecar)) && !(await exists(drawing))
 }
 
-// A side-car's text: its type and version, then the board's state.
-export const sidecarText = (state = {}) => JSON.stringify({ type: SIDECAR_TYPE, version: SIDECAR_VERSION, ...state }, null, 2) + '\n'
+// A side-car's text: its type and version, then the board's state. `extra`
+// holds the keys this version does not know, read from the side-car and kept.
+export const sidecarText = (state = {}, extra = {}) => JSON.stringify({ ...extra, type: SIDECAR_TYPE, version: SIDECAR_VERSION, ...state }, null, 2) + '\n'
 
+// A file is written whole or not at all: to a hidden temporary file beside
+// it, then renamed over it.
+const tempName = (path) => join(dirname(path), `.${basename(path)}.${process.pid}.tmp`)
 export async function writeAtomic(path, data) {
-  const tmp = `${path}.${process.pid}.tmp`
-  await writeFile(tmp, data, typeof data === 'string' ? 'utf8' : undefined)
-  await rename(tmp, path)
+  const tmp = tempName(path)
+  try {
+    await writeFile(tmp, data, typeof data === 'string' ? 'utf8' : undefined)
+    await rename(tmp, path)
+  } catch (err) {
+    await unlink(tmp).catch(() => {})
+    throw err
+  }
+}
+
+// Removes the temporary files a write of this board's files left behind (a
+// crash in the instant between writing and renaming).
+export async function removeLeftovers(path) {
+  const { drawing, sidecar, dir } = pairOf(path)
+  const mine = new RegExp(`^\\.(${[basename(drawing), basename(sidecar)].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\.\\d+\\.tmp$`)
+  for (const n of await readdir(dir).catch(() => [])) if (mine.test(n)) await unlink(join(dir, n)).catch(() => {})
 }
 
 // Reads a drawing; throws, with the reason, if it is not an Excalidraw file.
@@ -102,22 +119,27 @@ export async function readDrawing(path) {
 }
 
 // Reads a side-car. A missing one is an empty one (raw is null); one that
-// cannot be read is reported, so that it is never overwritten unseen.
+// cannot be read, or that a later version of Koinographa or another tool
+// wrote, is reported, so that it is never overwritten unseen. `text` is what
+// was read, so that a change on disk can be told.
 export async function readSidecar(path) {
   let text
   try {
     text = await readFile(path, 'utf8')
   } catch (err) {
-    if (err.code === 'ENOENT') return { raw: null, problem: null, present: false }
-    return { raw: null, problem: err.message, present: true }
+    if (err.code === 'ENOENT') return { raw: null, problem: null, present: false, text: null }
+    return { raw: null, problem: err.message, present: true, text: null }
   }
+  let raw
   try {
-    const raw = JSON.parse(text)
+    raw = JSON.parse(text)
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('it is not a JSON object')
-    return { raw, problem: null, present: true }
   } catch (err) {
-    return { raw: null, problem: err.message, present: true }
+    return { raw: null, problem: err.message, present: true, text }
   }
+  if (raw.type !== undefined && raw.type !== SIDECAR_TYPE) return { raw: null, problem: `its type is "${raw.type}", not "${SIDECAR_TYPE}"`, present: true, text }
+  if (typeof raw.version === 'number' && raw.version > SIDECAR_VERSION) return { raw: null, problem: `it is version ${raw.version}, written by a later Koinographa than this one (version ${SIDECAR_VERSION})`, present: true, text }
+  return { raw, problem: null, present: true, text }
 }
 
 // The folder of a board's derived files: named for the board, and made unique
@@ -148,14 +170,23 @@ export async function listDrafts() {
   return names.filter((n) => n.endsWith(DRAWING)).map((n) => join(draftsDir(), n))
 }
 
-async function moveFile(from, to) {
+const FS = { rename, copyFile, unlink }
+
+// Moves one file. To another volume it is copied, then the original removed;
+// if either step fails, the copy is removed and the original stays.
+export async function moveFile(from, to, fs = FS) {
   try {
-    await rename(from, to)
+    await fs.rename(from, to)
+    return
   } catch (err) {
-    // Another volume: copied, then the original removed.
     if (err.code !== 'EXDEV') throw err
-    await copyFile(from, to)
-    await unlink(from)
+  }
+  try {
+    await fs.copyFile(from, to)
+    await fs.unlink(from)
+  } catch (err) {
+    await fs.unlink(to).catch(() => {})
+    throw err
   }
 }
 
@@ -175,7 +206,7 @@ export async function occupant(target, { from = null } = {}) {
 // the person agreed. A board with no side-car is given `emptySidecar` (an
 // empty one unless named) at the target, so that it never takes up a side-car
 // that is not its own.
-export async function movePair(from, to, { replaceStray = false, emptySidecar = sidecarText() } = {}) {
+export async function movePair(from, to, { replaceStray = false, emptySidecar = sidecarText(), fs = FS } = {}) {
   const a = pairOf(from)
   const b = pairOf(to)
   if (a.drawing === b.drawing) return
@@ -184,15 +215,29 @@ export async function movePair(from, to, { replaceStray = false, emptySidecar = 
   if (there === 'stray' && !replaceStray) throw refusal('STRAY', `${b.name}${SIDECAR} is in ${b.dir} without a drawing beside it.`)
   await mkdir(b.dir, { recursive: true })
   const hadSidecar = await exists(a.sidecar)
-  await moveFile(a.drawing, b.drawing)
+  await moveFile(a.drawing, b.drawing, fs)
   try {
-    if (hadSidecar) await moveFile(a.sidecar, b.sidecar)
+    if (hadSidecar) await moveFile(a.sidecar, b.sidecar, fs)
     else await writeAtomic(b.sidecar, emptySidecar)
   } catch (err) {
-    // The drawing goes back, so that the pair is never split.
-    await moveFile(b.drawing, a.drawing).catch(() => {})
+    // The drawing goes back, so that the pair is never split; if it cannot,
+    // the person is told where each file is.
+    try {
+      await moveFile(b.drawing, a.drawing, fs)
+    } catch (back) {
+      throw Object.assign(new Error(`The side-car could not be moved (${err.message}), and the drawing could not be put back (${back.message}): the drawing is now ${b.drawing}, and the side-car is still ${a.sidecar}.`, { cause: err }), { code: 'SPLIT' })
+    }
     throw err
   }
+}
+
+// Where Save As writes: the chosen path, with the drawing's extension added
+// when it lacks one. The save dialog asked about replacing a file only under
+// the name chosen, so a board found under the name with the extension added
+// must be asked about again.
+export function saveAsTarget(chosen) {
+  const appended = !String(chosen).endsWith(DRAWING)
+  return { target: pairOf(appended ? `${chosen}${DRAWING}` : chosen).drawing, appended }
 }
 
 // Removes a board's two files (a draft, once it has been saved elsewhere).

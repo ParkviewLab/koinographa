@@ -4,7 +4,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtemp, rm, readFile, writeFile, readdir, mkdir, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pairOf, drawingFor, isStraySidecar, movePair, occupant, derivedDir, nextDraft, listDrafts, isDraft, cleanName, readSidecar, removePair, draftsDir } from '../src/main/files.js'
+import { pairOf, drawingFor, isStraySidecar, movePair, moveFile, occupant, derivedDir, nextDraft, listDrafts, isDraft, cleanName, readSidecar, removePair, draftsDir, saveAsTarget, writeAtomic, removeLeftovers, sidecarText } from '../src/main/files.js'
+import { rename as realRename, copyFile as realCopy, unlink as realUnlink } from 'node:fs/promises'
 import { openBoard, drawingText, cleanState } from '../src/main/board.js'
 import { loadSettings, noteRecent } from '../src/main/settings.js'
 
@@ -68,9 +69,29 @@ describe('a board’s two files', () => {
   })
 
   it('a missing side-car is an empty one, and an unreadable one is reported', async () => {
-    expect(await readSidecar(join(folder, 'None.board.json'))).toEqual({ raw: null, problem: null, present: false })
+    expect(await readSidecar(join(folder, 'None.board.json'))).toEqual({ raw: null, problem: null, present: false, text: null })
     await writeFile(join(folder, 'Bad.board.json'), '[1, 2]')
     expect((await readSidecar(join(folder, 'Bad.board.json'))).problem).toMatch(/not a JSON object/)
+  })
+
+  it('a side-car of a later version, or of another type, is reported and never taken', async () => {
+    await writeFile(join(folder, 'Later.board.json'), JSON.stringify({ type: 'koinographa-board', version: 2, questions: [] }))
+    expect((await readSidecar(join(folder, 'Later.board.json'))).problem).toMatch(/version 2, written by a later Koinographa/)
+    await writeFile(join(folder, 'Other.board.json'), JSON.stringify({ type: 'something-else', version: 1 }))
+    expect((await readSidecar(join(folder, 'Other.board.json'))).problem).toMatch(/its type is "something-else"/)
+    // One written by hand, with neither, is taken.
+    await writeFile(join(folder, 'Hand.board.json'), JSON.stringify({ questions: [] }))
+    expect((await readSidecar(join(folder, 'Hand.board.json'))).problem).toBeNull()
+  })
+
+  it('are written through a hidden temporary file, and one left behind is removed when the board opens', async () => {
+    await writeAtomic(join(folder, 'Plan.excalidraw'), '{}')
+    expect(await ls(folder)).toEqual(['Plan.excalidraw'])
+    await writeFile(join(folder, '.Plan.excalidraw.123.tmp'), 'half')
+    await writeFile(join(folder, '.Plan.board.json.456.tmp'), 'half')
+    await writeFile(join(folder, '.Other.excalidraw.1.tmp'), 'not this board’s')
+    await removeLeftovers(join(folder, 'Plan.excalidraw'))
+    expect(await ls(folder)).toEqual(['.Other.excalidraw.1.tmp', 'Plan.excalidraw'])
   })
 })
 
@@ -116,6 +137,29 @@ describe('save as', () => {
   })
 })
 
+describe('save as, by name', () => {
+  it('adds the drawing’s extension, and says so, since the dialog asked only under the name chosen', () => {
+    expect(saveAsTarget(join(folder, 'Plan'))).toEqual({ target: join(folder, 'Plan.excalidraw'), appended: true })
+    expect(saveAsTarget(join(folder, 'Plan.excalidraw'))).toEqual({ target: join(folder, 'Plan.excalidraw'), appended: false })
+  })
+
+  it('carries a draft’s side-car that cannot be read, never replacing it', async () => {
+    const draft = await nextDraft()
+    await mkdir(draftsDir(), { recursive: true })
+    await writeFile(draft, drawingText({ elements: rect('a', 'Draft') }))
+    await writeFile(pairOf(draft).sidecar, '{ broken')
+    const b = openBoard(draft)
+    expect((await b.load()).problem).toMatch(/could not be read/)
+    await b.saveAs(join(folder, 'Kept.excalidraw'))
+    expect(await readFile(join(folder, 'Kept.board.json'), 'utf8')).toBe('{ broken')
+    // The draft's own is untouched until the draft is removed, and is still not written over.
+    expect(await readFile(pairOf(draft).sidecar, 'utf8')).toBe('{ broken')
+    await b.setState({ review: true })
+    expect(await readFile(join(folder, 'Kept.board.json'), 'utf8')).toBe('{ broken')
+    b.close()
+  })
+})
+
 describe('rename and move', () => {
   it('rename moves both files', async () => {
     const b = await makeBoard('Plan')
@@ -156,6 +200,52 @@ describe('rename and move', () => {
     await movePair(join(folder, 'Bare.excalidraw'), join(folder, 'Target.excalidraw'), { replaceStray: true })
     expect(await ls(folder)).toEqual(['Target.board.json', 'Target.excalidraw'])
     expect(cleanState(JSON.parse(await readFile(join(folder, 'Target.board.json'), 'utf8')))).toEqual(cleanState(null))
+    expect(await readFile(join(folder, 'Target.board.json'), 'utf8')).toBe(sidecarText())
+  })
+
+  it('puts the drawing back when its side-car cannot follow', async () => {
+    const b = await makeBoard('Plan')
+    b.close()
+    const fs = { rename: (from, to) => (from.endsWith('.board.json') ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' })) : realRename(from, to)), copyFile: realCopy, unlink: realUnlink }
+    await expect(movePair(join(folder, 'Plan.excalidraw'), join(folder, 'Moved.excalidraw'), { fs })).rejects.toThrow('busy')
+    expect(await ls(folder)).toEqual(['Plan.board.json', 'Plan.excalidraw'])
+  })
+
+  it('reports where each file is when the drawing cannot be put back', async () => {
+    const b = await makeBoard('Plan')
+    b.close()
+    let moves = 0
+    const fs = { rename: (from, to) => (++moves === 1 ? realRename(from, to) : Promise.reject(Object.assign(new Error('denied'), { code: 'EACCES' }))), copyFile: realCopy, unlink: realUnlink }
+    const err = await movePair(join(folder, 'Plan.excalidraw'), join(folder, 'Moved.excalidraw'), { fs }).catch((e) => e)
+    expect(err.code).toBe('SPLIT')
+    expect(err.message).toContain(join(folder, 'Moved.excalidraw'))
+    expect(err.message).toContain(join(folder, 'Plan.board.json'))
+  })
+
+  it('moves to another volume by copying, and leaves no partial copy when that fails', async () => {
+    const b = await makeBoard('Plan')
+    b.close()
+    const exdev = () => Promise.reject(Object.assign(new Error('cross-device'), { code: 'EXDEV' }))
+    const other = join(dir, 'volume')
+    await movePair(join(folder, 'Plan.excalidraw'), join(other, 'Plan.excalidraw'), { fs: { rename: exdev, copyFile: realCopy, unlink: realUnlink } })
+    expect(await readdir(folder)).toEqual([])
+    expect(await ls(other)).toEqual(['Plan.board.json', 'Plan.excalidraw'])
+    // The original cannot be removed after the copy: the copy goes, the original stays.
+    const stuck = { rename: exdev, copyFile: realCopy, unlink: (p) => (p.startsWith(other) ? Promise.reject(new Error('read-only')) : realUnlink(p)) }
+    await expect(moveFile(join(other, 'Plan.excalidraw'), join(folder, 'Plan.excalidraw'), stuck)).rejects.toThrow('read-only')
+    expect(await readdir(folder)).toEqual([])
+    expect(await ls(other)).toEqual(['Plan.board.json', 'Plan.excalidraw'])
+  })
+
+  it('reports a move that succeeded but whose derived files could not be made', async () => {
+    const b = await makeBoard('Plan')
+    // Koinographa's folder cannot be written: a file stands where it should be.
+    process.env.KOINOGRAPHA_HOME = join(dir, 'not-a-folder')
+    await writeFile(join(dir, 'not-a-folder'), '')
+    const r = await b.moveTo(join(folder, 'Moved.excalidraw'))
+    expect(r.warning).toMatch(/in its new place, but its derived files could not be made/)
+    expect(await ls(folder)).toEqual(['Moved.board.json', 'Moved.excalidraw'])
+    b.close()
   })
 
   it('moves a new board that was never written by writing it there', async () => {

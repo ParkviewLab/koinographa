@@ -4,7 +4,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtemp, rm, readFile, writeFile, readdir, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { rendition, mergeElements, openBoard, cleanState, noteTarget, drawingText, boardPaths, GROUND } from '../src/main/board.js'
+import { rendition, mergeElements, openBoard, cleanState, noteTarget, drawingText, boardPaths, extraKeys, GROUND } from '../src/main/board.js'
+import { sceneSignature } from '../src/renderer/src/look.js'
 
 const shape = (id, type, text, extra = {}) => [
   { id, type, x: 10, y: 20, width: 180, height: 80, version: 1, boundElements: [{ id: `${id}-t`, type: 'text' }], ...extra },
@@ -72,7 +73,16 @@ describe('the side-car’s state', () => {
   })
   it('keeps a pinned note and the person’s answer', () => {
     const s = cleanState({ notes: [{ id: 'n1', shape: 'a', text: 'Assumed:  by date', status: 'corrected', reply: 'by name', answeredAt: 'T' }, { id: 'n2', on: { panel: 'plan' } }] })
-    expect(s.notes).toEqual([{ id: 'n1', shape: 'a', text: 'Assumed: by date', at: null, status: 'corrected', reply: 'by name', answeredAt: 'T' }])
+    // The text is kept as written; the rendition shows it on one line.
+    expect(s.notes).toEqual([{ id: 'n1', shape: 'a', text: 'Assumed:  by date', at: null, status: 'corrected', reply: 'by name', answeredAt: 'T' }])
+  })
+  it('shortens and drops nothing it can read, however much there is', () => {
+    const long = 'x'.repeat(10000)
+    const s = cleanState({ questions: Array.from({ length: 500 }, (_, i) => ({ id: `q${i}`, exchange: 'x', text: long, status: 'open' })), notes: Array.from({ length: 300 }, (_, i) => ({ id: `n${i}`, shape: 'a', text: long })) })
+    expect(s.questions).toHaveLength(500)
+    expect(s.notes).toHaveLength(300)
+    expect(s.questions[0].text).toBe(long)
+    expect(s.notes[0].text).toBe(long)
   })
   it('holds only the questions, the notes, Editing and Review', () => {
     const empty = { editing: false, review: false, reviewAt: null, questions: [], notes: [] }
@@ -94,6 +104,22 @@ describe('the drawing', () => {
     expect(data.version).toBe(2)
     expect(data.appState).toEqual({ viewBackgroundColor: GROUND })
     expect(Object.keys(data.files)).toEqual(['f1'])
+  })
+})
+
+describe('telling a saved scene from an unsaved one', () => {
+  it('sees a deletion that leaves the sum of versions as it was', () => {
+    const a = { id: 'a', type: 'rectangle', version: 2 }
+    const b = { id: 'b', type: 'rectangle', version: 1 }
+    // b deleted elsewhere, a edited once: the versions sum to three either way.
+    const before = sceneSignature([a, b])
+    const after = sceneSignature([{ ...a, version: 1, x: 5 }, { ...b, version: 2, isDeleted: true }])
+    expect(after).not.toBe(before)
+    expect(sceneSignature([a, b])).toBe(before)
+  })
+  it('sees an image’s data arrive', () => {
+    const img = { id: 'i', type: 'image', fileId: 'f', version: 1 }
+    expect(sceneSignature([img], {})).not.toBe(sceneSignature([img], { f: { dataURL: 'data:image/png;base64,AA==' } }))
   })
 })
 
@@ -211,19 +237,118 @@ describe('a board on disk', () => {
     b.close()
   })
 
-  it('passes on an edit made to the drawing outside the app, but not its own saves', async () => {
+  it('reports a change to the drawing on disk once, and not its own saves', async () => {
     const drawing = join(folder, 'Shared.excalidraw')
-    const got = []
-    const b = openBoard(drawing, { onExternal: (els) => got.push(els) })
+    let told = 0
+    const b = openBoard(drawing, { onExternal: () => told++ })
     await b.load()
     b.ready()
     await b.save({ elements: shape('a', 'rectangle', 'Mine') })
-    await new Promise((r) => setTimeout(r, 400))
-    expect(got).toEqual([])
+    await b.check()
+    expect(told).toBe(0)
     await writeFile(drawing, drawingText({ elements: [...shape('a', 'rectangle', 'Mine'), ...shape('b', 'ellipse', 'Theirs')] }))
-    await until(() => got.length > 0)
-    expect(got.at(-1).map((e) => e.id)).toContain('b')
+    await until(() => told > 0)
+    await b.check()
+    expect(told).toBe(1)
     b.close()
+  })
+
+  it('reloads the drawing from disk, elements and images, for the window to show in place of its own', async () => {
+    const drawing = join(folder, 'Reloaded.excalidraw')
+    const b = openBoard(drawing)
+    await b.load()
+    await b.save({ elements: shape('a', 'rectangle', 'Mine') })
+    const img = { id: 'pic', type: 'image', fileId: 'f1', x: 0, y: 0, width: 10, height: 10, version: 1 }
+    await writeFile(drawing, drawingText({ elements: [...shape('a', 'rectangle', 'Mine'), img], files: { f1: { id: 'f1', mimeType: 'image/png', dataURL: `data:image/png;base64,${PNG}` } } }))
+    const { scene } = await b.reload()
+    expect(scene.elements.map((e) => e.id)).toContain('pic')
+    expect(Object.keys(scene.files)).toEqual(['f1'])
+    expect(await readFile(b.paths.rendition, 'utf8')).toContain(join(b.paths.files, 'f1.png'))
+    // Saved again without the image's data in the window's files, the data is kept.
+    await b.save({ elements: scene.elements, files: {} })
+    expect(Object.keys(JSON.parse(await readFile(drawing, 'utf8')).files)).toEqual(['f1'])
+    b.close()
+  })
+
+  it('refuses to save over a drawing changed on disk, until the person chooses to', async () => {
+    const drawing = join(folder, 'Conflict.excalidraw')
+    let told = 0
+    const b = openBoard(drawing, { onExternal: () => told++ })
+    await b.load()
+    await b.save({ elements: shape('a', 'rectangle', 'Mine') })
+    const theirs = drawingText({ elements: shape('b', 'ellipse', 'Theirs') })
+    await writeFile(drawing, theirs)
+    expect(await b.save({ elements: shape('a', 'rectangle', 'Mine, edited') })).toEqual({ conflict: true })
+    expect(told).toBe(1)
+    expect(await readFile(drawing, 'utf8')).toBe(theirs)
+    // Keep mine: saved over the copy on disk.
+    expect(await b.save({ elements: shape('a', 'rectangle', 'Mine, edited') }, { force: true })).toEqual({ saved: true })
+    expect(await readFile(drawing, 'utf8')).toContain('Mine, edited')
+    // Reload from disk instead, after another change: the copy on disk is taken, and saving goes on.
+    await writeFile(drawing, theirs)
+    await b.reload()
+    expect(await b.save({ elements: shape('b', 'ellipse', 'Theirs, edited') })).toEqual({ saved: true })
+    b.close()
+  })
+
+  it('takes up a side-car changed on disk while nothing of the person’s is unsaved', async () => {
+    const drawing = join(folder, 'Side.excalidraw')
+    const states = []
+    const b = openBoard(drawing, { onState: (st) => states.push(st) })
+    await b.load()
+    await b.save({ elements: shape('a', 'rectangle', 'One') })
+    b.ready()
+    await writeFile(b.paths.sidecar, JSON.stringify({ type: 'koinographa-board', version: 1, review: true, notes: [{ id: 'n1', shape: 'a', text: 'From elsewhere' }] }))
+    await until(() => states.some((st) => st.notes.length === 1))
+    expect((await b.state()).review).toBe(true)
+    expect(await readFile(b.paths.rendition, 'utf8')).toContain('From elsewhere')
+    b.close()
+  })
+
+  it('holds the person’s change when the side-car changed on disk since it was read, until they choose', async () => {
+    const drawing = join(folder, 'Held.excalidraw')
+    const notices = []
+    const b = openBoard(drawing, { onSidecar: (n) => notices.push(n) })
+    await b.load()
+    await b.save({ elements: shape('a', 'rectangle', 'One') })
+    const theirs = JSON.stringify({ type: 'koinographa-board', version: 1, notes: [{ id: 'n1', shape: 'a', text: 'Theirs' }] })
+    await writeFile(b.paths.sidecar, theirs)
+    await b.setState({ review: true })
+    expect(notices.at(-1)).toEqual({ conflict: true, problem: null })
+    expect(await readFile(b.paths.sidecar, 'utf8')).toBe(theirs)
+    // Further changes are held too.
+    await b.setState({ editing: true })
+    expect(await readFile(b.paths.sidecar, 'utf8')).toBe(theirs)
+    // Keep mine: written over the copy on disk.
+    await b.settleSidecar('keep')
+    expect(JSON.parse(await readFile(b.paths.sidecar, 'utf8'))).toMatchObject({ review: true, notes: [] })
+    expect(notices.at(-1)).toEqual({ conflict: false, problem: null })
+    // Or reload from disk: the copy on disk is taken.
+    await writeFile(b.paths.sidecar, theirs)
+    await b.setState({ review: false })
+    const st = await b.settleSidecar('reload')
+    expect(st.notes.map((n) => n.text)).toEqual(['Theirs'])
+    expect(await readFile(b.paths.sidecar, 'utf8')).toBe(theirs)
+    b.close()
+  })
+
+  it('keeps the side-car’s keys it does not know, and never writes over a later version’s', async () => {
+    const drawing = join(folder, 'Keys.excalidraw')
+    await writeFile(drawing, drawingText({ elements: shape('a', 'rectangle', 'One') }))
+    await writeFile(join(folder, 'Keys.board.json'), JSON.stringify({ type: 'koinographa-board', version: 1, threads: [{ id: 't1' }], review: false }))
+    const b = openBoard(drawing)
+    await b.load()
+    await b.setState({ review: true })
+    expect(JSON.parse(await readFile(join(folder, 'Keys.board.json'), 'utf8'))).toMatchObject({ threads: [{ id: 't1' }], review: true, type: 'koinographa-board', version: 1 })
+    expect(extraKeys({ type: 'x', version: 1, review: true, threads: 1 })).toEqual({ threads: 1 })
+    b.close()
+    const later = JSON.stringify({ type: 'koinographa-board', version: 2, review: false })
+    await writeFile(join(folder, 'Keys.board.json'), later)
+    const again = openBoard(drawing)
+    expect((await again.load()).problem).toMatch(/later Koinographa/)
+    await again.setState({ review: true })
+    expect(await readFile(join(folder, 'Keys.board.json'), 'utf8')).toBe(later)
+    again.close()
   })
 
   it('refuses a file that is not an Excalidraw drawing', async () => {
