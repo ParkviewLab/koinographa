@@ -243,7 +243,9 @@ export function openBoard(drawingPath, { onExternal, onState } = {}) {
       await writeAtomic(out, Buffer.from(m[1], 'base64'))
     }
   }
-  // The derived files, made again from the two files.
+  // The derived files, made again from the two files. The folder is cleared
+  // each time the board opens, so it holds nothing that is not derived (files
+  // an agent writes for the board belong elsewhere).
   async function rebuild(files) {
     await rm(p.derived, { recursive: true, force: true })
     await mkdir(p.derived, { recursive: true })
