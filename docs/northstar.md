@@ -9,15 +9,15 @@ This northstar is the canonical statement of Koinographa's purpose. It is here t
 
 ## What it is
 
-Koinographa is a desktop app for boards: drawings on which a person and AI agents work together. A board is an Excalidraw drawing with a side-car file beside it, holding what a drawing cannot: the questions the person asks of a shape and the agent's answers joined to them, the agent's notes, and the signals that tell an agent the person wants it to look. The person draws and asks in the app; an agent reads and changes the same board through a small set of tools.
+Koinographa is a desktop app for boards: drawings on which a person and AI agents work together. A board is an Excalidraw drawing with a side-car file beside it, holding what a drawing cannot: the questions asked of a shape and the answers joined to them, the agent's notes, and the signals that tell an agent the person wants it to look. The person draws and asks in the app; an agent reads and changes the same board through a small set of tools.
 
 ## Why it exists
 
-Most of the exchange between a person and an agent is text in a conversation, which suits instructions and answers and suits poorly anything that has a shape: a design, a layout, the relations among parts. Pointing at a thing is easier than describing it. garnet-scoping first gave each Claude Code session a board of its own, and showed that drawing to explain, and asking a question of the exact thing it concerns, are worth having. But a board tied to one session ends with the session, cannot be shared by the several sessions that work on one design, and cannot be kept with the rest of the person's notes. Koinographa makes the board a thing of its own.
+Most of the exchange between a person and an agent is text in a conversation, which suits instructions and answers and suits poorly anything that has a shape: a design, a layout, the relations among parts. Pointing at a thing is easier than describing it. [garnet-scoping](https://github.com/ParkviewLab/garnet-scoping), the lab's app that shows what each Claude Code session is doing, first gave each session a board of its own, and showed that drawing to explain, and asking a question of the exact thing it concerns, are worth having. But a board tied to one session ends with the session, cannot be shared by the several sessions that work on one design, and cannot be kept with the rest of the person's notes. Koinographa makes the board a thing of its own.
 
 ## Intents
 
-Koinographa serves two complementary intents, presented as peers.
+Koinographa serves two complementary intents: facets of one purpose, presented as peers rather than as one primary and the other secondary, and mutually reinforcing.
 
 1. **A space made in common.** A board is where a person and agents think together by drawing: each can draw, point and ask, and each question stays joined to what it concerns until it is settled.
 
@@ -29,7 +29,7 @@ The board serves an exchange, not only a picture. A question is anchored to a sh
 
 ### 2. A board is the person's document
 
-The board's own content is two files, `Name.excalidraw` and `Name.board.json`, written where the person chooses (a vault among the places) and nowhere else; everything derived from them (the agent's text version, image copies) is kept in Koinographa's own folder and rebuilt when the board opens. The drawing stays a standard Excalidraw file, so a board is never locked into this app. What belongs to one machine (which sessions a board is attached to) is kept in that machine's settings, not in the board, so a board synced between workstations is the same board on each.
+The board's own content is two files, `Name.excalidraw` and `Name.board.json`, written where the person chooses (a notes vault is one such place) and nowhere else; everything derived from them (the agent's text version, image copies) is kept in Koinographa's own folder and rebuilt when the board opens. The drawing stays a standard Excalidraw file, so a board is never locked into this app. What belongs to one machine (which sessions a board is attached to) is kept in that machine's settings, not in the board, so a board synced between workstations is the same board on each.
 
 ### How the intents reinforce each other
 
@@ -43,9 +43,11 @@ The same axioms support both intents, from different angles.
 2. **The person's folder holds only what the person made.** No caches, renderings or machine-specific records are written beside a board.
 3. **Nothing is lost silently.** Edits from the person, from agents and from other machines are merged by element; where they cannot be, the person is told.
 4. **One convention for every agent.** An agent learns one set of tools and one set of signals, whatever board it works on and whatever client it runs in.
-5. **A small tool, not an environment.** Koinographa does boards. Other kinds of work with agents (text, rendered documents, 3D) belong in tools of their own, and the side-car is written as the first instance of a convention they can share, not as a special case.
+5. **A small tool, not an environment.** Koinographa does boards. Other kinds of work with agents (text, rendered documents, 3D) belong in tools of their own, and the side-car is designed as the first instance of a convention they can share, not as a special case.
 
 ## Guiding questions
+
+When making a decision, these are the questions to keep answering:
 
 - Does this help a person and an agent understand each other about a thing that has a shape?
 - Would the board still be whole if Koinographa were uninstalled and its files opened elsewhere?
@@ -55,7 +57,7 @@ The same axioms support both intents, from different angles.
 
 ## What Koinographa is not
 
-- **Not garnet-scoping.** It does not watch sessions or show their record; the Desk and its signals remain garnet-scoping's.
+- **Not garnet-scoping.** It does not watch sessions or show their record; the Desk, garnet-scoping's record of a session, and the signals on it (Discuss, Hold) remain garnet-scoping's.
 - **Not a text or document reviewer.** Comments on Markdown, HTML or code are other tools' work.
 - **Not tied to one agent.** Claude Code is the first client, not the only one.
 
