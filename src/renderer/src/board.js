@@ -602,7 +602,7 @@ function promptRename() {
     if (finished) return
     finished = true
     input.replaceWith(nameEl)
-    if (name && name !== place.name) kg.rename(name).then((r) => r?.error && setStatus(r.error, true))
+    if (name && name !== place.name) kg.rename(name).then((r) => r?.error && setStatus(r.error, true), (err) => setStatus(err.message, true))
   }
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') finish(input.value.trim())

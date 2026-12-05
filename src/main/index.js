@@ -251,6 +251,8 @@ function createWindow() {
       if (!w.isDestroyed()) w.close()
     })
   })
+  // The title names the board, not the page.
+  w.on('page-title-updated', (e) => e.preventDefault())
   w.on('closed', () => {
     if (win === w) win = null
   })
