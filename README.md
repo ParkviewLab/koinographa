@@ -10,7 +10,7 @@ In development; no release yet. The app opens, edits and saves boards in one win
 
 A board is two files, side by side in a folder of the person's choosing. `Name.excalidraw` is the drawing, a standard Excalidraw file in the format Excalidraw's own editor reads. `Name.board.json` is the side-car: it holds the questions and their answers, the agent's notes, Editing and Review, and nothing that belongs to one machine or one session. A drawing with no side-car opens as a board with an empty one; a side-car with no drawing beside it is not a board, and is ignored.
 
-Nothing else is written beside a board. Koinographa keeps its own files in `~/.koinographa/`:
+Nothing else is written beside a board, apart from a hidden temporary file that exists for the instant of each write (`.Name.excalidraw.<pid>.tmp`, or the same for the side-car) and is removed when the board next opens if a crash left it behind. Koinographa keeps its own files in `~/.koinographa/`:
 
 - **`boards/`** holds what is derived from each board (the text the agent reads, a copy of each image, a picture of the area each question points at), rebuilt whenever the board opens.
 - **`drafts/`** holds new boards until they are first saved to a folder.
@@ -18,7 +18,7 @@ Nothing else is written beside a board. Koinographa keeps its own files in `~/.k
 
 `KOINOGRAPHA_HOME` points the app at another folder.
 
-The File menu makes a new board, opens one (or a recent one, or a draft), saves, saves as, renames and moves. A board is saved as it changes; Save puts a new board in a folder, and Rename and Move To take both files or neither. The board code was taken from [garnet-scoping](https://github.com/ParkviewLab/garnet-scoping) at commit `44879d2` and reshaped; [`docs/decisions.md`](docs/decisions.md) records the choices made.
+The File menu makes a new board, opens one (or a recent one, or a draft), saves, saves as, renames and moves. A board is saved as it changes; Save puts a new board in a folder, and Rename and Move To take both files or neither. A board changed on disk by something else is reloaded when the window holds no unsaved edits; otherwise the window asks whether to reload it or keep its own. The board code was taken from [garnet-scoping](https://github.com/ParkviewLab/garnet-scoping) at commit `44879d2` and reshaped; [`docs/decisions.md`](docs/decisions.md) records the choices made.
 
 ## Run from source
 
