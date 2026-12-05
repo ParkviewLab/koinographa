@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtemp, rm, readFile, writeFile, readdir, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { rendition, mergeElements, openBoard, cleanState, noteTarget, drawingText, boardPaths, extraKeys, GROUND } from '../src/main/board.js'
+import { rendition, mergeElements, openBoard, cleanState, noteTarget, drawingText, boardPaths, extraKeys, unreadEntries, GROUND } from '../src/main/board.js'
 import { sceneSignature } from '../src/renderer/src/look.js'
 
 const shape = (id, type, text, extra = {}) => [
@@ -349,6 +349,23 @@ describe('a board on disk', () => {
     await again.setState({ review: true })
     expect(await readFile(join(folder, 'Keys.board.json'), 'utf8')).toBe(later)
     again.close()
+  })
+
+  it('writes back the questions and notes it cannot read, unchanged', async () => {
+    const drawing = join(folder, 'Entries.excalidraw')
+    await writeFile(drawing, drawingText({ elements: shape('a', 'rectangle', 'One') }))
+    const odd = { questions: [{ text: 'No id' }], notes: [{ id: 'n9', on: { panel: 'plan' }, text: 'Pinned elsewhere' }] }
+    await writeFile(join(folder, 'Entries.board.json'), JSON.stringify({ type: 'koinographa-board', version: 1, questions: [{ id: 'q1', exchange: 'x1', text: 'Why?' }, ...odd.questions], notes: odd.notes }))
+    const b = openBoard(drawing)
+    const { state } = await b.load()
+    expect(state.questions.map((q) => q.id)).toEqual(['q1'])
+    expect(state.notes).toEqual([])
+    expect(unreadEntries({ questions: [{ id: 'q1', exchange: 'x1' }, 'x'], notes: 3 })).toEqual({ questions: ['x'], notes: [] })
+    await b.setState({ review: true })
+    const written = JSON.parse(await readFile(join(folder, 'Entries.board.json'), 'utf8'))
+    expect(written.questions).toEqual([expect.objectContaining({ id: 'q1' }), ...odd.questions])
+    expect(written.notes).toEqual(odd.notes)
+    b.close()
   })
 
   it('refuses a file that is not an Excalidraw drawing', async () => {

@@ -44,7 +44,8 @@ const STATE_KEYS = new Set(['type', 'version', ...Object.keys(NO_STATE)])
 // The side-car's keys this version does not know, kept when it is written.
 export const extraKeys = (raw) => Object.fromEntries(Object.entries(raw ?? {}).filter(([k]) => !STATE_KEYS.has(k)))
 // Nothing read is shortened or dropped, since the side-car is written back
-// whole; only entries without the ids they are known by are left out.
+// whole; entries without the ids they are known by are left out of the
+// board's state, and kept aside (unreadEntries) to be written back unchanged.
 const str = (v) => (typeof v === 'string' ? v : null)
 // A question the person asked on the board: its text, the exchange it belongs
 // to, what its arm points at, and the agent's answer once given.
@@ -94,6 +95,11 @@ export function cleanState(raw) {
     questions: (Array.isArray(raw?.questions) ? raw.questions : []).map(cleanQuestion).filter(Boolean),
     notes: (Array.isArray(raw?.notes) ? raw.notes : []).map(cleanNote).filter(Boolean),
   }
+}
+// The questions and notes in a side-car that cleanState leaves out, as read.
+export function unreadEntries(raw) {
+  const left = (list, clean) => (Array.isArray(list) ? list.filter((x) => !clean(x)) : [])
+  return { questions: left(raw?.questions, cleanQuestion), notes: left(raw?.notes, cleanNote) }
 }
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z')
 
@@ -236,6 +242,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
   // its keys this version does not know, and a change on disk not yet settled.
   let sidecarSeen = null
   let sidecarExtra = {}
+  let sidecarUnread = { questions: [], notes: [] }
   let sidecarConflict = false
   // The drawing's text as last read or written and held by the window, its
   // hash (null while there is no drawing), and its images' data.
@@ -299,7 +306,11 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
     sidecarProblem = sc.problem ? `${basename(p.sidecar)} could not be read (${sc.problem}); it is left as it is, and the questions, notes and Review are not saved until it is repaired or removed.` : null
     state = cleanState(sc.raw)
     sidecarExtra = extraKeys(sc.raw)
+    sidecarUnread = unreadEntries(sc.raw)
   }
+  // The side-car's text: the board's state, with what was read and not
+  // understood (unknown keys, entries without ids) kept.
+  const sidecarOut = () => sidecarText({ ...state, questions: [...state.questions, ...sidecarUnread.questions], notes: [...state.notes, ...sidecarUnread.notes] }, sidecarExtra)
   const sidecarNotice = () => onSidecar?.({ conflict: sidecarConflict, problem: sidecarProblem })
 
   // Reads the board's two files. A missing drawing is a new, empty board; a
@@ -347,7 +358,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
         return false
       }
     }
-    const text = sidecarText(state, sidecarExtra)
+    const text = sidecarOut()
     await mkdir(p.dir, { recursive: true })
     await writeAtomic(p.sidecar, text)
     sidecarSeen = text
@@ -435,10 +446,16 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
     const text = lastText ?? drawingText()
     await mkdir(b.dir, { recursive: true })
     await writeAtomic(b.drawing, text)
-    if (sidecarProblem && (await exists(p.sidecar))) await copyFile(p.sidecar, b.sidecar)
-    else {
-      const side = sidecarText(state, sidecarExtra)
-      await writeAtomic(b.sidecar, side)
+    let side = null
+    try {
+      if (sidecarProblem && (await exists(p.sidecar))) await copyFile(p.sidecar, b.sidecar)
+      else await writeAtomic(b.sidecar, (side = sidecarOut()))
+    } catch (err) {
+      // Never half a pair: a drawing alone would open with an empty side-car.
+      await rm(b.drawing, { force: true }).catch(() => {})
+      throw err
+    }
+    if (side != null) {
       sidecarSeen = side
       sidecarProblem = null
       if (sidecarConflict) {
@@ -462,7 +479,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
     return run(async () => {
       const b = pairOf(target)
       if (await exists(p.drawing)) {
-        const empty = sidecarText(state, sidecarExtra)
+        const empty = sidecarOut()
         const had = await exists(p.sidecar)
         await movePair(p.drawing, b.drawing, { replaceStray, emptySidecar: empty })
         if (!had) sidecarSeen = empty

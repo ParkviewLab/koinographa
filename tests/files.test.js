@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtemp, rm, readFile, writeFile, readdir, mkdir, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pairOf, drawingFor, isStraySidecar, movePair, moveFile, occupant, derivedDir, nextDraft, listDrafts, isDraft, cleanName, readSidecar, removePair, draftsDir, saveAsTarget, writeAtomic, removeLeftovers, sidecarText } from '../src/main/files.js'
+import { pairOf, drawingFor, isStraySidecar, movePair, moveFile, occupant, derivedDir, nextDraft, listDrafts, isDraft, cleanName, readSidecar, removePair, draftsDir, saveAsTarget, writeAtomic, removeLeftovers, sidecarText, exists } from '../src/main/files.js'
 import { rename as realRename, copyFile as realCopy, unlink as realUnlink } from 'node:fs/promises'
 import { openBoard, drawingText, cleanState } from '../src/main/board.js'
 import { loadSettings, noteRecent } from '../src/main/settings.js'
@@ -156,6 +156,19 @@ describe('save as, by name', () => {
     expect(await readFile(pairOf(draft).sidecar, 'utf8')).toBe('{ broken')
     await b.setState({ review: true })
     expect(await readFile(join(folder, 'Kept.board.json'), 'utf8')).toBe('{ broken')
+    b.close()
+  })
+
+  it('leaves no drawing alone when Save As cannot write the side-car', async () => {
+    const drawing = join(folder, 'Whole.excalidraw')
+    await writeFile(drawing, drawingText({ elements: rect('a', 'Whole') }))
+    const b = openBoard(drawing)
+    await b.load()
+    // A folder where the side-car would go makes its write fail.
+    await mkdir(join(folder, 'Half.board.json'))
+    await expect(b.saveAs(join(folder, 'Half.excalidraw'))).rejects.toThrow()
+    expect(await exists(join(folder, 'Half.excalidraw'))).toBe(false)
+    expect(b.paths.drawing).toBe(drawing)
     b.close()
   })
 })
