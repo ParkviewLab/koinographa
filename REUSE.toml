@@ -1,0 +1,30 @@
+# Catch-all REUSE annotations so whole trees are covered without per-file
+# headers. Per-file SPDX headers still win where present. See handbook licensing.md.
+# Verify: uvx --from "reuse[charset-normalizer]" reuse lint
+version = 1
+
+SPDX-PackageName = "koinographa"
+SPDX-PackageSupplier = "Gary Frattarola <garyf@parkviewlab.ai>"
+
+# --- Documentation and repository metadata → CC-BY-4.0 ----------------------
+[[annotations]]
+path = ["docs/**", "README.md", "LICENSING.md", "REUSE.toml", ".gitignore", "AGENTS.md", "CLAUDE.md"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Gary Frattarola <garyf@parkviewlab.ai>"
+SPDX-License-Identifier = "CC-BY-4.0"
+
+# --- Code, build configuration, workflows, lockfile → AGPL-3.0-or-later -----
+[[annotations]]
+path = [".github/**", "LICENSE", "package.json", "package-lock.json", "electron-builder.yml"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Gary Frattarola <garyf@parkviewlab.ai>"
+SPDX-License-Identifier = "AGPL-3.0-or-later"
+
+# --- The app icon is a mark: all rights reserved ----------------------------
+# No icon exists yet; the bucket is ready for build/icon.png. When one is added,
+# add LICENSES/LicenseRef-AllRightsReserved.txt with it.
+[[annotations]]
+path = ["build/icon.png", "build/icon.svg", "build/icon.icns"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Gary Frattarola <garyf@parkviewlab.ai>"
+SPDX-License-Identifier = "LicenseRef-AllRightsReserved"

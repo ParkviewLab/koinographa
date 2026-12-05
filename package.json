@@ -1,0 +1,37 @@
+{
+  "name": "koinographa",
+  "version": "0.1.0",
+  "description": "A board shared by a person and AI agents: drawings with questions and notes, kept as files",
+  "homepage": "https://github.com/ParkviewLab/koinographa#readme",
+  "bugs": {
+    "url": "https://github.com/ParkviewLab/koinographa/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ParkviewLab/koinographa.git"
+  },
+  "author": "Gary Frattarola <garyf@parkviewlab.ai>",
+  "license": "AGPL-3.0-or-later",
+  "private": true,
+  "main": "out/main/index.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "build:dist": "electron-vite build && electron-builder"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "electron": "^43.1.1",
+    "electron-builder": "^26.16.1",
+    "electron-vite": "^5.0.0",
+    "eslint": "^10.5.0",
+    "globals": "^17.6.0",
+    "vite": "^7.0.0",
+    "vitest": "^4.1.12"
+  }
+}
