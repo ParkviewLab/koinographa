@@ -4,8 +4,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:" />
     <title>Koinographa</title>
+    <link rel="stylesheet" href="./src/style.css" />
   </head>
-  <body></body>
+  <body>
+    <main id="board" class="board"></main>
+    <script type="module" src="./src/main.js"></script>
+  </body>
 </html>

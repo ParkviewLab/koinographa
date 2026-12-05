@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Questions on the board (R13): the geometry of a speech balloon whose arm is
+// Questions on the board: the geometry of a speech balloon whose arm is
 // part of its outline, drawn as the balloon (a rounded rectangle) and two
 // locked line elements over its edge: a filled wedge that covers the
 // rectangle's border where the arm leaves it, and the arm's two sides.

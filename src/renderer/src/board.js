@@ -1,15 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The board (R7): an Excalidraw editor over the session's board file. The
-// person edits it here; the agent's requests (shapes to add, relabel or
-// remove) and outside edits arrive from the main process and are merged in,
-// element by element. Loaded only when the Board tab is first shown.
+// The board: an Excalidraw editor over the board's drawing, with the
+// questions asked on it, the agent's notes, and the person's signals (Editing
+// and Review). The person edits it here; edits made to the drawing outside
+// the app arrive from the main process and are merged in, element by
+// element. Every change is saved as it is made.
 
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
 import { armGeometry, asLine, tipOf } from './questions.js'
+import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged } from './look.js'
 import '@excalidraw/excalidraw/index.css'
 
 const SHAPES = new Set(['rectangle', 'ellipse', 'diamond'])
@@ -18,36 +20,7 @@ const DIAMOND = { width: 220, height: 130 }
 const GRID = { columns: 3, dx: 300, dy: 200 }
 const SAVE_MS = 400
 
-// The board's look: text in Helvetica, the system's own face, and shapes and
-// connections drawn with straight, sharp lines.
-const NORMAL_FONT = 2 // Helvetica, in the file format's font numbering
-// Midnight-blue ground and cream-yellow ink, which replaces the default black.
-export const GROUND = '#0b1226'
-const INK = '#f7f0d2'
-// Black, and the earlier, deeper yellow, are replaced by the board's ink.
-const DEFAULT_INKS = new Set(['#1e1e1e', '#000000', '#f2e2a0'])
-const PLAIN = { roughness: 0, roundness: null }
-const HAND_FONTS = new Set([1, 5, 6, 7, 8]) // the format's hand-drawn and display faces
-const PLAIN_APP_STATE = { currentItemStrokeColor: INK, currentItemRoughness: 0, currentItemFontFamily: NORMAL_FONT, currentItemRoundness: 'sharp', currentItemArrowType: 'sharp' }
-
-// Gives elements drawn in the hand-drawn style the plain one: a board saved
-// before the plain style is converted once, when it is first opened.
-export function toPlain(els) {
-  return els.map((e) => {
-    const changes = {}
-    if (e.roughness) changes.roughness = 0
-    if (e.roundness && e.type !== 'ellipse') changes.roundness = null
-    if (e.type === 'text' && HAND_FONTS.has(e.fontFamily)) changes.fontFamily = NORMAL_FONT
-    return Object.keys(changes).length ? bump(e, changes) : e
-  })
-}
-
-// The board has one look: straight lines, Helvetica and yellow ink. A rough
-// line, another face or black ink (from a board saved earlier, a paste, or an
-// edit made outside) is brought to it.
-const offStyle = (e) => e.roughness || DEFAULT_INKS.has(e.strokeColor) || (e.type === 'text' && e.fontFamily !== NORMAL_FONT)
-const straighten = (els) =>
-  els.map((e) => (offStyle(e) ? bump(e, { roughness: 0, ...(DEFAULT_INKS.has(e.strokeColor) ? { strokeColor: INK } : {}), ...(e.type === 'text' ? { fontFamily: NORMAL_FONT } : {}) }) : e))
+const kg = window.koinographa.board
 
 let elements = []
 // The images' data, by file id, as loaded; the editor keeps it from then on.
@@ -58,7 +31,6 @@ let saveTimer = null
 let statusEl = null
 
 const live = () => elements.filter((e) => !e.isDeleted)
-const bump = (e, changes) => ({ ...e, ...changes, version: (e.version ?? 1) + 1, versionNonce: Math.floor(Math.random() * 2 ** 31), updated: Date.now() })
 
 function setStatus(text, isError = false) {
   if (!statusEl) return
@@ -66,21 +38,25 @@ function setStatus(text, isError = false) {
   statusEl.classList.toggle('error', isError)
 }
 
+// Saves the drawing now, if it has changed since it was last saved.
+function saveNow() {
+  clearTimeout(saveTimer)
+  const v = getSceneVersion(elements)
+  if (v === savedVersion) return Promise.resolve()
+  savedVersion = v
+  return kg.save({ elements, files: api?.getFiles() ?? initialFiles }).catch((err) => {
+    savedVersion = -1
+    setStatus(`The board could not be saved: ${err.message}`, true)
+  })
+}
+
 function scheduleSave() {
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => {
-    const v = getSceneVersion(elements)
-    if (v === savedVersion) return
-    savedVersion = v
-    window.garnet.board.save({ elements, files: api?.getFiles() ?? initialFiles }).catch((err) => {
-      savedVersion = -1
-      setStatus(`The board could not be saved: ${err.message}`, true)
-    })
-  }, SAVE_MS)
+  saveTimer = setTimeout(saveNow, SAVE_MS)
 }
 
 // The scene version the person has not changed: set after every change made
-// by the app (an agent's request, an outside edit), so that onChange can tell
+// by the app (an answer placed, an outside edit), so that onChange can tell
 // the person's own edits from the app's.
 let knownVersion = -1
 
@@ -91,8 +67,8 @@ function replaceScene(next) {
   scheduleSave()
 }
 
-// ---- the person's signals (R7.6) ----
-let boardState = { editing: false, review: false }
+// ---- the person's signals ----
+let boardState = { editing: false, review: false, questions: [], notes: [] }
 let editingBox = null
 let reviewButton = null
 
@@ -105,11 +81,12 @@ function showState(s) {
     reviewButton.setAttribute('aria-pressed', String(s.review))
     reviewButton.title = s.review ? 'Waiting for the agent to read the board; click to withdraw the request' : 'Ask the agent to read the board now'
   }
+  renderNotes()
 }
 
 function setState(next) {
   showState({ ...boardState, ...next })
-  window.garnet.board.setState(next).then(showState, (err) => setStatus(`The board's state could not be saved: ${err.message}`, true))
+  kg.setState(next).then(showState, (err) => setStatus(`The board's state could not be saved: ${err.message}`, true))
 }
 
 // The point on a shape's box edge on the line from its centre towards `to`.
@@ -124,7 +101,9 @@ function edgePoint(e, to) {
 }
 const centre = (e) => ({ x: e.x + e.width / 2, y: e.y + e.height / 2 })
 
-// Applies one request from the agent (R7.4); returns what it did.
+// Applies a change to the board in the form of the agent's requests (shapes
+// to add, relabel or remove, exchanges to remove); returns what it did. The
+// app places questions and answers through it.
 export function applyRequest(req, { fit = true } = {}) {
   const done = { added: 0, relabelled: 0, removed: 0, problems: [] }
   for (const x of Array.isArray(req.removeExchange) ? req.removeExchange : []) done.removed += removeExchange(String(x), { byAgent: true })
@@ -220,7 +199,7 @@ export function applyRequest(req, { fit = true } = {}) {
   return done
 }
 
-// Outside edits to the board file: merged by element, the higher version winning (R7.5).
+// Outside edits to the drawing: merged by element, the higher version winning.
 function mergeExternal(incoming) {
   const out = new Map(elements.map((e) => [e.id, e]))
   for (const e of incoming) {
@@ -230,36 +209,9 @@ function mergeExternal(incoming) {
   replaceScene(restoreElements(straighten([...out.values()]), null))
 }
 
-// Tells the editor its container has changed size or place.
-export function refreshBoard() {
-  api?.refresh()
-}
-
-// Gives each image in a request its size: the one asked for, or its own,
-// scaled down to at most IMAGE_MAX on its longer side.
-const IMAGE_MAX = 480
-async function sizeImages(req) {
-  for (const a of Array.isArray(req?.add) ? req.add : []) {
-    if (a?.kind !== 'image' || !a.dataURL) continue
-    try {
-      const img = new Image()
-      img.src = a.dataURL
-      await img.decode()
-      const w = img.naturalWidth || IMAGE_MAX
-      const h = img.naturalHeight || IMAGE_MAX
-      const scale = Number.isFinite(a.width) ? a.width / w : Math.min(1, IMAGE_MAX / Math.max(w, h))
-      a.width = Math.round(w * scale)
-      a.height = Math.round(h * scale)
-    } catch {
-      a.error = 'the image could not be read'
-    }
-  }
-}
-
-// ---- questions on the board (R13) ----
+// ---- questions on the board ----
 const QC = { fill: '#e1f5ee', ink: '#085041', line: '#1d9e75' } // the person's
 const AC = { fill: '#faeeda', ink: '#633806', line: '#ba7517' } // the agent's
-const tag = (e) => e?.customData?.garnet ?? null
 const uid = (p) => `${p}${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
 let holderEl = null
 let overlayEl = null // the board's panel, which holds the menu and the typing balloon above the editor
@@ -274,14 +226,6 @@ function toScene(cx, cy) {
   const s = api.getAppState()
   const r = holderEl.getBoundingClientRect()
   return { x: (cx - r.left) / s.zoom.value - s.scrollX, y: (cy - r.top) / s.zoom.value - s.scrollY }
-}
-// For the manual's lessons (R18): where on screen the last element of a role
-// (question, answer, image) is drawn, at its centre; null where there is none.
-window.garnetBoardLocate = (role) => {
-  const e = live().findLast((x) => (role === 'image' ? x.type === 'image' : tag(x)?.role === role))
-  if (!e) return null
-  const c = toClient({ x: e.x + (e.width ?? 0) / 2, y: e.y + (e.height ?? 0) / 2 })
-  return { x: c.x, y: c.y }
 }
 
 function toClient(p) {
@@ -300,7 +244,7 @@ function hit(p) {
   return best
 }
 
-// Keeps every balloon's arm on what it points at (R13.4).
+// Keeps every balloon's arm on what it points at.
 let armsQueued = false
 function queueArms() {
   if (armsQueued) return
@@ -314,8 +258,7 @@ const HANDLE = 12 // the tip's handle, a small dot the person drags
 const placed = new Map() // handle id -> where the app last put it
 function updateArms() {
   const byId = new Map(live().map((e) => [e.id, e]))
-  // A question or answer the person deleted takes its whole exchange with it
-  // (R13.5).
+  // A question or answer the person deleted takes its whole exchange with it.
   const orphans = new Set()
   for (const e of live()) {
     const g = tag(e)
@@ -340,7 +283,7 @@ function updateArms() {
       const p = { x: handle.x + HANDLE / 2, y: handle.y + HANDLE / 2 }
       let under = null
       for (const e of live()) {
-        if (tag(e)?.exchange === g.exchange && !tag(e)?.follows || e.containerId || e.id === handle.id) continue
+        if ((tag(e)?.exchange === g.exchange && !tag(e)?.follows) || e.containerId || e.id === handle.id) continue
         if (p.x >= e.x && p.x <= e.x + e.width && p.y >= e.y && p.y <= e.y + e.height && (!under || e.width * e.height < under.width * under.height)) under = e
       }
       tip = under ? { target: under.id, fx: (p.x - under.x) / (under.width || 1), fy: (p.y - under.y) / (under.height || 1) } : { x: p.x, y: p.y }
@@ -365,7 +308,7 @@ function updateArms() {
   }
   for (const [bid, tip] of retarget) {
     const b = byId.get(bid)
-    changes.set(bid, { customData: { garnet: { ...tag(b), tip } } })
+    changes.set(bid, tagged({ ...tag(b), tip }))
   }
   if (changes.size) patch(new Set(changes.keys()), (e) => changes.get(e.id))
   if (retarget.size) queueArms()
@@ -380,7 +323,6 @@ function showMenu(ev, items) {
       const b = document.createElement('button')
       b.type = 'button'
       b.textContent = label
-      // Named for the manual's lessons (R18), as in session.js.
       b.dataset.ui = `board-menu-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`
       b.addEventListener('click', () => {
         hideMenu()
@@ -398,7 +340,7 @@ function showMenu(ev, items) {
 // The right-click menu: Add question, and Remove this exchange on any piece
 // of one; "More…" opens the editor's own menu.
 function onContextMenu(ev) {
-  if (ev.garnetPass || !api) return
+  if (ev.koinographaPass || !api) return
   ev.preventDefault()
   ev.stopPropagation()
   const p = toScene(ev.clientX, ev.clientY)
@@ -412,7 +354,7 @@ function onContextMenu(ev) {
     'More…',
     () => {
       const again = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: ev.clientX, clientY: ev.clientY, button: 2 })
-      again.garnetPass = true
+      again.koinographaPass = true
       ev.target.dispatchEvent(again)
     },
   ])
@@ -479,22 +421,22 @@ async function askQuestion(text, anchor, p, target, follow) {
       { type: 'line', id: `${bid}-sides`, x: anchor.x, y: anchor.y, points: [[0, 0], [1, 1]], strokeColor: QC.line, strokeWidth: 2, ...PLAIN },
     ],
     { regenerateIds: false },
-  ).map((e) => ({ ...e, locked: true, customData: { garnet: { role: 'arm', of: bid, exchange } } }))
+  ).map((e) => ({ ...e, locked: true, ...tagged({ role: 'arm', of: bid, exchange }) }))
   // The tip's handle: the one piece of the arm the person moves.
   const [handle] = convertToExcalidrawElements([{ type: 'ellipse', id: `${bid}-tip`, x: p.x - HANDLE / 2, y: p.y - HANDLE / 2, width: HANDLE, height: HANDLE, strokeColor: QC.line, backgroundColor: QC.line, fillStyle: 'solid', ...PLAIN }], { regenerateIds: false })
-  arms.push({ ...handle, customData: { garnet: { role: 'tip', of: bid, exchange } } })
+  arms.push({ ...handle, ...tagged({ role: 'tip', of: bid, exchange }) })
   elements = elements.concat(arms)
   patch(new Set([bid, textId]), (e) =>
     e.id === bid
-      ? { strokeColor: QC.line, backgroundColor: QC.fill, fillStyle: 'solid', strokeWidth: 2, roundness: { type: 3 }, customData: { garnet: { role: 'question', qid, exchange, tip } } }
-      : { strokeColor: QC.ink, customData: { garnet: { role: 'question-text', exchange } } },
+      ? { strokeColor: QC.line, backgroundColor: QC.fill, fillStyle: 'solid', strokeWidth: 2, roundness: { type: 3 }, ...tagged({ role: 'question', qid, exchange, tip }) }
+      : { strokeColor: QC.ink, ...tagged({ role: 'question-text', exchange }) },
   )
   updateArms()
   const about = follow ? `your answer to ${g.qid}` : target ? describeShape(target) : `a spot on the board at (${Math.round(p.x)}, ${Math.round(p.y)})`
-  const picture = await pictureOf(follow ? target : target ?? { x: p.x - 200, y: p.y - 150, width: 400, height: 300 }, qid)
+  await pictureOf(areaOf(tip, target), qid)
   // A question waits, with the board marked as being edited, until the
   // person presses Review, which sends it.
-  const q = { id: qid, exchange, text, about, picture, follows: follow ? g.qid : null, at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), status: 'draft' }
+  const q = { id: qid, exchange, text, about, follows: follow ? g.qid : null, at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), status: 'draft' }
   setState({ questions: [...(boardState.questions ?? []), q], editing: true })
   setStatus('Question added. Press Review when you are done, to send it to the agent.')
 }
@@ -505,20 +447,41 @@ function describeShape(e) {
   return `[${e.id}] ${e.type}${words}`
 }
 
-// A picture of the area round what the question points at (R13.2).
+// The area a question points at: the shape (or the answer it follows), or
+// the part of the board round the point.
+function areaOf(tip, target) {
+  if (target) return target
+  if (Number.isFinite(tip?.x) && Number.isFinite(tip?.y)) return { x: tip.x - 200, y: tip.y - 150, width: 400, height: 300 }
+  return null
+}
+
+// A picture of the area round what the question points at, kept with the
+// board's derived files for the agent.
 async function pictureOf(area, qid) {
+  if (!area || !api) return null
   try {
     const pad = 60
     const box = { x: area.x - pad, y: area.y - pad, w: area.width + 2 * pad, h: area.height + 2 * pad }
     const near = live().filter((e) => e.x < box.x + box.w && e.x + e.width > box.x && e.y < box.y + box.h && e.y + e.height > box.y)
     const blob = await exportToBlob({ elements: near, files: api.getFiles(), appState: { exportBackground: true, viewBackgroundColor: GROUND, exportWithDarkMode: false }, mimeType: 'image/png' })
-    return await window.garnet.board.picture(qid, new Uint8Array(await blob.arrayBuffer()))
+    return await kg.picture(qid, new Uint8Array(await blob.arrayBuffer()))
   } catch {
     return null
   }
 }
 
-// Places the agent's answers as notes joined to their questions (R13.3).
+// The derived files are rebuilt when a board opens: the pictures of the
+// questions' areas are made again from the drawing.
+async function refreshPictures() {
+  const byId = new Map(live().map((e) => [e.id, e]))
+  for (const b of live()) {
+    const g = tag(b)
+    if (g?.role !== 'question' || !g.qid) continue
+    await pictureOf(areaOf(g.tip, g.tip?.target ? byId.get(g.tip.target) : null), g.qid)
+  }
+}
+
+// Places the agent's answers as notes joined to their questions.
 function placeAnswers(state) {
   if (!api) return
   for (const q of state.questions ?? []) {
@@ -527,21 +490,21 @@ function placeAnswers(state) {
     const b = live().find((e) => tag(e)?.role === 'question' && tag(e).qid === q.id)
     if (!b) continue
     const nid = `a-${q.id}`
-    applyRequest({ add: [{ id: nid, kind: 'rectangle', text: `Claude: ${q.answer}`, x: b.x + 40, y: b.y + b.height + 40, width: 260, height: 70 }, { kind: 'line', from: b.id, to: nid }] }, { fit: false })
+    applyRequest({ add: [{ id: nid, kind: 'rectangle', text: `Agent: ${q.answer}`, x: b.x + 40, y: b.y + b.height + 40, width: 260, height: 70 }, { kind: 'line', from: b.id, to: nid }] }, { fit: false })
     const link = live().find((e) => e.type === 'line' && e.startBinding?.elementId === b.id && e.endBinding?.elementId === nid)
     const note = live().find((e) => e.id === nid)
     const textId = (note?.boundElements ?? []).find((x) => x.type === 'text')?.id
     patch(new Set([nid, link?.id, textId].filter(Boolean)), (e) =>
       e.id === nid
-        ? { strokeColor: AC.line, backgroundColor: AC.fill, fillStyle: 'solid', strokeWidth: 2, customData: { garnet: { role: 'answer', qid: q.id, exchange: q.exchange } } }
+        ? { strokeColor: AC.line, backgroundColor: AC.fill, fillStyle: 'solid', strokeWidth: 2, ...tagged({ role: 'answer', qid: q.id, exchange: q.exchange }) }
         : e.id === textId
-          ? { strokeColor: AC.ink, customData: { garnet: { role: 'answer-text', exchange: q.exchange } } }
-          : { strokeColor: AC.line, strokeWidth: 2, customData: { garnet: { role: 'link', exchange: q.exchange } } },
+          ? { strokeColor: AC.ink, ...tagged({ role: 'answer-text', exchange: q.exchange }) }
+          : { strokeColor: AC.line, strokeWidth: 2, ...tagged({ role: 'link', exchange: q.exchange }) },
     )
   }
 }
 
-// Removes every balloon, answer and link of an exchange at once (R13.5).
+// Removes every balloon, answer and link of an exchange at once.
 function removeExchange(exchange, { byAgent = false } = {}) {
   const gone = new Set(live().filter((e) => tag(e)?.exchange === exchange).map((e) => e.id))
   for (const e of live()) if (e.containerId && gone.has(e.containerId)) gone.add(e.id)
@@ -552,103 +515,195 @@ function removeExchange(exchange, { byAgent = false } = {}) {
   return gone.size
 }
 
-export async function mountBoard(container) {
-  const info = await window.garnet.board.open()
-  // The header: where the agent finds the rendition and writes requests.
-  const head = document.createElement('div')
-  head.className = 'board-head'
-  const paths = document.createElement('span')
-  paths.className = 'board-paths mono'
-  paths.textContent = info.inheritedFrom ? `Continued from session ${info.inheritedFrom.slice(0, 8)} · ${info.paths.rendition}` : `${info.paths.rendition}`
-  paths.title = 'The rendition the agent reads; it changes the board by writing a request beside it.'
-  const copy = document.createElement('button')
-  copy.type = 'button'
-  copy.textContent = 'Copy the board’s path for the agent'
-  copy.dataset.ui = 'board-copy-path'
-  copy.addEventListener('click', () => {
-    navigator.clipboard.writeText(`The shared board's rendition is ${info.paths.rendition}; read it, and change the board by writing ${info.paths.request} as its header describes.`)
-    setStatus('Copied.')
+// ---- the agent's notes, pinned to shapes ----
+let notesButton = null
+let notesPanel = null
+const el = (tagName, cls, text) => {
+  const e = document.createElement(tagName)
+  if (cls) e.className = cls
+  if (text != null) e.textContent = text
+  return e
+}
+function answerNote(n, status, reply = null) {
+  setState({ notes: (boardState.notes ?? []).map((x) => (x.id === n.id ? { ...x, status, reply, answeredAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z') } : x)) })
+}
+// Shows and selects the shape a note is pinned to.
+function showShape(id) {
+  const e = live().find((x) => x.id === id)
+  if (!e || !api) return setStatus('That shape is no longer on the board.', true)
+  api.scrollToContent([e], { animate: true })
+  api.updateScene({ appState: { selectedElementIds: { [id]: true } } })
+}
+function noteItem(n) {
+  const item = el('div', `note-item ${n.status}`)
+  item.dataset.ui = 'note'
+  const shape = live().find((e) => e.id === n.shape)
+  item.append(el('div', 'note-from', 'From the agent'), el('div', 'note-text', n.text), el('div', 'note-meta', shape ? describeShape(shape) : `[${n.shape}], no longer on the board`))
+  if (n.status === 'open') {
+    const row = el('div', 'note-actions')
+    const confirm = el('button', null, 'Confirm')
+    const correct = el('button', null, 'Correct…')
+    const dismiss = el('button', null, 'Dismiss')
+    for (const b of [confirm, correct, dismiss]) b.type = 'button'
+    confirm.addEventListener('click', (e) => (e.stopPropagation(), answerNote(n, 'confirmed')))
+    dismiss.addEventListener('click', (e) => (e.stopPropagation(), answerNote(n, 'dismissed')))
+    correct.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const input = el('input', 'note-correction')
+      input.placeholder = 'Your correction, then Enter'
+      input.addEventListener('click', (ev) => ev.stopPropagation())
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && input.value.trim()) answerNote(n, 'corrected', input.value.trim())
+        if (ev.key === 'Escape') input.replaceWith(row)
+      })
+      row.replaceWith(input)
+      input.focus()
+    })
+    row.append(confirm, correct, dismiss)
+    item.append(row)
+  } else item.append(el('div', 'note-answer', n.status === 'corrected' ? `You corrected: ${n.reply}` : `You ${n.status} it.`))
+  item.title = 'Show the shape'
+  item.addEventListener('click', () => showShape(n.shape))
+  return item
+}
+function renderNotes() {
+  if (!notesButton) return
+  const notes = boardState.notes ?? []
+  const open = notes.filter((n) => n.status === 'open').length
+  notesButton.hidden = !notes.length
+  notesButton.textContent = open ? `Notes (${open})` : 'Notes'
+  notesButton.setAttribute('aria-pressed', String(!notesPanel.hidden))
+  if (!notes.length) notesPanel.hidden = true
+  if (notesPanel.hidden) return
+  notesPanel.replaceChildren(el('h2', null, 'Notes from the agent'), ...[...notes].reverse().map(noteItem))
+}
+
+// ---- the board's name and place ----
+let place = null
+let nameEl = null
+let whereEl = null
+function showPlace(d) {
+  place = d
+  nameEl.textContent = d.name
+  nameEl.title = d.draft ? 'Rename… in the File menu' : d.path
+  whereEl.textContent = d.draft ? 'Not saved to a folder yet: Save in the File menu puts it in one.' : d.dir
+  whereEl.title = d.draft ? '' : d.path
+}
+// Rename, from the File menu: the name is typed in place.
+function promptRename() {
+  if (!place || !nameEl.isConnected) return
+  const input = el('input', 'board-rename')
+  input.value = place.name
+  input.dataset.ui = 'board-rename'
+  nameEl.replaceWith(input)
+  input.select()
+  let finished = false
+  const finish = (name) => {
+    if (finished) return
+    finished = true
+    input.replaceWith(nameEl)
+    if (name && name !== place.name) kg.rename(name).then((r) => r?.error && setStatus(r.error, true))
+  }
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') finish(input.value.trim())
+    if (e.key === 'Escape') finish(null)
   })
-  statusEl = document.createElement('span')
-  statusEl.className = 'board-status'
+  input.addEventListener('blur', () => finish(null))
+}
+
+export async function mountBoard(container) {
+  const info = await kg.open()
+  if (!info || info.error) {
+    container.replaceChildren(el('p', 'board-error', info?.error ? `This board could not be opened: ${info.error}` : 'No board is open.'))
+    return
+  }
+  const head = el('div', 'board-head')
+  nameEl = el('span', 'board-name')
+  whereEl = el('span', 'board-where mono')
+  const placeBox = el('span', 'board-place')
+  placeBox.append(nameEl, whereEl)
+  showPlace(info)
+  statusEl = el('span', 'board-status')
   // Editing: checked by any change the person makes, unchecked by them when
-  // done. Review: the person asks the agent to read the board; the agent's
-  // "reviewed" turns it off.
-  const editing = document.createElement('label')
-  editing.className = 'board-editing'
+  // done. Review: the person asks the agent to read the board.
+  const editing = el('label', 'board-editing')
   editing.dataset.ui = 'board-editing'
   editingBox = document.createElement('input')
   editingBox.type = 'checkbox'
   editingBox.addEventListener('change', () => setState({ editing: editingBox.checked }))
   editing.append(editingBox, document.createTextNode(' Editing'))
-  reviewButton = document.createElement('button')
+  reviewButton = el('button', 'board-review', 'Review')
   reviewButton.type = 'button'
-  reviewButton.className = 'board-review'
   reviewButton.dataset.ui = 'board-review'
-  reviewButton.textContent = 'Review'
-  // Asking for a review ends editing.
-  // Review also sends the questions added since the last one (R13.2).
+  // Asking for a review ends editing, and sends the questions added since the
+  // last one.
   reviewButton.addEventListener('click', () =>
     setState(boardState.review ? { review: false } : { review: true, editing: false, questions: (boardState.questions ?? []).map((q) => (q.status === 'draft' ? { ...q, status: 'open' } : q)) }),
   )
   // Fit: zooms and scrolls so that the whole drawing is in view.
-  const fit = document.createElement('button')
+  const fit = el('button', 'board-fit', 'Fit')
   fit.type = 'button'
-  fit.className = 'board-fit'
   fit.dataset.ui = 'board-fit'
-  fit.textContent = 'Fit'
   fit.title = 'Zoom to fit the whole board (Shift+1)'
   fit.addEventListener('click', () => api?.scrollToContent(undefined, { fitToContent: true, animate: true }))
-  const signals = document.createElement('span')
-  signals.className = 'board-signals'
-  signals.append(editing, reviewButton, fit)
-  head.append(signals, paths, copy, statusEl)
-  showState(info.state ?? boardState)
-  window.garnet.board.onState(showState)
-  const holder = document.createElement('div')
-  holder.className = 'board-canvas'
+  notesButton = el('button', 'board-notes-button', 'Notes')
+  notesButton.type = 'button'
+  notesButton.dataset.ui = 'board-notes'
+  notesButton.hidden = true
+  notesButton.addEventListener('click', () => {
+    notesPanel.hidden = !notesPanel.hidden
+    renderNotes()
+    requestAnimationFrame(() => api?.refresh())
+  })
+  const signals = el('span', 'board-signals')
+  signals.append(editing, reviewButton, fit, notesButton)
+  head.append(signals, placeBox, statusEl)
+  const holder = el('div', 'board-canvas')
   holder.dataset.ui = 'board-canvas'
   holderEl = holder
+  notesPanel = el('aside', 'board-notes')
+  notesPanel.hidden = true
+  const body = el('div', 'board-body')
+  body.append(holder, notesPanel)
   overlayEl = container
-  container.style.position = 'relative'
-  menuEl = document.createElement('div')
-  menuEl.className = 'board-menu'
+  menuEl = el('div', 'board-menu')
   menuEl.hidden = true
   holder.addEventListener('contextmenu', onContextMenu, true)
   container.addEventListener('pointerdown', (e) => !menuEl.contains(e.target) && hideMenu(), true)
-  container.replaceChildren(head, holder, menuEl)
+  const parts = [head]
+  if (info.problem) parts.push(el('div', 'board-problem', info.problem))
+  container.replaceChildren(...parts, body, menuEl)
+  showState(info.state ?? boardState)
+  kg.onState(showState)
+  kg.onPlaced(showPlace)
+  kg.onStatus((text) => setStatus(text))
+  kg.onRenamePrompt(promptRename)
+  // Before the board is moved, replaced or closed, its pending edits are saved.
+  kg.onFlush(() => saveNow().finally(() => kg.flushed()))
 
   elements = info.scene?.elements ? restoreElements(info.scene.elements, null) : []
   initialFiles = info.scene?.files ?? {}
-  const convert = info.scene && (info.scene.style !== 'plain' || elements.some(offStyle))
-  // A change of face changes the text's measured size, so it is remeasured.
-  if (convert) elements = restoreElements(straighten(toPlain(elements)), null, { refreshDimensions: true })
-  savedVersion = convert ? -1 : getSceneVersion(elements)
-  knownVersion = getSceneVersion(elements)
+  // A drawing made elsewhere is shown in the board's look; it is written in
+  // that look only when the person changes the board, so that opening a board
+  // writes nothing.
+  if (elements.some(offStyle)) elements = restoreElements(straighten(elements), null, { refreshDimensions: true })
+  savedVersion = getSceneVersion(elements)
+  knownVersion = savedVersion
 
-  window.garnet.board.onRequest(async ({ request, error }) => {
-    if (error) return setStatus(error, true)
-    await sizeImages(request)
-    const d = applyRequest(request)
-    window.garnet.board.outcome({ requestId: request.requestId ?? null, added: d.added, relabelled: d.relabelled, removed: d.removed, problems: d.problems })
-    setStatus(`The agent ${[d.added && `added ${d.added}`, d.relabelled && `relabelled ${d.relabelled}`, d.removed && `removed ${d.removed}`].filter(Boolean).join(', ') || 'changed nothing'}.${d.problems.length ? ` Problems: ${d.problems.join('; ')}.` : ''}`, d.problems.length > 0)
-  })
-  window.garnet.board.onExternal((incoming) => mergeExternal(incoming))
+  kg.onExternal((incoming) => mergeExternal(incoming))
 
   createRoot(holder).render(
     React.createElement(Excalidraw, {
-      // Requests are applied to the mounted editor only: until then the main
-      // process keeps them on disk.
       excalidrawAPI: (a) => {
         const first = !api
         api = a
         if (first) {
-          window.garnet.board.ready()
+          kg.ready()
           queueMicrotask(() => placeAnswers(boardState))
-          // Arms left by an exchange deleted before this version are cleared.
+          // Arms left by an exchange deleted elsewhere are cleared.
           queueArms()
+          requestAnimationFrame(() => refreshPictures())
         }
-        if (first && convert) scheduleSave()
       },
       initialData: { elements, files: initialFiles, appState: { theme: 'dark', viewBackgroundColor: GROUND, ...PLAIN_APP_STATE }, scrollToContent: true },
       theme: 'dark',
@@ -665,7 +720,8 @@ export async function mountBoard(container) {
         queueArms()
         scheduleSave()
       },
-      // The board's own controls: no style choices beyond colour, stroke and edges.
+      // The board's own controls: no style choices beyond colour, stroke and
+      // edges, and no loading or saving of files, which the File menu does.
       UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, export: false, toggleTheme: false }, tools: { image: true } },
     }),
   )
