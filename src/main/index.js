@@ -9,14 +9,18 @@ import { app, BrowserWindow, ipcMain, dialog, Menu, shell, session } from 'elect
 import { join, basename } from 'node:path'
 import { VERSION } from './version.js'
 import { openBoard } from './board.js'
-import { pairOf, isDraft, cleanName, drawingFor, readDrawing, nextDraft, listDrafts, occupant, removePair, exists, DRAWING, SIDECAR } from './files.js'
+import { pairOf, isDraft, cleanName, drawingFor, readDrawing, nextDraft, listDrafts, occupant, removePair, exists, saveAsTarget, DRAWING, SIDECAR } from './files.js'
 import { loadSettings, noteRecent } from './settings.js'
+import { createGate } from './gate.js'
 
 const isMac = process.platform === 'darwin'
 const FILTERS = [{ name: 'Boards (Excalidraw drawings)', extensions: ['excalidraw'] }]
 
 let win = null
 let board = null
+// The window's writes carry the generation its page was given when it opened
+// the board; those of an earlier page, or for an earlier board, are refused.
+const gate = createGate()
 
 const send = (channel, payload) => win && !win.isDestroyed() && win.webContents.send(channel, payload)
 const describe = () => {
@@ -58,7 +62,8 @@ async function showBoard(path) {
     await flush()
     board.close()
   }
-  board = openBoard(path, { onExternal: (els) => send('board:external', els), onState: (s) => send('board:state', s) })
+  gate.next()
+  board = openBoard(path, { onExternal: () => send('board:external'), onState: (s) => send('board:state', s), onSidecar: (n) => send('board:sidecar', n) })
   if (!isDraft(path)) app.addRecentDocument(path)
   await noteRecent(path)
   if (win && !win.isDestroyed()) win.reload()
@@ -124,17 +129,34 @@ async function saveAs() {
     properties: ['createDirectory', 'showOverwriteConfirmation'],
   })
   if (r.canceled || !r.filePath) return
-  const target = pairOf(r.filePath.endsWith(DRAWING) ? r.filePath : `${r.filePath}${DRAWING}`).drawing
+  const { target, appended } = saveAsTarget(r.filePath)
   if (target === p.drawing) return draft ? undefined : save()
-  // A drawing there: the save dialog has asked already whether to replace it.
-  if ((await occupant(target)) === 'stray' && !(await strayAllowed(target))) return
+  const there = await occupant(target)
+  // A board there under the name chosen: the save dialog asked already whether
+  // to replace it; under the name with the extension added, it did not.
+  if (there === 'board' && appended && !(await boardReplaceAllowed(target))) return
+  if (there === 'stray' && !(await strayAllowed(target))) return
   await flush()
-  await board.saveAs(target)
+  const { warning } = await board.saveAs(target)
+  // A draft's side-car that could not be read was carried to the new place.
   if (draft) {
     await removePair(p.drawing)
     await noteRecent(p.drawing, { remove: true })
   }
-  await placed(target)
+  await placed(target, warning)
+}
+
+async function boardReplaceAllowed(target) {
+  const { name, dir } = pairOf(target)
+  const r = await dialog.showMessageBox(win, {
+    type: 'warning',
+    buttons: ['Replace', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    message: `A board named ${name} is already in ${dir}.`,
+    detail: 'Replace it with this board? Its drawing and side-car are both replaced.',
+  })
+  return r.response === 0
 }
 
 // Rename and Move To: both files go, or neither.
@@ -150,22 +172,25 @@ async function relocate(target) {
   }
   if (there === 'stray' && !(await strayAllowed(to.drawing))) return { error: null }
   await flush()
+  let warning
   try {
-    await board.moveTo(to.drawing, { replaceStray: true })
+    ;({ warning } = await board.moveTo(to.drawing, { replaceStray: there === 'stray' }))
   } catch (err) {
     await dialog.showMessageBox(win, { type: 'error', message: `The board could not be moved to ${to.dir}.`, detail: err.message })
     return { error: err.message }
   }
   await noteRecent(from, { remove: true })
-  await placed(to.drawing)
+  await placed(to.drawing, warning)
   return {}
 }
 
-// After Save As, Rename or Move To: the board's new place is shown.
-async function placed(target) {
+// After Save As, Rename or Move To: the board's new place is shown, and a
+// failure to make its derived files there is reported.
+async function placed(target, warning = null) {
   if (!isDraft(target)) app.addRecentDocument(target)
   await noteRecent(target)
   send('board:placed', describe())
+  if (warning) send('board:status', { text: warning, error: true })
   await refresh()
 }
 
@@ -280,24 +305,30 @@ function refuseNetwork() {
 
 function registerIpc() {
   const own = (e) => Boolean(win && !win.isDestroyed() && e.sender === win.webContents && board)
+  // A write is taken only from the window's page of the board's present generation.
+  const current = (e, token) => own(e) && gate.admits(token)
+  const stale = () => Promise.reject(new Error('This window no longer shows that board; the change was not written.'))
   ipcMain.handle('board:open', async (e) => {
     if (!own(e)) return null
+    const generation = gate.next()
     try {
-      return { ...describe(), ...(await board.load()) }
+      return { ...describe(), generation, ...(await board.load()) }
     } catch (err) {
-      return { ...describe(), error: err.message }
+      return { ...describe(), generation, error: err.message }
     }
   })
-  ipcMain.handle('board:save', (e, scene) => (own(e) ? board.save(scene) : null))
-  ipcMain.handle('board:set-state', (e, next) => (own(e) ? board.setState(next ?? {}) : null))
-  ipcMain.handle('board:picture', (e, qid, bytes) => (own(e) ? board.picture(qid, bytes) : null))
-  ipcMain.handle('board:ready', (e) => (own(e) ? board.ready() : null))
-  ipcMain.handle('board:rename', (e, name) => (own(e) ? command(() => rename(name)) : null))
-  ipcMain.handle('board:flushed', () => {
+  ipcMain.handle('board:save', (e, token, scene, opts) => (current(e, token) ? board.save(scene, { force: opts?.force === true }) : stale()))
+  ipcMain.handle('board:reload', (e, token) => (current(e, token) ? board.reload() : stale()))
+  ipcMain.handle('board:set-state', (e, token, next) => (current(e, token) ? board.setState(next ?? {}) : stale()))
+  ipcMain.handle('board:settle-sidecar', (e, token, choice) => (current(e, token) ? board.settleSidecar(choice === 'keep' ? 'keep' : 'reload') : stale()))
+  ipcMain.handle('board:picture', (e, token, qid, bytes) => (current(e, token) ? board.picture(qid, bytes) : null))
+  ipcMain.handle('board:ready', (e, token) => (current(e, token) ? board.ready() : null))
+  ipcMain.handle('board:rename', (e, token, name) => (current(e, token) ? command(() => rename(name)) : stale()))
+  ipcMain.handle('board:flushed', (e) => {
+    if (!own(e)) return
     for (const done of flushWaiters.splice(0)) done()
   })
 }
-
 // At start: the board open last, if it is still there, else a new one.
 async function launch() {
   const { recent } = await loadSettings()
@@ -310,8 +341,19 @@ async function launch() {
   return newBoard()
 }
 
+// One Koinographa at a time: a second one started gives way to the first,
+// whose window comes to the front, so that two never write one board.
+const first = app.requestSingleInstanceLock()
+if (!first) app.quit()
+app.on('second-instance', () => {
+  if (!win || win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+})
+
 app.on('before-quit', (e) => {
-  if (quitting) return
+  if (quitting || !first) return
   e.preventDefault()
   flush()
     .catch(() => {})
@@ -324,6 +366,7 @@ app.on('before-quit', (e) => {
 app.setAboutPanelOptions({ applicationName: 'Koinographa', applicationVersion: VERSION })
 
 app.whenReady().then(() => {
+  if (!first) return
   refuseNetwork()
   registerIpc()
   command(launch)

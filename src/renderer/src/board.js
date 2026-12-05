@@ -11,7 +11,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
 import { armGeometry, asLine, tipOf } from './questions.js'
-import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged } from './look.js'
+import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import '@excalidraw/excalidraw/index.css'
 
 const SHAPES = new Set(['rectangle', 'ellipse', 'diamond'])
@@ -26,7 +26,13 @@ let elements = []
 // The images' data, by file id, as loaded; the editor keeps it from then on.
 let initialFiles = {}
 let api = null
-let savedVersion = -1
+// The signature of the scene as last written or read: the scene has unsaved
+// edits while its own differs.
+let savedSig = null
+// Set when a scene is loaded or reloaded: the editor's first report of it,
+// unchanged by the person, is taken as saved, so that the editor's own
+// normalising of the elements is not written as an edit.
+let rebase = false
 let saveTimer = null
 let statusEl = null
 
@@ -38,21 +44,117 @@ function setStatus(text, isError = false) {
   statusEl.classList.toggle('error', isError)
 }
 
-// Saves the drawing now, if it has changed since it was last saved.
-function saveNow() {
+const currentFiles = () => api?.getFiles() ?? initialFiles
+const unsaved = () => conflict || sceneSignature(elements, currentFiles()) !== savedSig
+
+// Saves the drawing now, if it differs from what was last written or read.
+// While the drawing on disk has changed under unsaved edits, nothing is saved
+// until the person chooses (`force`: keep theirs, saving over the copy on disk).
+function saveNow({ force = false } = {}) {
   clearTimeout(saveTimer)
-  const v = getSceneVersion(elements)
-  if (v === savedVersion) return Promise.resolve()
-  savedVersion = v
-  return kg.save({ elements, files: api?.getFiles() ?? initialFiles }).catch((err) => {
-    savedVersion = -1
-    setStatus(`The board could not be saved: ${err.message}`, true)
-  })
+  if (conflict && !force) return Promise.resolve()
+  const files = currentFiles()
+  const sig = sceneSignature(elements, files)
+  if (sig === savedSig && !force) return Promise.resolve()
+  return kg.save({ elements, files }, { force }).then(
+    (r) => {
+      if (r?.conflict) return showConflict()
+      savedSig = sig
+    },
+    (err) => setStatus(`The board could not be saved: ${err.message}`, true),
+  )
 }
 
 function scheduleSave() {
   clearTimeout(saveTimer)
   saveTimer = setTimeout(saveNow, SAVE_MS)
+}
+
+// ---- the drawing changed on disk ----
+// Until phase 4 merges by element: with no unsaved edits, the drawing on disk
+// replaces the scene, elements and images; with unsaved edits, both are left
+// as they are, and the person chooses.
+let conflict = false
+let conflictEl = null
+
+// Shows the drawing read from disk in place of the scene, writing nothing.
+function showFromDisk(scene) {
+  if (!scene) return
+  if (scene.files && api) api.addFiles(Object.values(scene.files))
+  let els = restoreElements(scene.elements ?? [], null)
+  if (els.some(offStyle)) els = restoreElements(straighten(els), null, { refreshDimensions: true })
+  elements = els
+  knownVersion = getSceneVersion(els)
+  api?.updateScene({ elements: els })
+  savedSig = sceneSignature(els, currentFiles())
+  rebase = true
+  queueArms()
+  queueMicrotask(() => placeAnswers(boardState))
+}
+
+async function onChangedOnDisk() {
+  if (conflict) return
+  if (unsaved()) return showConflict()
+  try {
+    const { scene } = await kg.reload()
+    // An edit made while the copy on disk was read is not overwritten.
+    if (unsaved()) return showConflict()
+    showFromDisk(scene)
+    setStatus('The board was changed on disk, and has been reloaded.')
+  } catch (err) {
+    setStatus(`The board changed on disk, but could not be read again: ${err.message}`, true)
+  }
+}
+
+function showConflict() {
+  conflict = true
+  clearTimeout(saveTimer)
+  const reload = el('button', null, 'Reload from disk')
+  const keep = el('button', null, 'Keep mine')
+  for (const b of [reload, keep]) b.type = 'button'
+  reload.title = 'Show the drawing as it is on disk; your unsaved changes are discarded'
+  keep.title = 'Save your drawing over the copy on disk'
+  reload.addEventListener('click', async () => {
+    try {
+      const { scene } = await kg.reload()
+      conflict = false
+      conflictEl.hidden = true
+      showFromDisk(scene)
+    } catch (err) {
+      setStatus(`The drawing on disk could not be read: ${err.message}`, true)
+    }
+  })
+  keep.addEventListener('click', () => {
+    conflict = false
+    conflictEl.hidden = true
+    saveNow({ force: true })
+  })
+  conflictEl.replaceChildren(el('span', null, `${place?.name ?? 'The board'}.excalidraw was changed on disk while you had changes not yet saved. Both are kept as they are until you choose.`), reload, keep)
+  conflictEl.hidden = false
+}
+
+// ---- the side-car changed on disk, or cannot be read ----
+let sidecarEl = null
+function showSidecar({ conflict: held, problem } = {}) {
+  if (!sidecarEl) return
+  if (problem) {
+    sidecarEl.replaceChildren(el('span', null, problem))
+    sidecarEl.hidden = false
+    return
+  }
+  if (!held) {
+    sidecarEl.hidden = true
+    return
+  }
+  const reload = el('button', null, 'Reload from disk')
+  const keep = el('button', null, 'Keep mine')
+  for (const b of [reload, keep]) b.type = 'button'
+  reload.title = 'Take the questions, notes and Review as they are on disk; your unsaved changes to them are discarded'
+  keep.title = 'Save your questions, notes and Review over the copy on disk'
+  reload.addEventListener('click', () => kg.settleSidecar('reload').then(showState, (err) => setStatus(err.message, true)))
+  keep.addEventListener('click', () => kg.settleSidecar('keep').then(showState, (err) => setStatus(err.message, true)))
+  sidecarEl.replaceChildren(el('span', null, `${place?.name ?? 'The board'}.board.json was changed on disk while you had changes to its questions, notes or Review not yet saved. Both are kept as they are until you choose.`), reload, keep)
+  sidecarEl.hidden = false
 }
 
 // The scene version the person has not changed: set after every change made
@@ -197,16 +299,6 @@ export function applyRequest(req, { fit = true } = {}) {
   replaceScene(restoreElements(straighten(els), null, { refreshDimensions: true }))
   if (api && done.added && fit) api.scrollToContent(undefined, { fitToContent: true, animate: true })
   return done
-}
-
-// Outside edits to the drawing: merged by element, the higher version winning.
-function mergeExternal(incoming) {
-  const out = new Map(elements.map((e) => [e.id, e]))
-  for (const e of incoming) {
-    const have = out.get(e.id)
-    if (!have || (e.version ?? 0) > (have.version ?? 0)) out.set(e.id, e)
-  }
-  replaceScene(restoreElements(straighten([...out.values()]), null))
 }
 
 // ---- questions on the board ----
@@ -670,13 +762,16 @@ export async function mountBoard(container) {
   menuEl.hidden = true
   holder.addEventListener('contextmenu', onContextMenu, true)
   container.addEventListener('pointerdown', (e) => !menuEl.contains(e.target) && hideMenu(), true)
-  const parts = [head]
-  if (info.problem) parts.push(el('div', 'board-problem', info.problem))
-  container.replaceChildren(...parts, body, menuEl)
+  conflictEl = el('div', 'board-problem board-conflict')
+  conflictEl.hidden = true
+  sidecarEl = el('div', 'board-problem')
+  container.replaceChildren(head, conflictEl, sidecarEl, body, menuEl)
+  showSidecar({ problem: info.problem })
   showState(info.state ?? boardState)
   kg.onState(showState)
   kg.onPlaced(showPlace)
-  kg.onStatus((text) => setStatus(text))
+  kg.onStatus((s) => (typeof s === 'string' ? setStatus(s) : setStatus(s?.text ?? '', s?.error === true)))
+  kg.onSidecar(showSidecar)
   kg.onRenamePrompt(promptRename)
   // Before the board is moved, replaced or closed, its pending edits are saved.
   kg.onFlush(() => saveNow().finally(() => kg.flushed()))
@@ -687,10 +782,12 @@ export async function mountBoard(container) {
   // that look only when the person changes the board, so that opening a board
   // writes nothing.
   if (elements.some(offStyle)) elements = restoreElements(straighten(elements), null, { refreshDimensions: true })
-  savedVersion = getSceneVersion(elements)
-  knownVersion = savedVersion
+  // The scene as read is the scene saved, so that opening writes nothing.
+  savedSig = sceneSignature(elements, initialFiles)
+  rebase = true
+  knownVersion = getSceneVersion(elements)
 
-  kg.onExternal((incoming) => mergeExternal(incoming))
+  kg.onExternal(() => onChangedOnDisk())
 
   createRoot(holder).render(
     React.createElement(Excalidraw, {
@@ -711,6 +808,10 @@ export async function mountBoard(container) {
         elements = els
         // A change the app did not make is the person's: they are editing.
         const v = getSceneVersion(els)
+        if (rebase) {
+          rebase = false
+          if (v === knownVersion) savedSig = sceneSignature(els, currentFiles())
+        }
         if (v !== knownVersion) {
           knownVersion = v
           if (!boardState.editing) setState({ editing: true })

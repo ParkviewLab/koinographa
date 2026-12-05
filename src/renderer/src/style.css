@@ -145,6 +145,14 @@ input {
   color: var(--warn);
   font-size: 12px;
 }
+.board-problem[hidden] {
+  display: none;
+}
+.board-problem button {
+  margin-left: 10px;
+  font-size: 12px;
+  padding: 1px 8px;
+}
 .board-error {
   padding: 20px;
   color: var(--error);

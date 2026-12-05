@@ -32,3 +32,13 @@ export const straighten = (els) =>
 // carried over from garnet-scoping has them under garnet-scoping's.
 export const tag = (e) => e?.customData?.koinographa ?? e?.customData?.garnet ?? null
 export const tagged = (data) => ({ customData: { koinographa: data } })
+
+// What a save would write, in short: the elements as they are (deleted ones
+// included), and which images on the board have their data. Two scenes with
+// one signature write one drawing; a sum of versions cannot tell a deletion
+// from an edit elsewhere, so it is not used to tell whether to save.
+export function sceneSignature(elements, files = {}) {
+  const used = elements.filter((e) => e.type === 'image' && !e.isDeleted && e.fileId).map((e) => e.fileId)
+  const present = [...new Set(used)].filter((id) => typeof files?.[id]?.dataURL === 'string').sort()
+  return `${JSON.stringify(elements)}\n${present.join(',')}`
+}

@@ -2,22 +2,33 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The bridge between the window and the main process: the board's files, and
-// the File menu's requests that need the window.
+// the File menu's requests that need the window. Every write carries the
+// generation the page was given when it opened the board, so that a write
+// from a page since replaced is refused.
 import { contextBridge, ipcRenderer } from 'electron'
 
 const on = (channel) => (fn) => ipcRenderer.on(channel, (_e, payload) => fn(payload))
+let generation = null
+const write = (channel, ...args) => ipcRenderer.invoke(channel, generation, ...args)
 
 contextBridge.exposeInMainWorld('koinographa', {
   board: {
-    open: () => ipcRenderer.invoke('board:open'),
-    save: (scene) => ipcRenderer.invoke('board:save', scene),
-    ready: () => ipcRenderer.invoke('board:ready'),
-    picture: (qid, bytes) => ipcRenderer.invoke('board:picture', qid, bytes),
-    setState: (next) => ipcRenderer.invoke('board:set-state', next),
-    rename: (name) => ipcRenderer.invoke('board:rename', name),
+    open: async () => {
+      const info = await ipcRenderer.invoke('board:open')
+      generation = info?.generation ?? null
+      return info
+    },
+    save: (scene, opts) => write('board:save', scene, opts),
+    reload: () => write('board:reload'),
+    ready: () => write('board:ready'),
+    picture: (qid, bytes) => write('board:picture', qid, bytes),
+    setState: (next) => write('board:set-state', next),
+    settleSidecar: (choice) => write('board:settle-sidecar', choice),
+    rename: (name) => write('board:rename', name),
     flushed: () => ipcRenderer.invoke('board:flushed'),
     onExternal: on('board:external'),
     onState: on('board:state'),
+    onSidecar: on('board:sidecar'),
     onFlush: on('board:flush'),
     onPlaced: on('board:placed'),
     onStatus: on('board:status'),
