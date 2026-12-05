@@ -247,7 +247,9 @@ describe('a board on disk', () => {
     await b.check()
     expect(told).toBe(0)
     await writeFile(drawing, drawingText({ elements: [...shape('a', 'rectangle', 'Mine'), ...shape('b', 'ellipse', 'Theirs')] }))
-    await until(() => told > 0)
+    // check() is what the folder's watcher calls; called here, the test does
+    // not depend on when the system delivers the watcher's event.
+    await b.check()
     await b.check()
     expect(told).toBe(1)
     b.close()
