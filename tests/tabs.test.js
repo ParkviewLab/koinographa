@@ -15,7 +15,7 @@ import { drawingText } from '../src/main/board.js'
 import { addFolder, newDraftPath } from '../src/main/attachments.js'
 import { loadSettings } from '../src/main/settings.js'
 import { writeAppMarker, clearAppMarker, appState, takeShowAsks, askToShow, pendingRequests, finishRequest, writeRequest, waitOutcome } from '../src/main/requests.js'
-import { createRegistry, openCheck, clashMessage, renameRefusal, takeAsks, startPlan, saveOpenRecord, readOpenRecord, cleanOpenRecord } from '../src/main/tabs.js'
+import { createRegistry, openCheck, openIfFree, openPlanned, settleEvery, createRecorder, clashMessage, renameRefusal, takeAsks, startPlan, saveOpenRecord, readOpenRecord, cleanOpenRecord } from '../src/main/tabs.js'
 import { createSlot } from '../src/main/slot.js'
 import { createTools } from '../src/plugin/tools.js'
 
@@ -373,6 +373,211 @@ describe('the board in each tab', () => {
       expect(pages[0].sent).toContain('board:flush')
     } finally {
       for (const s of slots) s.close()
+    }
+  })
+})
+
+describe('races between the person and the agents', () => {
+  it('hold the name a board is being renamed to, and keep closing windows out of use', () => {
+    const reg = createRegistry()
+    const w1 = reg.addWindow()
+    const w2 = reg.addWindow()
+    const a = reg.addTab(w1, '/b/A.excalidraw')
+    const v = reg.version()
+    reg.reserve(a, 'Next')
+    expect(reg.version()).toBeGreaterThan(v)
+    expect(reg.named('next')?.id).toBe(a)
+    expect(renameRefusal(reg, null, 'NEXT')).toMatch(/^A board named A is already open/)
+    reg.release(a)
+    expect(reg.named('next')).toBe(null)
+    reg.reserve(a, 'Next')
+    reg.setDrawing(a, '/b/Next.excalidraw')
+    expect(reg.tab(a).reserved).toBe(null)
+    expect(reg.usableWindow()).toBe(w1)
+    reg.setClosing(w1, true)
+    expect(reg.isClosing(w1)).toBe(true)
+    expect(reg.usableWindow()).toBe(w2)
+    reg.setClosing(w2, true)
+    expect(reg.usableWindow()).toBe(null)
+    reg.setClosing(w1, false)
+    expect(reg.usableWindow()).toBe(w1)
+  })
+
+  it('check again before opening when the tabs changed during the check, and open nothing twice', async () => {
+    const a = await makeBoard('A')
+    const reg = createRegistry()
+    const w = reg.addWindow()
+    let sneaked = false
+    // While the check is made, the same board is opened by another path (an agent's ask).
+    const same = async (x, y) => {
+      if (!sneaked) {
+        sneaked = true
+        reg.addTab(w, a)
+      }
+      return sameFile(x, y)
+    }
+    reg.addTab(w, await makeBoard('Other'))
+    const opened = []
+    const r = await openIfFree(reg, a, { same, open: (d) => opened.push(d) })
+    expect(r.open?.drawing).toBe(a)
+    expect(opened).toEqual([])
+    expect(reg.all().filter((t) => t.drawing === a)).toHaveLength(1)
+    const b = await makeBoard('B')
+    expect(await openIfFree(reg, b, { same: sameFile, open: (d) => reg.addTab(w, d) })).toEqual({ opened: expect.any(Number) })
+  })
+
+  it('open the boards of the last quit only while no window is open, each checked before it opens', async () => {
+    const [a, b] = [await makeBoard('A'), await makeBoard('B')]
+    const plan = { boards: [a, b, a], front: b }
+    const reg = createRegistry()
+    let win = null
+    const run = () => openPlanned(reg, plan, { same: sameFile, first: () => (win = reg.addWindow()), open: (d, { front }) => reg.addTab(win, d, { front }) })
+    expect(await run()).toBe(true)
+    expect(reg.all().map((t) => t.drawing)).toEqual([a, b])
+    expect(reg.tab(reg.front()).drawing).toBe(b)
+    // A second launch, while the first's window is open, opens nothing.
+    expect(await run()).toBe(false)
+    expect(reg.all()).toHaveLength(2)
+  })
+
+  it('settle every tab listed, then those that appeared meanwhile, and stop at the first kept open', async () => {
+    const list = [1, 2]
+    const settled = []
+    const ok = await settleEvery(
+      () => list,
+      async (id) => {
+        settled.push(id)
+        if (id === 1) list.push(3)
+        return true
+      },
+    )
+    expect(ok).toBe(true)
+    expect(settled).toEqual([1, 2, 3])
+    const kept = []
+    expect(await settleEvery(() => [1, 2, 3], async (id) => (kept.push(id), id !== 2))).toBe(false)
+    expect(kept).toEqual([1, 2])
+  })
+
+  it('write the record one write at a time, the last state last, and try a failed write again', async () => {
+    let state = { n: 0 }
+    const writes = []
+    let fail = false
+    const record = createRecorder({
+      snapshot: () => ({ ...state }),
+      write: async (r) => {
+        await wait(r.n === 1 ? 30 : 1)
+        if (fail) throw new Error('settings cannot be read')
+        writes.push(r.n)
+      },
+    })
+    state = { n: 1 }
+    const first = record()
+    state = { n: 2 }
+    record()
+    state = { n: 3 }
+    record()
+    await first
+    await record()
+    expect(writes).toEqual([1, 3])
+    fail = true
+    state = { n: 4 }
+    await record()
+    expect(writes).toEqual([1, 3])
+    fail = false
+    await record()
+    expect(writes).toEqual([1, 3, 4])
+    // Nothing is written once stopped.
+    const stopped = createRecorder({ snapshot: () => state, write: async () => writes.push('x'), stopped: () => true })
+    await stopped()
+    expect(writes).not.toContain('x')
+  })
+})
+
+// A page that answers flushes as `flush(msg)` says: a report, or nothing.
+function heldPage(flush) {
+  const page = { slot: null, generation: null, flushes: [] }
+  page.send = (channel, payload) => {
+    if (channel === 'board:flush') {
+      page.flushes.push(payload.settle)
+      const report = flush(payload)
+      if (report) setTimeout(() => page.slot.flushed(report), 5)
+    }
+    if (channel === 'board:request') setTimeout(() => page.slot.requestDone(payload.generation, payload.seq, { added: 1, relabelled: 0, removed: 0, problems: [] }), 5)
+  }
+  return page
+}
+
+describe("a board's held edits, settled before it closes", () => {
+  // The page holds its drawing until told to keep it or take the disk's.
+  const holding = () => heldPage((m) => ({ held: m.settle == null }))
+  const make = async (page, opts = {}) => {
+    const s = (page.slot = createSlot(await makeBoard('Held'), { send: page.send, ...opts }))
+    page.generation = (await s.open()).generation
+    return s
+  }
+
+  for (const [choice, settle, go] of [
+    ['keep', 'keep', true],
+    ['discard', 'reload', true],
+    ['cancel', undefined, false],
+  ]) {
+    it(`are settled as the person chose: ${choice}`, async () => {
+      const page = holding()
+      const s = await make(page)
+      const asked = []
+      try {
+        expect(await s.settle({ ask: async (held) => (asked.push(held), choice) })).toBe(go)
+        expect(asked).toEqual([{ drawing: true, sidecar: false }])
+        expect(page.flushes).toEqual(settle ? [null, settle] : [null])
+      } finally {
+        s.close()
+      }
+    })
+  }
+
+  it('report what was kept but could not be written', async () => {
+    const page = heldPage(() => ({ held: true }))
+    const s = await make(page)
+    let told = false
+    try {
+      expect(await s.settle({ ask: async () => 'keep', unwritten: async () => (told = true) })).toBe(false)
+      expect(told).toBe(true)
+    } finally {
+      s.close()
+    }
+  })
+
+  it('take a page that does not answer a flush to hold nothing, and end a flush when the tab closes', async () => {
+    const page = heldPage(() => null)
+    const s = await make(page, { flushTimeoutMs: 50 })
+    expect(await s.pending(null)).toEqual({ drawing: false, sidecar: false })
+    const slow = await make(heldPage(() => null), { flushTimeoutMs: 60000 })
+    const flushing = slow.flush()
+    slow.close()
+    expect(await flushing).toEqual({ drawing: false })
+    s.close()
+  })
+
+  it('take requests where the board is after it moves, and none while paused', async () => {
+    const page = heldPage(() => ({ held: false }))
+    const s = await make(page)
+    try {
+      expect(s.markReady(page.generation)).toBe(true)
+      const to = join(folder, 'moved', 'Held.excalidraw')
+      await mkdir(join(folder, 'moved'))
+      await s.board.moveTo(to)
+      s.moved()
+      const r1 = await writeRequest(to, { add: [{ kind: 'text', text: 'there' }] })
+      expect(await waitOutcome(to, r1, 3000)).toMatchObject({ added: 1 })
+      await s.pause()
+      expect(s.paused).toBe(true)
+      const r2 = await writeRequest(to, { add: [{ kind: 'text', text: 'later' }] })
+      await s.takeRequests()
+      expect(await pendingRequests(to)).toHaveLength(1)
+      s.resume()
+      expect(await waitOutcome(to, r2, 3000)).toMatchObject({ added: 1 })
+    } finally {
+      s.close()
     }
   })
 })

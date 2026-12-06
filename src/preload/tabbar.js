@@ -15,4 +15,6 @@ contextBridge.exposeInMainWorld('tabbar', {
   // where the pointer was let go, or null when it was let go off the bar.
   dragStart: (id) => ipcRenderer.send('tabs:drag-start', id),
   dragEnd: (id, index) => ipcRenderer.send('tabs:drag-end', { id, index }),
+  // A drag given up (Escape, or the pointer taken away): nothing moves.
+  dragCancel: (id) => ipcRenderer.send('tabs:drag-cancel', id),
 })

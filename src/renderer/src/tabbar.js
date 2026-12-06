@@ -11,7 +11,7 @@
 
 const bar = window.tabbar
 const tabsEl = document.getElementById('tabs')
-let drag = null // { id, x, y, started, el }
+let drag = null // { id, x, y, started, el, pointerId }
 let pending = null // a state that arrived during a drag, drawn when it ends
 
 // The place among this bar's tabs for a pointer at clientX: after each tab
@@ -48,7 +48,7 @@ function render(s) {
       el.append(name, close)
       el.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return
-        drag = { id: t.id, x: e.screenX, y: e.screenY, started: false, el }
+        drag = { id: t.id, x: e.screenX, y: e.screenY, started: false, el, pointerId: e.pointerId }
         el.setPointerCapture(e.pointerId)
       })
       el.addEventListener('pointermove', (e) => {
@@ -57,28 +57,47 @@ function render(s) {
         el.classList.add('dragging')
         bar.dragStart(t.id)
       })
-      const end = (e) => {
+      el.addEventListener('pointerup', (e) => {
         if (!drag) return
-        const d = drag
-        drag = null
-        if (!d.started) {
-          if (e.type === 'pointerup') bar.select(t.id)
-        } else {
+        const d = finish()
+        if (!d.started) bar.select(t.id)
+        else {
           const inside = e.clientX >= 0 && e.clientY >= 0 && e.clientX < window.innerWidth && e.clientY < window.innerHeight
-          bar.dragEnd(t.id, e.type === 'pointerup' && inside ? indexAt(e.clientX) : null)
+          bar.dragEnd(t.id, inside ? indexAt(e.clientX) : null)
         }
-        if (pending) {
-          const p = pending
-          pending = null
-          render(p)
-        } else d.el.classList.remove('dragging')
-      }
-      el.addEventListener('pointerup', end)
-      el.addEventListener('pointercancel', end)
+      })
+      el.addEventListener('pointercancel', cancel)
       return el
     }),
   )
 }
+
+// The drag ends: the tab is drawn again, and a state that arrived during it
+// drawn. Answers the drag that ended.
+function finish() {
+  const d = drag
+  drag = null
+  if (pending) {
+    const p = pending
+    pending = null
+    render(p)
+  } else d.el.classList.remove('dragging')
+  return d
+}
+
+// The drag is given up, by Escape or because the pointer was taken away: the
+// tab stays where it was.
+function cancel() {
+  if (!drag) return
+  const d = finish()
+  try {
+    d.el.releasePointerCapture(d.pointerId)
+  } catch {}
+  if (d.started) bar.dragCancel(d.id)
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') cancel()
+})
 
 bar.onState((s) => (drag ? (pending = s) : render(s)))
 bar.onHover((on) => tabsEl.classList.toggle('over', on))
