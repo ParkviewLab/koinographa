@@ -13,6 +13,7 @@ import { createRoot } from 'react-dom/client'
 import { Excalidraw, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
 import { armGeometry, asLine, tipOf } from './questions.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
+import { oneAtATime } from './queue.js'
 import '@excalidraw/excalidraw/index.css'
 
 const SHAPES = new Set(['rectangle', 'ellipse', 'diamond'])
@@ -54,12 +55,18 @@ const unsaved = () => conflict || sceneSignature(elements, currentFiles()) !== s
 // Saves the drawing now, if it differs from what was last written or read.
 // While the drawing on disk has changed under unsaved edits, nothing is saved
 // until the person chooses (`force`: keep theirs, saving over the copy on disk).
+// One save at a time: each is decided, and carries its base, only once the one
+// before it has answered, so that two never go out from the same base.
+const saves = oneAtATime()
 function saveNow({ force = false } = {}) {
   clearTimeout(saveTimer)
-  if (conflict && !force) return Promise.resolve()
+  return saves(() => saveOnce(force))
+}
+function saveOnce(force) {
+  if (conflict && !force) return
   const files = currentFiles()
   const sig = sceneSignature(elements, files)
-  if (sig === savedSig && !force) return Promise.resolve()
+  if (sig === savedSig && !force) return
   return kg.save({ elements, files, base }, { force }).then(
     (r) => {
       if (r?.conflict) return showConflict()
@@ -72,7 +79,7 @@ function saveNow({ force = false } = {}) {
 
 function scheduleSave() {
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(saveNow, SAVE_MS)
+  saveTimer = setTimeout(() => saveNow(), SAVE_MS)
 }
 
 // ---- the drawing changed on disk ----
@@ -100,6 +107,8 @@ function showFromDisk(scene, from) {
 }
 
 async function onChangedOnDisk() {
+  // A save of the window's own still in flight answers first.
+  await saves.idle()
   if (conflict) return
   if (unsaved()) return showConflict()
   try {
@@ -129,6 +138,8 @@ function showConflict() {
 
 // Reload from disk: the scene's unsaved edits are dropped.
 async function reloadFromDisk() {
+  clearTimeout(saveTimer)
+  await saves.idle()
   try {
     const { scene, base: from } = await kg.reload()
     conflict = false
@@ -828,6 +839,8 @@ export async function mountBoard(container) {
   kg.onFlush(async (msg) => {
     const how = msg?.settle
     try {
+      // A save in flight answers before anything is decided.
+      await saves.idle()
       if (how === 'keep' && unsaved()) await keepMine()
       else if (how === 'reload' && unsaved()) await reloadFromDisk()
       if (how && sidecarHeld) await settleSidecar(how)
