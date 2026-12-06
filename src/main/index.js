@@ -26,13 +26,13 @@ import { loadSettings, noteRecent as recordRecent } from './settings.js'
 import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder, newSessionBoard, newDraftPath } from './attachments.js'
 import { runningSessions, sessionsDir, sessionLabel } from './sessions.js'
 import { moveRequests, writeAppMarker, clearAppMarkerSync, showDir, takeShowAsks } from './requests.js'
-import { createRegistry, openCheck, clashMessage, renameRefusal, takeAsks, startPlan, readOpenRecord, saveOpenRecord } from './tabs.js'
+import { createRegistry, openCheck, openIfFree, openPlanned, settleEvery, createRecorder, clashMessage, renameRefusal, takeAsks, startPlan, readOpenRecord, saveOpenRecord } from './tabs.js'
 import { createSlot } from './slot.js'
 
 const isMac = process.platform === 'darwin'
 // Under Wayland the positions an app is given are not real ones (the tabs
 // trial, 2026-11-24), so no tab leaves its window there.
-const wayland = process.platform === 'linux' && (process.env.XDG_SESSION_TYPE === 'wayland' || Boolean(process.env.WAYLAND_DISPLAY)) && !process.argv.some((a) => a.includes('ozone-platform=x11'))
+const wayland = process.platform === 'linux' && (process.env.XDG_SESSION_TYPE === 'wayland' || Boolean(process.env.WAYLAND_DISPLAY)) && !process.argv.some((a) => /ozone-platform(-hint)?=x11/.test(a))
 const FILTERS = [{ name: 'Boards (Excalidraw drawings)', extensions: ['excalidraw'] }]
 const BAR = 34
 const SIZE = { width: 1200, height: 800 }
@@ -42,6 +42,8 @@ const reg = createRegistry()
 const wins = new Map() // window id → { win: BaseWindow, bar: WebContentsView, closing }
 const views = new Map() // tab id → { view: WebContentsView, slot }
 let quitting = false
+// Quitting has begun: every board is being settled, and no agent's ask is taken.
+let ending = false
 
 const viewOf = (tabId) => views.get(tabId)?.view ?? null
 const slotOf = (tabId) => views.get(tabId)?.slot ?? null
@@ -108,18 +110,17 @@ function title(winId) {
 }
 
 // The record the board tools read, and the record of the boards open kept
-// for the next start, each written when it has changed; neither is changed
-// once quitting begins, so that the boards open then are opened again.
-let recorded = null
-async function record() {
-  if (quitting) return
-  const r = reg.record()
-  const sig = JSON.stringify(r)
-  if (sig === recorded) return
-  recorded = sig
-  await writeAppMarker(r).catch(() => {})
-  await saveOpenRecord(r).catch(() => {})
-}
+// for the next start, written one at a time whenever they have changed;
+// neither is changed once quitting begins, so that the boards open then are
+// opened again.
+const record = createRecorder({
+  snapshot: () => reg.record(),
+  write: async (r) => {
+    await writeAppMarker(r)
+    await saveOpenRecord(r)
+  },
+  stopped: () => quitting,
+})
 
 // After any change to the tabs: every window laid out, its bar and title
 // drawn, the records written and the menu built for the window in use.
@@ -163,8 +164,18 @@ function createWindow({ bounds = null, inactive = false } = {}) {
     if (w.closing || quitting) return
     e.preventDefault()
     if (!isMac && reg.windowIds().length === 1) return app.quit()
+    if (reg.isClosing(id)) return
+    // From now on no board is opened or moved into the window.
+    reg.setClosing(id, true)
     command(async () => {
-      if (!(await settleAll(reg.tabsOf(id)))) return
+      // Whatever goes wrong in settling, the window can be closed again.
+      let go = false
+      try {
+        go = await settleForClose(() => reg.tabsOf(id))
+      } finally {
+        if (!go) reg.setClosing(id, false)
+      }
+      if (!go) return
       w.closing = true
       if (!win.isDestroyed()) win.close()
     })
@@ -232,7 +243,7 @@ function dropTab(tabId) {
 function moveTab(tabId, toId, index) {
   const t = reg.tab(tabId)
   const to = wins.get(toId)
-  if (!t || !to) return
+  if (!t || !to || reg.isClosing(toId)) return
   const fromId = t.win
   if (fromId !== toId) {
     wins.get(fromId)?.win.contentView.removeChildView(viewOf(tabId))
@@ -251,7 +262,8 @@ function moveTab(tabId, toId, index) {
 }
 
 // The window in which a board is opened: the one in use, or a new one.
-const targetWindow = ({ inactive = false } = {}) => reg.focused() ?? createWindow({ inactive })
+// A window being closed is passed over.
+const targetWindow = ({ inactive = false } = {}) => reg.usableWindow() ?? createWindow({ inactive })
 
 // ---- settling a board's held edits ----
 
@@ -265,8 +277,15 @@ function settle(tabId, { quitting: forQuit = false } = {}) {
   const name = () => slot.board.paths.name
   return slot.settle({
     ask: async (held) => {
+      // The board asked about is brought to the front, and its window raised.
       reg.select(tabId)
       await refresh()
+      const win = windowOfTab(tabId)
+      if (win) {
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+      }
       const parts = [held.drawing && 'drawing', held.sidecar && 'questions, notes or Review'].filter(Boolean).join(' and ')
       const r = await box(windowOfTab(tabId), {
         type: 'warning',
@@ -290,17 +309,41 @@ function settle(tabId, { quitting: forQuit = false } = {}) {
   })
 }
 
-// Settles each of several boards in turn, stopping at the first the person
-// keeps open.
-async function settleAll(tabIds, opts) {
-  for (const id of tabIds) if (!(await settle(id, opts))) return false
+// Before boards are closed (a tab, a window, or every board at quitting):
+// each takes no more agents' requests, is settled in turn with the person
+// (the boards `tabs()` lists afresh are settled too, until none is new), and
+// is then saved once more without asking, so that a change made in a page
+// meanwhile is written. Answers whether they may close; when they may not,
+// they take requests again.
+async function settleForClose(tabs, opts) {
+  const paused = new Set()
+  const pause = async () => {
+    for (const id of tabs()) {
+      if (paused.has(id)) continue
+      paused.add(id)
+      await slotOf(id)?.pause()
+    }
+  }
+  let go = false
+  try {
+    await pause()
+    go = await settleEvery(tabs, async (id) => (await pause(), settle(id, opts)))
+  } finally {
+    // The boards that stay open take requests again, also when settling
+    // failed; so does a tab dragged out of a closing window meanwhile.
+    const listed = new Set(tabs())
+    for (const id of paused) if (!go || !listed.has(id)) slotOf(id)?.resume()
+  }
+  if (!go) return false
+  for (const id of tabs()) await slotOf(id)?.pending(null).catch(() => {})
   return true
 }
 
 async function closeTab(tabId) {
   const t = reg.tab(tabId)
-  if (!t || !(await settle(tabId))) return
-  const winId = t.win
+  if (!t || !(await settleForClose(() => (reg.tab(tabId) ? [tabId] : [])))) return
+  if (!reg.tab(tabId)) return
+  const winId = reg.tab(tabId).win
   dropTab(tabId)
   const { emptied } = reg.closeTab(tabId)
   if (emptied) {
@@ -323,7 +366,7 @@ async function closeWindow() {
 // is opened only under another name, if the person renames it. A side-car
 // with no drawing beside it is not a board, and is ignored.
 async function openFile(path) {
-  let drawing = await drawingFor(path)
+  const drawing = await drawingFor(path)
   if (!drawing) return
   const c = await openCheck(reg, drawing, sameFile)
   if (c.open) return bringForward(c.open.id)
@@ -334,11 +377,14 @@ async function openFile(path) {
     await box(windowOfTab(current()), { type: 'error', message: `${basename(drawing)} could not be opened.`, detail: err.code === 'ENOENT' ? 'It is no longer there.' : err.message })
     return refresh()
   }
-  if (c.clash) {
-    drawing = await renameToOpen(drawing, c.clash)
-    if (!drawing) return
+  // Checked again at the moment of opening: an agent's board may have been
+  // opened meanwhile. A board renamed to be opened is opened as any other.
+  const r = await openIfFree(reg, drawing, { same: sameFile, open: (d) => openTab(targetWindow(), d) })
+  if (r.open) return bringForward(r.open.id)
+  if (r.clash) {
+    const renamed = await renameToOpen(drawing, r.clash)
+    return renamed ? openFile(renamed) : undefined
   }
-  openTab(targetWindow(), drawing)
   await refresh()
 }
 
@@ -398,7 +444,10 @@ const renameOptions = (p) => ({ title: `Rename ${p.name} To Open It`, buttonLabe
 const openNames = () => reg.all().map((t) => pairOf(t.drawing).name)
 
 const newBoard = async () => {
-  openTab(targetWindow(), await newDraftPath('Untitled', { taken: openNames() }))
+  for (;;) {
+    const r = await openIfFree(reg, await newDraftPath('Untitled', { taken: openNames() }), { same: sameFile, open: (d) => openTab(targetWindow(), d) })
+    if (r.opened != null) break
+  }
   await refresh()
 }
 
@@ -462,15 +511,34 @@ async function saveAs(tabId) {
   if (there === 'board' && appended && !(await boardReplaceAllowed(target, windowOfTab(tabId)))) return
   if (there === 'stray' && !(await strayAllowed(target, windowOfTab(tabId)))) return
   if (!(await settle(tabId))) return
-  const { warning, base } = await slot.board.saveAs(target)
-  // A draft's side-car that could not be read was carried to the new place.
-  if (draft) {
-    await removePair(p.drawing)
-    await noteRecent(p.drawing, { remove: true }, tabId)
-    // A draft saved elsewhere takes its attachments and waiting requests.
-    await follow(p.drawing, target, tabId)
+  // Checked again, and the name held, at the moment of saving.
+  if (!(await nameStillFree(tabId, pairOf(target).name))) return
+  try {
+    const { warning, base } = await slot.board.saveAs(target)
+    // A draft's side-car that could not be read was carried to the new place.
+    if (draft) {
+      await removePair(p.drawing)
+      await noteRecent(p.drawing, { remove: true }, tabId)
+      // A draft saved elsewhere takes its attachments and waiting requests.
+      await follow(p.drawing, target, tabId)
+    }
+    await placed(tabId, target, warning, base)
+  } finally {
+    reg.release(tabId)
   }
-  await placed(tabId, target, warning, base)
+}
+
+// The name a tab's board is to take, checked again just before the files are
+// written and then held for it until the action ends: answers false, having
+// told the person, when another open board has taken it meanwhile.
+async function nameStillFree(tabId, name) {
+  const refusal = renameRefusal(reg, tabId, name)
+  if (refusal) {
+    await box(windowOfTab(tabId), { type: 'warning', message: refusal })
+    return false
+  }
+  reg.reserve(tabId, name)
+  return true
 }
 
 async function boardReplaceAllowed(target, parent) {
@@ -507,17 +575,22 @@ async function relocate(tabId, target) {
   }
   if (there === 'stray' && !(await strayAllowed(to.drawing, windowOfTab(tabId)))) return { error: null }
   if (!(await settle(tabId))) return { error: null }
-  let warning, base
+  if (!(await nameStillFree(tabId, to.name))) return { error: renameRefusal(reg, tabId, to.name) }
   try {
-    ;({ warning, base } = await slot.board.moveTo(to.drawing, { replaceStray: there === 'stray' }))
-  } catch (err) {
-    await box(windowOfTab(tabId), { type: 'error', message: `The board could not be moved to ${to.dir}.`, detail: err.message })
-    return { error: err.message }
+    let warning, base
+    try {
+      ;({ warning, base } = await slot.board.moveTo(to.drawing, { replaceStray: there === 'stray' }))
+    } catch (err) {
+      await box(windowOfTab(tabId), { type: 'error', message: `The board could not be moved to ${to.dir}.`, detail: err.message })
+      return { error: err.message }
+    }
+    await noteRecent(from, { remove: true }, tabId)
+    await follow(from, to.drawing, tabId)
+    await placed(tabId, to.drawing, warning, base)
+    return {}
+  } finally {
+    reg.release(tabId)
   }
-  await noteRecent(from, { remove: true }, tabId)
-  await follow(from, to.drawing, tabId)
-  await placed(tabId, to.drawing, warning, base)
-  return {}
 }
 
 // After Save As, Rename or Move To: the board's new place is shown in its
@@ -576,7 +649,7 @@ let showing = null
 let showAgain = false
 let launched = false
 function showAsked() {
-  if (!launched || quitting) return Promise.resolve()
+  if (!launched || quitting || ending) return Promise.resolve()
   if (showing) {
     showAgain = true
     return showing
@@ -618,7 +691,7 @@ async function toggleSession(tabId, id) {
 
 // An ordinary numbered draft ("Untitled 2"), attached to the session, in a tab in front.
 async function newBoardFor(r) {
-  openTab(targetWindow(), await newSessionBoard({ session: r.id, taken: openNames() }))
+  await openIfFree(reg, await newSessionBoard({ session: r.id, taken: openNames() }), { same: sameFile, open: (d) => openTab(targetWindow(), d) })
   await refresh()
 }
 
@@ -715,10 +788,6 @@ const frontContents = () => {
   const v = viewOf(current())
   return v && live(v.webContents) ? v.webContents : null
 }
-const zoom = (step) => () => {
-  const wc = frontContents()
-  if (wc) wc.setZoomLevel(step === 0 ? 0 : wc.getZoomLevel() + step)
-}
 const focusedWindow = () => wins.get(reg.focused())?.win ?? null
 
 // The menu acts on the board in front of the window in use, as it is when
@@ -770,10 +839,6 @@ async function buildMenu() {
       {
         label: 'View',
         submenu: [
-          { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: zoom(0) },
-          { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', click: zoom(0.5) },
-          { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: zoom(-0.5) },
-          { type: 'separator' },
           { label: 'Toggle Full Screen', accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11', click: () => focusedWindow()?.setFullScreen(!focusedWindow().isFullScreen()) },
           { type: 'separator' },
           { label: 'Toggle Developer Tools', accelerator: isMac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', click: () => frontContents()?.toggleDevTools() },
@@ -804,7 +869,33 @@ function barAt(point, firstId) {
     }) ?? null
   )
 }
-const windowAt = (point) => reg.windowIds().find((id) => inside(point, wins.get(id).win.getBounds())) ?? null
+// The window under a point of the screen, the drag's own first.
+const windowAt = (point, firstId) =>
+  reg
+    .windowIds()
+    .sort((a, b) => (b === firstId) - (a === firstId))
+    .find((id) => inside(point, wins.get(id).win.getBounds())) ?? null
+
+// Ends the drag in progress, if any, without moving its tab: the timer
+// stops, the bar it was over is no longer outlined, and its picture goes.
+function stopDrag() {
+  const d = drag
+  drag = null
+  if (!d) return null
+  clearInterval(d.timer)
+  const w = wins.get(d.over)
+  if (w && live(w.bar.webContents)) w.bar.webContents.send('tabs:hover', false)
+  // The picture stays a moment, so that a new window is seen to take its place.
+  if (d.preview) setTimeout(() => !d.preview.isDestroyed() && d.preview.destroy(), 60)
+  return d
+}
+
+// A drag given up (Escape, or the pointer taken away): nothing moves.
+function dragCancel(tabId) {
+  stopDrag()
+  const t = reg.tab(tabId)
+  if (t) focusFront(t.win)
+}
 const previewPlace = (point) => ({ x: Math.round(point.x - PREVIEW_WIDTH / 2), y: Math.round(point.y - 11) })
 
 async function dragStart(tabId) {
@@ -813,6 +904,7 @@ async function dragStart(tabId) {
   // The tab dragged is brought to the front, so that its page can be pictured.
   reg.select(tabId)
   await refresh()
+  if (drag !== d) return
   d.timer = setInterval(() => dragStep(screen.getCursorScreenPoint()), 16)
   const image = await viewOf(tabId)
     ?.webContents.capturePage()
@@ -833,8 +925,11 @@ async function dragStart(tabId) {
 
 function dragStep(point) {
   const d = drag
-  if (!d || !reg.tab(d.tabId)) return
-  const over = barAt(point, reg.tab(d.tabId).win)
+  if (!d) return
+  // The tab, or its window, closed under the drag: the drag ends.
+  const t = reg.tab(d.tabId)
+  if (!t || !wins.has(t.win)) return void stopDrag()
+  const over = barAt(point, t.win)
   if (over !== d.over) {
     const was = wins.get(d.over)
     if (was && live(was.bar.webContents)) was.bar.webContents.send('tabs:hover', false)
@@ -854,20 +949,15 @@ function dragStep(point) {
 // The drag ends. `index` is the place in the tab's own bar where the pointer
 // was let go, or null when it was let go off that bar.
 async function dragEnd(tabId, index) {
+  // Whatever becomes of the tab, the drag's timer and picture end first.
+  const d = stopDrag()
   const t = reg.tab(tabId)
-  if (!t) return
+  if (!t || !wins.has(t.win)) return
   if (wayland) {
     // The tabs stay within one window: a drag only reorders them.
     if (Number.isInteger(index)) moveTab(tabId, t.win, index)
+    else focusFront(t.win)
     return
-  }
-  const d = drag
-  drag = null
-  if (d) clearInterval(d.timer)
-  const dropPreview = () => d?.preview && setTimeout(() => !d.preview.isDestroyed() && d.preview.destroy(), 60)
-  if (d?.over != null) {
-    const w = wins.get(d.over)
-    if (w && live(w.bar.webContents)) w.bar.webContents.send('tabs:hover', false)
   }
   const point = screen.getCursorScreenPoint()
   const own = t.win
@@ -879,13 +969,13 @@ async function dragEnd(tabId, index) {
     const at = await w.bar.webContents.executeJavaScript(`indexAt(${Number(x)})`).catch(() => Infinity)
     moveTab(tabId, over, Number.isInteger(at) ? at : Infinity)
   } else {
-    const under = windowAt(point)
+    const under = windowAt(point, own)
     if (under === own) {
       // Let go over its own window's board: nothing moves.
+      focusFront(own)
     } else if (under != null) moveTab(tabId, under, Infinity)
     else tearOut(tabId, point, d?.size ? { ...previewPlace(point), ...d.size } : null)
   }
-  dropPreview()
 }
 
 // A tab let go where no window of the app is: a window of its own, starting
@@ -955,7 +1045,13 @@ function registerIpc() {
     if (windowOfBar(e.sender) != null && reg.tab(id)) command(() => closeTab(id))
   })
   ipcMain.on('tabs:drag-start', (e, id) => {
-    if (windowOfBar(e.sender) != null) dragStart(id).catch(() => {})
+    if (windowOfBar(e.sender) == null) return
+    // The keys go to the bar during a drag, so that Escape gives it up.
+    e.sender.focus()
+    dragStart(id).catch(() => {})
+  })
+  ipcMain.on('tabs:drag-cancel', (e, id) => {
+    if (windowOfBar(e.sender) != null) dragCancel(id)
   })
   ipcMain.on('tabs:drag-end', (e, msg) => {
     if (windowOfBar(e.sender) != null) dragEnd(msg?.id, Number.isInteger(msg?.index) ? msg.index : null).catch(() => {})
@@ -965,12 +1061,16 @@ function registerIpc() {
 // At start: the boards open at the last quit, in one window, the one in front
 // then in front again, with the boards asked for while the app was not
 // running; with none, a new draft.
+// Only while no window is open: a launch asked for again (a second start, or
+// macOS's activate, during the first) opens nothing a second time.
 async function launch() {
   try {
+    if (reg.windowIds().length) return
     const plan = await startPlan({ record: await readOpenRecord(), asks: await takeShowAsks(), exists, same: sameFile })
+    if (reg.windowIds().length) return
     if (!plan.boards.length) return await newBoard()
-    const winId = targetWindow()
-    for (const b of plan.boards) openTab(winId, b, { front: b === plan.front })
+    let winId = null
+    await openPlanned(reg, plan, { same: sameFile, first: () => (winId = createWindow()), open: (d, { front }) => openTab(winId, d, { front }) })
     await refresh()
   } finally {
     launched = true
@@ -994,8 +1094,18 @@ app.on('second-instance', () => {
 app.on('before-quit', (e) => {
   if (quitting || !first) return
   e.preventDefault()
+  if (ending) return
+  // From now on no agent's ask is taken, and no board takes a request.
+  ending = true
   command(async () => {
-    if (!(await settleAll(reg.all().map((t) => t.id), { quitting: true }))) return
+    // Whatever goes wrong in settling, the app can be quit again.
+    let go = false
+    try {
+      go = await settleForClose(() => reg.all().map((t) => t.id), { quitting: true })
+    } finally {
+      if (!go) ending = false
+    }
+    if (!go) return
     quitting = true
     app.quit()
   })
@@ -1014,6 +1124,7 @@ app.whenReady().then(() => {
   setInterval(() => {
     for (const { slot } of views.values()) slot.takeRequests()
     showAsked().catch(() => {})
+    record().catch(() => {})
   }, 2000)
   watchShowAsks()
   app.on('activate', () => {

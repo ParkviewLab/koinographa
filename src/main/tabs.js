@@ -19,11 +19,15 @@ import { loadSettings, updateSettings } from './settings.js'
 const nameKey = (drawing) => pairOf(drawing).name.toLowerCase()
 
 export function createRegistry() {
-  const windows = new Map() // id → { id, order: [tab id], front: tab id or null }
-  const tabs = new Map() // id → { id, drawing, win }
+  const windows = new Map() // id → { id, order: [tab id], front: tab id or null, closing }
+  const tabs = new Map() // id → { id, drawing, win, reserved }
   let nextWin = 1
   let nextTab = 1
   let focused = null
+  // Moves on at every change of the tabs and windows, so that a check made
+  // across awaits can tell whether it still holds.
+  let version = 0
+  const changed = () => ++version
 
   const win = (id) => {
     const w = windows.get(id)
@@ -41,9 +45,11 @@ export function createRegistry() {
   }
 
   return {
+    version: () => version,
     addWindow() {
+      changed()
       const id = nextWin++
-      windows.set(id, { id, order: [], front: null })
+      windows.set(id, { id, order: [], front: null, closing: false })
       focused ??= id
       return id
     },
@@ -51,6 +57,7 @@ export function createRegistry() {
     removeWindow(id) {
       const w = windows.get(id)
       if (!w) return []
+      changed()
       for (const t of w.order) tabs.delete(t)
       windows.delete(id)
       if (focused === id) focused = windows.keys().next().value ?? null
@@ -61,8 +68,9 @@ export function createRegistry() {
     // front whatever is asked.
     addTab(winId, drawing, { front = true, index = Infinity } = {}) {
       const w = win(winId)
+      changed()
       const id = nextTab++
-      tabs.set(id, { id, drawing: resolve(drawing), win: winId })
+      tabs.set(id, { id, drawing: resolve(drawing), win: winId, reserved: null })
       w.order.splice(Math.max(0, Math.min(index, w.order.length)), 0, id)
       if (front || w.front == null) w.front = id
       return id
@@ -71,6 +79,7 @@ export function createRegistry() {
     closeTab(id) {
       const t = tabs.get(id)
       if (!t) return { win: null, emptied: false }
+      changed()
       const w = unlink(t)
       tabs.delete(id)
       return { win: w.id, emptied: w.order.length === 0 }
@@ -81,6 +90,7 @@ export function createRegistry() {
     moveTab(id, toId, index = Infinity) {
       const t = tabs.get(id)
       if (!t) return { from: null, emptied: false }
+      changed()
       const to = win(toId)
       const fromId = t.win
       if (fromId === toId) {
@@ -96,7 +106,10 @@ export function createRegistry() {
     // Brings a tab to the front of its window.
     select(id) {
       const t = tabs.get(id)
-      if (t) win(t.win).front = id
+      if (t) {
+        changed()
+        win(t.win).front = id
+      }
     },
     focus(winId) {
       if (windows.has(winId)) focused = winId
@@ -104,7 +117,38 @@ export function createRegistry() {
     // The board a tab shows has moved, been renamed or saved elsewhere.
     setDrawing(id, drawing) {
       const t = tabs.get(id)
-      if (t) t.drawing = resolve(drawing)
+      if (!t) return
+      changed()
+      t.drawing = resolve(drawing)
+      t.reserved = null
+    },
+    // While a tab's board is being renamed, saved as or moved, the name it is
+    // to bear is held for it, so that no board of that name is opened
+    // meanwhile; `release` gives it up when the action does not go ahead.
+    reserve(id, name) {
+      const t = tabs.get(id)
+      if (!t) return
+      changed()
+      t.reserved = String(name)
+    },
+    release(id) {
+      const t = tabs.get(id)
+      if (t) t.reserved = null
+    },
+    // A window whose boards are being settled before it closes takes no new
+    // tab; the mark is taken off if the person keeps it open.
+    setClosing(winId, closing) {
+      const w = windows.get(winId)
+      if (w) w.closing = closing === true
+    },
+    isClosing: (winId) => windows.get(winId)?.closing === true,
+    // The window a board is opened in: the window in use, unless it is
+    // closing, then any other that is not; null when there is none.
+    usableWindow() {
+      const f = this.focused()
+      if (f != null && !windows.get(f).closing) return f
+      for (const w of windows.values()) if (!w.closing) return w.id
+      return null
     },
     tab: (id) => tabs.get(id) ?? null,
     hasWindow: (id) => windows.has(id),
@@ -121,10 +165,11 @@ export function createRegistry() {
     // Every tab, window by window, each in its bar's order.
     all: () => [...windows.values()].flatMap((w) => w.order.map((id) => tabs.get(id))),
     byDrawing: (drawing) => [...tabs.values()].find((t) => t.drawing === resolve(drawing)) ?? null,
-    // The open tab whose board bears `name` (any case), other than `except`.
+    // The open tab whose board bears `name` (any case), or is about to,
+    // other than `except`.
     named(name, except = null) {
       const key = String(name).toLowerCase()
-      return [...tabs.values()].find((t) => t.id !== except && nameKey(t.drawing) === key) ?? null
+      return [...tabs.values()].find((t) => t.id !== except && (nameKey(t.drawing) === key || t.reserved?.toLowerCase() === key)) ?? null
     },
     // What the board tools read: every open board, with its window and
     // whether it is in front there, and the board in front of the window in
@@ -149,6 +194,21 @@ export async function openCheck(reg, drawing, same) {
   for (const t of reg.all()) if (t.drawing === p || (await same(t.drawing, p))) return { open: t }
   const clash = reg.named(pairOf(p).name)
   return clash ? { clash } : {}
+}
+
+// Opens `drawing` only if, at the moment of opening, it is not open and no
+// board of its name is: the check is made again whenever the tabs changed
+// while it was being made, and `open(drawing)`, which must add the tab to the
+// registry before it returns, is called with no wait after it. Answers
+// `{ opened }` (what `open` answered), `{ open }` or `{ clash }`.
+export async function openIfFree(reg, drawing, { same, open }) {
+  for (;;) {
+    const v = reg.version()
+    const c = await openCheck(reg, drawing, same)
+    if (v !== reg.version()) continue
+    if (c.open || c.clash) return c
+    return { opened: open(resolve(drawing)) }
+  }
 }
 
 // What the person is told when a board of the name of one being opened is
@@ -181,14 +241,13 @@ export async function takeAsks(reg, asks, { same, exists, open }) {
   const done = []
   for (const ask of asks) {
     if (!(await exists(ask.board))) continue
-    const c = await openCheck(reg, ask.board, same)
+    const c = await openIfFree(reg, ask.board, { same, open: (d) => open(d, { front: ask.front === true }) })
     if (c.open) {
       if (ask.front) reg.select(c.open.id)
       done.push({ board: c.open.drawing, did: ask.front ? 'front' : 'none' })
     } else if (c.clash) {
       done.push({ board: resolve(ask.board), did: 'clash', clash: c.clash.drawing })
     } else {
-      await open(resolve(ask.board), { front: ask.front === true })
       done.push({ board: resolve(ask.board), did: ask.front ? 'opened in front' : 'opened behind' })
     }
   }
@@ -241,4 +300,71 @@ export async function startPlan({ record, asks = [], exists, same }) {
     if (got) front = got
   }
   return { boards, front: front ?? boards[0] ?? null }
+}
+
+// At start, and when the app is activated with no window: the boards of the
+// plan are opened only while no window is open, so that a start asked for
+// twice opens nothing twice; and each is checked against the boards open
+// just before it is opened. `open(drawing, { front })` opens one, adding it
+// to the registry before it returns; `first()` is called once, before the
+// first is opened (to make the window). Answers whether anything was done.
+export async function openPlanned(reg, plan, { same, open, first = () => {} }) {
+  if (reg.windowIds().length) return false
+  first()
+  for (const b of plan.boards) await openIfFree(reg, b, { same, open: (d) => open(d, { front: b === plan.front }) })
+  return true
+}
+
+// ---- closing ----
+
+// Settles every tab `tabs()` lists, one at a time with `settle(id)`, and then
+// any listed afresh that were not yet settled (a tab opened or moved in while
+// the person was answering), until none is new. Answers false as soon as one
+// may not close.
+export async function settleEvery(tabs, settle) {
+  const done = new Set()
+  for (;;) {
+    const next = tabs().filter((id) => !done.has(id))
+    if (!next.length) return true
+    for (const id of next) {
+      if (!(await settle(id))) return false
+      done.add(id)
+    }
+  }
+}
+
+// ---- the record the tools read ----
+
+// Writes the record of the boards open, one write at a time: a call while one
+// is under way asks for another pass, which writes the state as it is then,
+// so that writes never land out of order and the last one written is the
+// state last asked for. A state is taken as written only once `write`
+// succeeds, so a failed write is tried again at the next call. Nothing is
+// written once `stopped()`.
+export function createRecorder({ snapshot, write, stopped = () => false }) {
+  let written = null
+  let running = null
+  let again = false
+  return function record() {
+    if (running) {
+      again = true
+      return running
+    }
+    running = (async () => {
+      do {
+        again = false
+        if (stopped()) break
+        const r = snapshot()
+        const sig = JSON.stringify(r)
+        if (sig === written) continue
+        try {
+          await write(r)
+          written = sig
+        } catch {}
+      } while (again)
+    })().finally(() => {
+      running = null
+    })
+    return running
+  }
 }
