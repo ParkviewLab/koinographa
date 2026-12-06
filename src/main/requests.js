@@ -152,8 +152,6 @@ export async function moveRequests(from, to) {
   }
 }
 
-// The app records the board it shows (or none); the server asks whether the
-// app is running and showing a given board.
 // A board an agent has just made for its session is shown at once (decision
 // 20): the board tools' server leaves a file naming it in
 // `~/.koinographa/show/`, and the app, running or next started, takes each
@@ -180,6 +178,8 @@ export async function takeShowAsks() {
   return out
 }
 
+// The app records the board it shows (or none); the server asks whether the
+// app is running and showing a given board.
 export async function writeAppMarker(board) {
   await mkdir(home(), { recursive: true })
   await writeAtomic(appFile(), JSON.stringify({ pid: process.pid, board: board ? resolve(board) : null }) + '\n')

@@ -193,12 +193,19 @@ export function createTools({ context, waitMs = 4000 }) {
       const board = await newSessionBoard({ session: ctx.session, project: ctx.project })
       t = { board }
       await askToShow(board)
-      const shown = await waitShown(board)
-      made = `Made a new board for this session, ${pairOf(board).name}: a draft in Koinographa's folder (${board}) until the person saves it elsewhere. ${shown ? 'Koinographa now shows it.' : 'Koinographa shows it when it next runs.'}\n`
+      await waitShown(board)
+      made = `Made a new board for this session, ${pairOf(board).name}: a draft in Koinographa's folder (${board}) until the person saves it elsewhere.`
     }
     const reported = problems.length ? ` Problems: ${problems.join('; ')}.` : ''
-    if (!Object.keys(request).length) return `${header(t.board)}\n${made}Nothing to change.${reported}`
-    return `${header(t.board)}\n${made}${await send(t.board, request)}${reported}`
+    const result = Object.keys(request).length ? await send(t.board, request) : 'Nothing to change.'
+    // Whether the new board is shown is said after the change, from the app's
+    // state then, so that the two never disagree.
+    if (made) {
+      const app = await appState()
+      made += app.board === resolve(t.board) ? ' Koinographa shows it.' : app.running ? ' Koinographa was asked to show it, and has not yet.' : ' Koinographa shows it when it next starts.'
+      made += '\n'
+    }
+    return `${header(t.board)}\n${made}${result}${reported}`
   }
 
   async function answer(args, ctx) {

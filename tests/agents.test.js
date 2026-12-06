@@ -378,7 +378,7 @@ describe('the board tools', () => {
     const out = await t.call('board_change', { add: [{ kind: 'rectangle', text: 'Start' }] })
     expect(out).toMatch(/Made a new board for this session, proj session/)
     expect(out).toMatch(/Queued: Koinographa is not running/)
-    expect(out).toMatch(/Koinographa shows it when it next runs/)
+    expect(out).toMatch(/Koinographa shows it when it next starts/)
     const [b] = await boardsOf({ session: 's1' })
     expect(isDraft(b.board)).toBe(true)
     // The new board is asked to be shown, once.
@@ -420,10 +420,20 @@ describe('the board tools', () => {
     stop = true
     await app
     await clearAppMarker()
-    expect(out).toMatch(/Koinographa now shows it/)
+    expect(out).toMatch(/Koinographa shows it\./)
     expect(out).toMatch(/added 1/)
     expect(out).not.toMatch(/Queued/)
   })
+
+  it('say truly when Koinographa runs but has not shown the new board', async () => {
+    await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
+    await writeAppMarker(await makeBoard('Other'))
+    const out = await tools().call('board_change', { add: [{ kind: 'rectangle', text: 'Wait' }] })
+    await clearAppMarker()
+    expect(out).toMatch(/Koinographa was asked to show it, and has not yet/)
+    expect(out).toMatch(/Queued: Koinographa is showing another board/)
+    expect(out).not.toMatch(/when it next starts/)
+  }, 10000)
 
   it("check images' paths before sending", async () => {
     const one = await makeBoard('One')

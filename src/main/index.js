@@ -335,17 +335,24 @@ function takeRequests() {
 // A board an agent has just made for its session is shown (decision 20). Of
 // several asked for together, the newest is shown; a board no longer there is
 // passed over. Answers whether one was shown.
+// An ask arriving while one is being taken is taken in another pass.
 let showing = null
+let showAgain = false
 function showAsked() {
-  if (showing) return showing
+  if (showing) {
+    showAgain = true
+    return showing
+  }
   showing = command(async () => {
-    const asked = await takeShowAsks()
-    for (const p of asked.reverse()) {
-      if (!(await exists(p))) continue
-      if (board?.paths.drawing !== p) await openFile(p)
-      return true
-    }
-    return false
+    do {
+      showAgain = false
+      const asked = await takeShowAsks()
+      for (const p of asked.reverse()) {
+        if (!(await exists(p))) continue
+        if (board?.paths.drawing !== p) await openFile(p)
+        break
+      }
+    } while (showAgain)
   }).finally(() => {
     showing = null
   })
