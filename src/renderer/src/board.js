@@ -846,7 +846,7 @@ export async function mountBoard(container) {
       await saves.idle()
       if (how === 'keep' && unsaved()) await keepMine()
       else if (how === 'reload' && unsaved()) await reloadFromDisk()
-      if (how && sidecarHeld) await settleSidecar(how)
+      if (how && (msg?.sidecar || sidecarHeld)) await settleSidecar(how)
       await saveNow()
     } finally {
       kg.flushed({ held: unsaved() })

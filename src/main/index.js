@@ -33,10 +33,11 @@ const describe = () => {
 const box = (options) => (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
 
 // The window's pending edits are saved (held ones settled as `settle` says:
-// 'keep', 'reload', or null), then every write asked for is done. Answers
-// whether the window still holds edits it could not write.
+// 'keep', 'reload', or null; the side-car too when `sidecar` says it is held),
+// then every write asked for is done. Answers whether the window still holds
+// edits it could not write.
 let flushWaiters = []
-function flush(settle = null) {
+function flush(settle = null, sidecar = false) {
   if (!board) return Promise.resolve({ drawing: false })
   const settled = async (r) => (await board?.settled(), r)
   if (!win || win.isDestroyed()) return settled({ drawing: false })
@@ -48,14 +49,16 @@ function flush(settle = null) {
       clearTimeout(timer)
       resolve({ drawing: report?.held === true })
     })
-    send('board:flush', { settle })
+    send('board:flush', { settle, sidecar })
   }).then(settled)
 }
 
 // What is held back from the board's files after a flush: the window's
 // drawing, and the board's questions, notes and Review.
 async function pending(settle) {
-  const { drawing } = await flush(settle)
+  // The window settles a held side-car itself, so that the balloons of the
+  // questions dropped with it go too.
+  const { drawing } = await flush(settle, settle != null && board ? await board.heldSidecar() : false)
   return { drawing, sidecar: board ? await board.heldSidecar() : false }
 }
 
@@ -169,7 +172,7 @@ async function strayAllowed(target) {
 async function save() {
   if (isDraft(board.paths.drawing)) return saveAs()
   const held = await pending(null)
-  if (held.drawing || held.sidecar) send('board:status', { text: 'Not saved: the board changed on disk while you had changes, or they could not be written. Choose Reload from disk or Keep mine.', error: true })
+  if (held.drawing || held.sidecar) send('board:status', { text: 'Not saved: the board changed on disk while you had changes, or one of its files cannot be read or written; the notice above the board says which. You are asked about your changes before the board is closed or left.', error: true })
   else send('board:status', 'Saved.')
 }
 
