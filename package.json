@@ -19,7 +19,8 @@
   },
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "build": "electron-vite build && npm run build:plugin",
+    "build:plugin": "vite build -c plugin.vite.config.js",
     "lint": "eslint .",
     "test": "vitest run",
     "build:dist": "electron-vite build && electron-builder"

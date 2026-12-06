@@ -3,3 +3,4 @@ out/
 dist/
 legal/
 .DS_Store
+.claude/

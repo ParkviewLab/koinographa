@@ -15,7 +15,7 @@ SPDX-License-Identifier = "CC-BY-4.0"
 
 # --- Code, build configuration, workflows, lockfile → AGPL-3.0-or-later -----
 [[annotations]]
-path = [".github/**", "LICENSE", "package.json", "package-lock.json", "electron-builder.yml"]
+path = [".github/**", "LICENSE", "package.json", "package-lock.json", "electron-builder.yml", "plugin/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Gary Frattarola <garyf@parkviewlab.ai>"
 SPDX-License-Identifier = "AGPL-3.0-or-later"

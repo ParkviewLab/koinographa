@@ -18,7 +18,7 @@ import { stat } from 'node:fs/promises'
 import { pairOf, drawingFor, exists, SIDECAR } from '../main/files.js'
 import { boardsOf, projectBoards, newSessionBoard } from '../main/attachments.js'
 import { readBoard, answerOnDisk } from '../main/agentside.js'
-import { writeRequest, waitOutcome, appState, MAX_IMAGE_BYTES } from '../main/requests.js'
+import { writeRequest, waitOutcome, appState, pendingRequests, MAX_IMAGE_BYTES } from '../main/requests.js'
 
 const BOARD = {
   type: 'string',
@@ -120,7 +120,9 @@ export function createTools({ context, waitMs = 4000 }) {
     if (t.none) return noBoard(ctx)
     if (t.several) return listing(t.several)
     try {
-      return `${header(t.board)}\n\n${await readBoard(t.board)}`
+      const waiting = (await pendingRequests(t.board)).length
+      const note = waiting ? `${plural(waiting, 'change')} from agents ${waiting === 1 ? 'waits' : 'wait'} for Koinographa to open this board, and ${waiting === 1 ? 'is' : 'are'} not shown below.\n\n` : ''
+      return `${header(t.board)}\n\n${note}${await readBoard(t.board)}`
     } catch (err) {
       return `${header(t.board)}\n\nRefused: the board could not be read: ${err.message}`
     }

@@ -289,6 +289,7 @@ describe('the board tools', () => {
     const [b] = await boardsOf({ session: 's1' })
     expect(isDraft(b.board)).toBe(true)
     expect((await pendingRequests(b.board))[0].request.add).toEqual([{ kind: 'rectangle', text: 'Start' }])
+    expect(await t.call('board_read', {})).toMatch(/1 change from agents waits for Koinographa to open this board/)
     // A client with no session makes no board.
     expect(await tools({ session: null, project: null, cwd: null }).call('board_change', { add: [{ kind: 'text', text: 'x' }] })).toMatch(/attached to this client/)
   })

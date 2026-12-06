@@ -1,0 +1,6 @@
+{
+  "name": "koinographa",
+  "description": "Koinographa inside Claude Code: the board tools (an MCP server), the watcher that brings the person's signals on a session's boards to the session, and the rules for answering them",
+  "author": { "name": "Gary Frattarola" },
+  "license": "AGPL-3.0-or-later"
+}
