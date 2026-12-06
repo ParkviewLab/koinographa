@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process'
 import { pairOf, draftsDir, sidecarText, isDraft, listDrafts } from '../src/main/files.js'
 import { drawingText, openBoard } from '../src/main/board.js'
 import { loadSettings, updateSettings, noteRecent, settingsFile } from '../src/main/settings.js'
-import { attach, detach, attachmentsOf, moveAttachments, boardsOf, knownBoards, boardsNamed, nameTakenBy, newDraftPath, addFolder, newSessionBoard } from '../src/main/attachments.js'
+import { attach, detach, attachmentsOf, moveAttachments, boardsOf, knownBoards, boardsNamed, newDraftPath, addFolder, newSessionBoard } from '../src/main/attachments.js'
 import { registerSession, readSession, runningSessions, sessionOfProcess, sessionLabel } from '../src/main/sessions.js'
 import { writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, clearAppMarkerSync, appState, takeShowAsks } from '../src/main/requests.js'
 import { applyAnswer, answerOnDisk, readBoard, carryOutRequests } from '../src/main/agentside.js'
@@ -151,15 +151,6 @@ describe('attachments', () => {
     expect(await boardsNamed('deep')).toEqual([deep])
     const fresh = await makeBoard('Fresh', { where: join(folder, 'Plans') })
     expect(await boardsNamed('FRESH')).toEqual([fresh])
-  })
-
-  it('tell when another known board bears a name, passing over the board itself', async () => {
-    const plan = await makeBoard('Plan')
-    await addFolder(folder)
-    const mine = await makeBoard('Mine', { where: join(dir, 'mine') })
-    expect(await nameTakenBy('plan', { except: [mine] })).toBe(plan)
-    expect(await nameTakenBy('Plan', { except: [plan] })).toBeNull()
-    expect(await nameTakenBy('Other', { except: [mine] })).toBeNull()
   })
 
   it('make a numbered draft board for a session, attached to it, named apart from every known board', async () => {
@@ -398,7 +389,7 @@ describe('the board tools', () => {
     await attach({ board: a, session: 's1' })
     for (const call of [['board_read', {}], ['board_change', { add: [{ kind: 'text', text: 'x' }] }], ['board_answer', { reviewed: true }]]) {
       const out = await tools().call(call[0], { ...call[1], board: 'Plan' })
-      expect(out).toMatch(/^Refused: 2 Koinographa boards are named "Plan"; name one by its path:\n- /)
+      expect(out).toMatch(/^Refused: 2 Koinographa boards are named "Plan"; name one by its path, asking the person which if you cannot tell:\n- /)
       expect(out).toContain(`- ${a}`)
       expect(out).toContain(`- ${b}`)
     }
@@ -480,7 +471,7 @@ describe('the board tools', () => {
     expect(mine).toContain(one)
     expect(mine).toContain(made)
     expect((await pendingRequests(made))[0].request.add).toEqual([{ kind: 'ellipse', text: 'Switch' }])
-    // It is asked to be shown, once, as a session's first board is.
+    // It is asked to be shown, once: the person asked for it.
     expect(out).toMatch(/Koinographa shows it when it next starts/)
     expect(await takeShowAsks()).toEqual([made])
     expect(await takeShowAsks()).toEqual([])
@@ -489,10 +480,20 @@ describe('the board tools', () => {
     expect(empty).toMatch(/Made a new board for this session, Sketch 2: /)
     expect(empty).toMatch(/Nothing to change\.$/)
     expect(await takeShowAsks()).toEqual([join(draftsDir(), 'Sketch 2.excalidraw')])
-    // A later change to it asks for nothing to be shown.
-    await t.call('board_change', { board: made, add: [{ kind: 'text', text: 'Later' }] })
+    // A change of the agent's own choosing asks for nothing to be shown, and waits.
+    const own = await t.call('board_change', { board: made, unasked: true, add: [{ kind: 'text', text: 'Later' }] })
+    expect(own).toMatch(/Queued: Koinographa is not running/)
+    expect(own).not.toMatch(/shows it/)
     expect(await takeShowAsks()).toEqual([])
-    expect(await t.call('board_read', { board: made })).toMatch(/2 changes from agents wait for Koinographa to open this board/)
+    // A later change the person asked for asks for the board to be shown again.
+    const again = await t.call('board_change', { board: made, add: [{ kind: 'text', text: 'Asked' }] })
+    expect(again).toMatch(/Koinographa shows it when it next starts\.\nQueued: Koinographa is not running/)
+    expect(await takeShowAsks()).toEqual([made])
+    expect(await t.call('board_read', { board: made })).toMatch(/3 changes from agents wait for Koinographa to open this board/)
+    // A board the agent makes of its own choosing is not asked to be shown.
+    const ownBoard = await t.call('board_change', { newBoard: 'Own', unasked: true })
+    expect(ownBoard).toMatch(/Made a new board for this session, Own: .* elsewhere\.\nNothing to change\.$/)
+    expect(await takeShowAsks()).toEqual([])
     // Numbered against every board this machine knows, not only the drafts.
     await makeBoard('switch', { where: join(folder, 'deep') })
     await addFolder(folder)
@@ -510,6 +511,20 @@ describe('the board tools', () => {
     expect(await t.call('board_change', { newBoard: '  ' })).toMatch(/^Refused: newBoard is the name/)
     expect(await tools({ session: null, cwd: null }).call('board_change', { newBoard: 'Free' })).toMatch(/^Refused: a new board is made for a session/)
     expect(await t.call('board_change', { board: 'Nameless', add: [{ kind: 'text', text: 'x' }] })).toMatch(/give newBoard in board_change/)
+  })
+
+  it('take a name to mean the board Koinographa shows, when two boards bear it', async () => {
+    await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
+    await makeBoard('Plan', { where: join(folder, 'a') })
+    const b = await makeBoard('plan', { where: join(folder, 'b') })
+    await addFolder(folder)
+    const t = tools()
+    expect(await t.call('board_read', { board: 'Plan' })).toMatch(/^Refused: 2 Koinographa boards are named "Plan"/)
+    await writeAppMarker(b)
+    const out = await t.call('board_read', { board: 'Plan' })
+    await clearAppMarker()
+    expect(out).toMatch(/^Koinographa board: plan \(/)
+    expect(out).toContain(b)
   })
 
   it('make a board on request in a session with none, and say truly when Koinographa runs but has not shown it', async () => {

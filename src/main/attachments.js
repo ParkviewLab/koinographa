@@ -122,21 +122,6 @@ export async function boardsNamed(name, known = null) {
   return (known ?? (await knownBoards())).filter((b) => nameKey(pairOf(b).name) === want)
 }
 
-// Another known board named `name`, not one of `except` (by file identity),
-// or null.
-export async function nameTakenBy(name, { except = [] } = {}) {
-  const ids = new Set()
-  for (const p of except) {
-    const st = await stat(p).catch(() => null)
-    if (st) ids.add(`${st.dev}:${st.ino}`)
-  }
-  for (const b of await boardsNamed(name)) {
-    const st = await stat(b).catch(() => null)
-    if (st && !ids.has(`${st.dev}:${st.ino}`)) return b
-  }
-  return null
-}
-
 // The boards of a session, each as `{ board }`: those attached to it whose
 // drawing is still there.
 export async function boardsOf({ session = null } = {}) {

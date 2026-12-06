@@ -15,7 +15,7 @@ import { pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupa
 import { loadSettings, noteRecent as recordRecent } from './settings.js'
 import { createGate } from './gate.js'
 import { settleHeld } from './held.js'
-import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder, newSessionBoard, newDraftPath, nameTakenBy } from './attachments.js'
+import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder, newSessionBoard, newDraftPath } from './attachments.js'
 import { runningSessions, sessionsDir, sessionLabel } from './sessions.js'
 import { moveRequests, requestsDir, writeAppMarker, clearAppMarkerSync, showDir, takeShowAsks } from './requests.js'
 import { carryOutRequests } from './agentside.js'
@@ -189,40 +189,21 @@ async function save() {
   else send('board:status', 'Saved.')
 }
 
-// Names are unique among the boards this machine knows wherever Koinographa
-// writes a board under a name: a name another known board bears (other than
-// the board itself) is refused, and the person told where that board is.
-// Answers the refusal, or null.
-async function nameClash(target, self) {
-  const name = pairOf(target).name
-  const other = await nameTakenBy(name, { except: [self] })
-  if (!other) return null
-  const message = `A board named "${name}" is already at ${other}. Each board has its own name; choose another.`
-  await box({ type: 'warning', message })
-  return message
-}
-
 // Save As: the board written as a new pair, which the window then shows. A
-// draft, saved, leaves Koinographa's folder. A name another board bears is
-// refused, and the save dialog shown again.
+// draft, saved, leaves Koinographa's folder. Any name may be chosen: boards
+// in different folders may bear one name, as files may.
 async function saveAs() {
   const p = board.paths
   const draft = isDraft(p.drawing)
-  let defaultPath = join(draft ? app.getPath('documents') : p.dir, `${p.name}${DRAWING}`)
-  let target, appended
-  for (;;) {
-    const r = await dialog.showSaveDialog(win, {
-      title: draft ? 'Save Board' : 'Save Board As',
-      defaultPath,
-      filters: FILTERS,
-      properties: ['createDirectory', 'showOverwriteConfirmation'],
-    })
-    if (r.canceled || !r.filePath) return
-    ;({ target, appended } = saveAsTarget(r.filePath))
-    if (target === p.drawing || (await sameFile(target, p.drawing))) return draft ? undefined : save()
-    if (!(await nameClash(target, p.drawing))) break
-    defaultPath = target
-  }
+  const r = await dialog.showSaveDialog(win, {
+    title: draft ? 'Save Board' : 'Save Board As',
+    defaultPath: join(draft ? app.getPath('documents') : p.dir, `${p.name}${DRAWING}`),
+    filters: FILTERS,
+    properties: ['createDirectory', 'showOverwriteConfirmation'],
+  })
+  if (r.canceled || !r.filePath) return
+  const { target, appended } = saveAsTarget(r.filePath)
+  if (target === p.drawing || (await sameFile(target, p.drawing))) return draft ? undefined : save()
   const there = await occupant(target)
   // A board there under the name chosen: the save dialog asked already whether
   // to replace it; under the name with the extension added, it did not.
@@ -264,8 +245,6 @@ async function relocate(target) {
     await dialog.showMessageBox(win, { type: 'warning', message, detail: 'Choose another name or folder.' })
     return { error: message }
   }
-  const clash = await nameClash(to.drawing, from)
-  if (clash) return { error: clash, clash: true }
   if (there === 'stray' && !(await strayAllowed(to.drawing))) return { error: null }
   if (!(await settle())) return { error: null }
   let warning, base
@@ -484,10 +463,7 @@ async function watchHome() {
 async function rename(name) {
   const n = cleanName(name)
   if (!n) return { error: 'A name cannot be empty, begin with a full stop, or contain / \\ or :.' }
-  const r = await relocate(join(board.paths.dir, `${n}${DRAWING}`))
-  // A name another board bears: the person names the board again.
-  if (r.clash) send('board:rename-prompt')
-  return r
+  return relocate(join(board.paths.dir, `${n}${DRAWING}`))
 }
 
 async function moveDialog() {
