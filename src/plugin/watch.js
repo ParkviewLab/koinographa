@@ -59,7 +59,9 @@ export async function look(id, boards) {
   const now = await standingSignals(boards)
   const seen = await readSeen(id)
   const fresh = now.filter((s) => !seen.has(s.key))
-  await writeSeen(id, new Set(now.map((s) => s.key)))
+  const keys = new Set(now.map((s) => s.key))
+  // Written only when what stands has changed, not at every look.
+  if (keys.size !== seen.size || fresh.length) await writeSeen(id, keys)
   return fresh.map((s) => s.text)
 }
 

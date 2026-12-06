@@ -13,7 +13,7 @@
 
 import { readFile, readdir, mkdir, unlink } from 'node:fs/promises'
 import { join, basename, dirname } from 'node:path'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { home, writeAtomic } from './files.js'
 import { cleanId } from './settings.js'
 import { alive } from './lock.js'
@@ -46,6 +46,32 @@ export async function projectName(cwd) {
     return basename(dir).replace(/\.git$/, '')
   }
   return basename(cwd) || null
+}
+
+// A process's parent and command name, from `ps`; null when it cannot be read.
+function psLookup(pid) {
+  try {
+    const out = execFileSync('ps', ['-o', 'ppid=', '-o', 'comm=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 }).trim()
+    const m = /^(\d+)\s+(.*)$/.exec(out)
+    return m ? { ppid: Number(m[1]), comm: m[2] } : null
+  } catch {
+    return null
+  }
+}
+
+// The Claude Code a hook or the board tools' server runs under: the parent
+// process, or, when Claude Code started it through a shell that did not hand
+// its process over (`sh -c …`), the first parent that is not a shell, at most
+// three levels up.
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh'])
+export function ownerPid(start = process.ppid, lookup = psLookup) {
+  let pid = start
+  for (let i = 0; i < 3; i++) {
+    const p = lookup(pid)
+    if (!p || !SHELLS.has(basename(p.comm).replace(/^-/, '')) || !(p.ppid > 1)) break
+    pid = p.ppid
+  }
+  return pid
 }
 
 // Records a session, keeping the time it was first recorded. `pid` is the

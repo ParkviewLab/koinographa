@@ -411,13 +411,28 @@ async function boardMenu(current) {
 }
 
 // The menu follows the sessions as they start and end, and the drafts an
-// agent makes.
+// agent makes. It is rebuilt only when the list of running sessions or of
+// drafts has changed, not at every write in those folders (a session's
+// record at the end of each turn, a draft's autosave), so that a menu the
+// person has open is not closed under them.
 const homeWatchers = []
+let menuSignature = null
+async function menuInputs() {
+  const sessions = await runningSessions().catch(() => [])
+  return JSON.stringify([sessions.map((r) => [r.id, sessionLabel(r)]), await listDrafts()])
+}
 async function watchHome() {
+  menuSignature = await menuInputs()
   let timer = null
-  const later = () => {
+  const later = (_event, name) => {
+    if (name && (name.startsWith('.') || !/\.(json|excalidraw)$/.test(name))) return
     clearTimeout(timer)
-    timer = setTimeout(() => buildMenu().catch(() => {}), 500)
+    timer = setTimeout(async () => {
+      const sig = await menuInputs()
+      if (sig === menuSignature) return
+      menuSignature = sig
+      buildMenu().catch(() => {})
+    }, 500)
   }
   for (const d of [sessionsDir(), draftsDir()]) {
     try {
@@ -521,6 +536,8 @@ function createWindow() {
     if (win === w) {
       win = null
       windowReady = false
+      // No window carries out requests now: answers go to the side-car.
+      writeAppMarker(null).catch(() => {})
     }
   })
   // A link opens in the system's browser; the window never leaves the app's page.
@@ -568,6 +585,7 @@ function registerIpc() {
     if (!current(e, token)) return null
     board.ready()
     windowReady = true
+    writeAppMarker(board.paths.drawing).catch(() => {})
     takeRequests()
     return null
   })

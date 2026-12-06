@@ -10,15 +10,15 @@
 // outright. Another MCP client has no session: its boards are named by path,
 // or found for the project of the folder it runs in.
 
-import { readSession, sessionOfProcess, projectName } from '../main/sessions.js'
+import { readSession, sessionOfProcess, projectName, ownerPid } from '../main/sessions.js'
 
-export async function sessionContext({ env = process.env, ppid = process.ppid, cwd = process.cwd() } = {}) {
+export async function sessionContext({ env = process.env, ppid = null, cwd = process.cwd() } = {}) {
   const named = async (id) => {
     const r = await readSession(id)
     return r ? { session: r.id, project: r.project, cwd: r.cwd } : { session: id, project: await projectName(cwd), cwd }
   }
   if (env.KOINOGRAPHA_SESSION) return named(env.KOINOGRAPHA_SESSION)
-  const r = await sessionOfProcess(ppid)
+  const r = await sessionOfProcess(ppid ?? ownerPid())
   if (r) return { session: r.id, project: r.project, cwd: r.cwd }
   if (env.CLAUDE_CODE_SESSION_ID) return named(env.CLAUDE_CODE_SESSION_ID)
   return { session: null, project: await projectName(cwd), cwd }

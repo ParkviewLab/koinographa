@@ -18,7 +18,7 @@
 // turn. The watcher ends without a signal when its Claude Code has ended.
 
 import { readFile } from 'node:fs/promises'
-import { registerSession, pruneSessions } from '../main/sessions.js'
+import { registerSession, pruneSessions, ownerPid } from '../main/sessions.js'
 import { boardsOf } from '../main/attachments.js'
 import { pairOf } from '../main/files.js'
 import { cleanId } from '../main/settings.js'
@@ -39,7 +39,7 @@ export async function readInput(stream = process.stdin) {
 const sessionIdOf = (input, env) => cleanId(input?.session_id) ?? cleanId(env.CLAUDE_CODE_SESSION_ID)
 
 // The text put into the session's context: the rules, then its boards.
-export async function startText({ input, rules, env = process.env, owner = process.ppid }) {
+export async function startText({ input, rules, env = process.env, owner = ownerPid() }) {
   const id = sessionIdOf(input, env)
   const record = id ? await registerSession({ id, cwd: input?.cwd ?? null, pid: owner }) : null
   await pruneSessions().catch(() => {})
@@ -51,7 +51,7 @@ export async function startText({ input, rules, env = process.env, owner = proce
 }
 
 // Answers the exit code and the text for stderr.
-export async function rewake({ input, env = process.env, owner = process.ppid, intervalMs = 1000 }) {
+export async function rewake({ input, env = process.env, owner = ownerPid(), intervalMs = 1000 }) {
   if (input?.hook_event_name === 'SessionStart' && input?.source === 'startup') return { code: 0 }
   const id = sessionIdOf(input, env)
   if (!id) return { code: 0 }

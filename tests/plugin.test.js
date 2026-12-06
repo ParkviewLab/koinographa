@@ -5,7 +5,7 @@
 // of a session's boards, and the hooks, against scratch folders with
 // KOINOGRAPHA_HOME in a temporary folder.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile, mkdir, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -13,9 +13,9 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { pairOf, sidecarText } from '../src/main/files.js'
 import { drawingText } from '../src/main/board.js'
 import { attach } from '../src/main/attachments.js'
-import { readSession } from '../src/main/sessions.js'
+import { readSession, ownerPid } from '../src/main/sessions.js'
 import { createServer } from '../src/plugin/server.js'
-import { look, watch, claimWatcher, pidFile } from '../src/plugin/watch.js'
+import { look, watch, claimWatcher, pidFile, seenFile } from '../src/plugin/watch.js'
 import { startText, rewake } from '../src/plugin/hooks.js'
 
 let dir
@@ -79,6 +79,15 @@ describe('the watcher', () => {
     expect(await look('s1', boards)).toEqual([expect.stringMatching(/^Review on the board One/)])
   })
 
+  it('leaves its record of what was seen alone while nothing changes', async () => {
+    const b = await makeBoard('One', { review: true, reviewAt: 'T1' })
+    await look('s1', [{ board: b }])
+    const before = (await stat(seenFile('s1'))).mtimeMs
+    await new Promise((r) => setTimeout(r, 30))
+    expect(await look('s1', [{ board: b }])).toEqual([])
+    expect((await stat(seenFile('s1'))).mtimeMs).toBe(before)
+  })
+
   it('waits for a signal on a board attached while it watches, and ends when its owner has', async () => {
     const b = await makeBoard('One')
     const context = async () => ({ session: 's1', project: null })
@@ -104,6 +113,15 @@ describe('the watcher', () => {
 })
 
 describe('the hooks', () => {
+  it('find the Claude Code they run under through the shells that started them', () => {
+    const tree = { 10: { ppid: 9, comm: 'node' }, 20: { ppid: 21, comm: '/bin/sh' }, 21: { ppid: 22, comm: '-bash' }, 22: { ppid: 1, comm: 'claude' } }
+    const lookup = (pid) => tree[pid] ?? null
+    expect(ownerPid(10, lookup)).toBe(10)
+    expect(ownerPid(20, lookup)).toBe(22)
+    expect(ownerPid(99, lookup)).toBe(99)
+    expect(ownerPid(process.ppid)).toBeGreaterThan(0)
+  })
+
   it("record the session at its start and put the rules and its boards into its context", async () => {
     const b = await makeBoard('One')
     await attach({ board: b, session: 's1' })
