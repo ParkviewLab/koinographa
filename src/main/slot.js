@@ -28,6 +28,9 @@ export function createSlot(drawing, { send, flushTimeoutMs = 10000, askTimeoutMs
   // carried out.
   let ready = false
   let closed = false
+  // While its tab, its window or the app is being closed, the board takes no
+  // agent's request; the requests wait in their folder.
+  let paused = false
   let flushWaiters = []
   let settling = null
   let watcher = null
@@ -78,9 +81,9 @@ export function createSlot(drawing, { send, flushTimeoutMs = 10000, askTimeoutMs
     taking = (async () => {
       do {
         takeAgain = false
-        if (!ready || closed) break
+        if (!ready || closed || paused) break
         const generation = gate.current()
-        const current = () => ready && !closed && gate.current() === generation
+        const current = () => ready && !closed && !paused && gate.current() === generation
         await carryOutRequests({ board, askWindow: windowAsk.ask(board.paths.drawing, generation), current, told: waitingTold }).catch(() => {})
       } while (takeAgain)
     })().finally(() => {
@@ -167,6 +170,19 @@ export function createSlot(drawing, { send, flushTimeoutMs = 10000, askTimeoutMs
         settling = null
       })
       return settling
+    },
+    // Closing begins: no request is taken until `resume`, the closing
+    // having been cancelled. Answers once a pass under way has stopped.
+    pause() {
+      paused = true
+      return taking ?? Promise.resolve()
+    },
+    resume() {
+      paused = false
+      takeRequests()
+    },
+    get paused() {
+      return paused
     },
     // The tab is closed: nothing more is written or carried out for it.
     close() {
