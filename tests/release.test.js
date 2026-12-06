@@ -79,10 +79,25 @@ describe('the manual page', () => {
   })
 
   it('renders the shipped manual, whole', () => {
-    const html = manualHtml(read('docs/manual.md'))
+    const md = read('docs/manual.md')
+    const html = manualHtml(md)
     expect(html).toContain('<h1>Koinographa manual</h1>')
+    expect(html).toContain('<hr>')
+    expect(html).toContain('<p class="foot">© 2026')
     expect(html).not.toContain('**')
     expect(html).not.toContain('\uE000')
+    expect(html).not.toContain('](')
+    expect(html).not.toContain('`')
+    expect(html).not.toContain('<sub>')
+    // No line of the source is left as literal text of a paragraph or an item.
+    for (const l of html.split('\n')) {
+      const m = /^<(?:p|li)[^>]*>(.*)$/.exec(l)
+      if (m) expect(m[1]).not.toMatch(/^(#{1,6} |---|\d+\. |\* |- )/)
+    }
+  })
+
+  it('ends a list at a line that follows it directly', () => {
+    expect(manualHtml('- one\n- two\nafter\n')).toBe('<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n<p>after</p>')
   })
 
   it('is shipped with the app', () => {

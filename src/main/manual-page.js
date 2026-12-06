@@ -3,8 +3,9 @@
 //
 // The page of the manual window, made from the manual's Markdown (docs/manual.md,
 // shipped with the app). It reads the small subset the manual is written in:
-// headings, paragraphs, bulleted lists, fenced code, and within a line code
-// spans, bold and links. It imports nothing from Electron, so that it is tested
+// headings (levels 1 to 3), paragraphs, bulleted lists, fenced code, a rule
+// (`---`), a footer line set in `<sub>`, and within a line code spans, bold and
+// links. It imports nothing from Electron, so that it is tested
 // without it, and it escapes everything before it marks anything up.
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
@@ -47,6 +48,20 @@ export function manualHtml(markdown) {
       out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`)
       continue
     }
+    if (/^-{3,}\s*$/.test(line)) {
+      flush()
+      closeList()
+      out.push('<hr>')
+      continue
+    }
+    // The footer: a line set in <sub>, as the handbook's Markdown footers are.
+    const sub = /^<sub>(.*)<\/sub>\s*$/.exec(line)
+    if (sub) {
+      flush()
+      closeList()
+      out.push(`<p class="foot">${inline(sub[1])}</p>`)
+      continue
+    }
     const li = /^- (.*)$/.exec(line)
     if (li) {
       flush()
@@ -60,6 +75,8 @@ export function manualHtml(markdown) {
       closeList()
       continue
     }
+    // A line that is neither a list item nor blank ends a list before it.
+    closeList()
     para.push(line.trim())
   }
   flush()
@@ -73,7 +90,7 @@ const STYLE = `
   html,body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.65 system-ui,sans-serif}
   main{max-width:46rem;margin:0 auto;padding:8px 28px 56px;-webkit-user-select:text}
   h1{font-size:22px;margin:28px 0 12px} h2{font-size:17px;margin:32px 0 8px;padding-top:12px;border-top:1px solid var(--line)} h3{font-size:14px;margin:22px 0 6px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
-  p,li{margin:0 0 10px} ul{padding-left:22px}
+  p,li{margin:0 0 10px} hr{border:0;border-top:1px solid var(--line);margin:36px 0 12px} .foot{font-size:12px;color:var(--muted)} ul{padding-left:22px}
   a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
   code{font:12.5px ui-monospace,Menlo,monospace;background:var(--panel);padding:1px 5px;border-radius:3px}
   pre{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:10px 14px;overflow-x:auto} pre code{background:none;padding:0}`
