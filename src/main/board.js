@@ -244,6 +244,10 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
   let lastElements = []
   // The hash of the drawing last reported as changed on disk.
   let reported = null
+  // The hash of the empty drawing written for a board never written before
+  // (Save As or Move of a new draft): a save from the window's base of no
+  // drawing at all is taken while the drawing on disk is still that one.
+  let blank = null
   // The files of the images on the board, by file id.
   let fileTypes = new Map()
   let ready = false
@@ -334,6 +338,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
       if (text == null) return { scene: null, base: null }
       const { data } = await readDrawing(p.drawing)
       takeDrawing(text, data)
+      blank = null
       await writeImages(lastFiles)
       await writeRendition()
       return { scene: { elements: lastElements, files: lastFiles }, base: diskHash }
@@ -416,7 +421,8 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
     return run(async () => {
       const disk = await readText(p.drawing)
       const base = scene && 'base' in scene ? (scene.base ?? null) : diskHash
-      if (!force && disk != null && hashOf(disk) !== base) {
+      const fromBlank = base === null && blank != null && hashOf(disk) === blank
+      if (!force && disk != null && hashOf(disk) !== base && !fromBlank) {
         if (hashOf(disk) !== diskHash && hashOf(disk) !== reported) {
           reported = hashOf(disk)
           onExternal?.()
@@ -432,6 +438,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
       diskHash = hashOf(text)
       await writeAtomic(p.drawing, text)
       takeDrawing(text, data)
+      blank = null
       // The pair is complete from the first save.
       if (sidecarSeen == null) await writeSidecar()
       await writeImages(lastFiles)
@@ -464,6 +471,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
   async function writePair(target) {
     const b = pairOf(target)
     if ((await sameFile(b.drawing, p.drawing)) || (await sameFile(b.sidecar, p.sidecar))) throw new Error(`${b.drawing} is this board's own file.`)
+    const fresh = lastText == null
     const text = lastText ?? drawingText()
     await mkdir(b.dir, { recursive: true })
     const replaced = await readFile(b.drawing).catch(() => null)
@@ -486,6 +494,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
       }
     }
     takeDrawing(text, JSON.parse(text))
+    blank = fresh ? diskHash : null
     return b
   }
 

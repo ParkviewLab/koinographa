@@ -172,11 +172,25 @@ describe('save as, by name', () => {
     expect((await b.load()).base).toBeNull()
     const { base } = await b.saveAs(join(folder, 'First.excalidraw'))
     expect(base).toEqual(expect.any(String))
-    // A save still from the unwritten draft's base is refused: the window takes up the new one.
-    expect(await b.save({ elements: rect('a', 'Drawn'), base: null })).toEqual({ conflict: true })
     expect(await b.save({ elements: rect('a', 'Drawn'), base })).toMatchObject({ saved: true })
     expect(await readFile(join(folder, 'First.excalidraw'), 'utf8')).toContain('Drawn')
     b.close()
+  })
+
+  it('takes a save sent from no drawing at all while a new draft is being saved elsewhere', async () => {
+    const b = openBoard(await nextDraft())
+    await b.load()
+    await b.saveAs(join(folder, 'Racing.excalidraw'))
+    // The window's save went out before it heard of the new place: its base is still no drawing.
+    expect(await b.save({ elements: rect('a', 'Drawn'), base: null })).toMatchObject({ saved: true })
+    // Once that drawing is changed on disk, a save from no drawing is refused.
+    const c = openBoard(await nextDraft())
+    await c.load()
+    await c.saveAs(join(folder, 'Changed.excalidraw'))
+    await writeFile(join(folder, 'Changed.excalidraw'), drawingText({ elements: rect('b', 'Theirs') }))
+    expect(await c.save({ elements: rect('a', 'Mine'), base: null })).toEqual({ conflict: true })
+    b.close()
+    c.close()
   })
 
   it('never writes a board over its own files reached by another path', async () => {
