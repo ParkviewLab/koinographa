@@ -79,11 +79,11 @@ An agent reads and changes a board through three tools served by Koinographa's o
 
 ### Installing the plugin
 
-The application carries the plugin as a local marketplace in its resources folder, in a folder named `plugin`: on macOS `/Applications/Koinographa.app/Contents/Resources/plugin`, and on Ubuntu, for the `.deb` package, `/opt/Koinographa/resources/plugin`. An AppImage has no fixed folder: `./Koinographa-*.AppImage --appimage-extract` unpacks one beside it, and its `squashfs-root/resources/plugin` is the marketplace. From a terminal, add the marketplace and install the plugin:
+The application carries the plugin as a local marketplace in its resources folder, in a folder named `plugin`: on macOS `/Applications/Koinographa.app/Contents/Resources/plugin`, and on Ubuntu, for the `.deb` package, `/opt/Koinographa/resources/plugin`. An AppImage has no fixed folder: `./koinographa-*.AppImage --appimage-extract` unpacks one beside it, and its `squashfs-root/resources/plugin` is the marketplace. From a terminal, add the marketplace and install the plugin:
 
 ```
 claude plugin marketplace add /Applications/Koinographa.app/Contents/Resources/plugin
-claude plugin install koinographa@koinographa-dev
+claude plugin install koinographa@koinographa
 ```
 
 Without a scope option the plugin is installed for oneself, in every project. Adding `--scope local` to the second command limits it to the repository in which the command is run. The installation changes Claude Code's own settings only; nothing is written into `~/.claude/CLAUDE.md`. Sessions started after the installation have the tools; a session already running does not.
