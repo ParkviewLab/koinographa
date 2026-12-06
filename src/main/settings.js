@@ -73,6 +73,13 @@ export async function loadSettings() {
   return r.settings ?? cleanSettings(null)
 }
 
+// Throws, with the reason, when the settings cannot be read, so that work that
+// ends in changing them is not begun.
+export async function checkSettings() {
+  const r = await readSettings()
+  if (r.problem) throw new Error(`${settingsFile()} cannot be read (${r.problem}); it is left as it is, and nothing was changed in it. Repair or remove it.`)
+}
+
 // Changes the settings: `fn` is given them as they are on disk now and
 // answers them changed. Answers what was written. Settings that cannot be
 // read are never written over, so that the attachments they hold are not

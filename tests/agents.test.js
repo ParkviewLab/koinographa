@@ -17,6 +17,7 @@ import { registerSession, readSession, runningSessions, sessionOfProcess, projec
 import { writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, clearAppMarkerSync, appState } from '../src/main/requests.js'
 import { applyAnswer, answerOnDisk, readBoard, carryOutRequests } from '../src/main/agentside.js'
 import { createTools } from '../src/plugin/tools.js'
+import { createWindowAsk } from '../src/main/windowask.js'
 import { sessionContext } from '../src/plugin/context.js'
 
 const rect = (id, text) => [
@@ -157,7 +158,6 @@ describe('sessions', () => {
     git(outer, 'add', 'notes.md')
     git(outer, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x')
     const container = join(outer, 'github', 'koinographa')
-    expect(await projectName(container)).toBe('koinographa')
     // With its worktrees: their repository's name.
     const repo = join(container, 'koinographa-develop')
     await mkdir(repo)
@@ -166,9 +166,47 @@ describe('sessions', () => {
     expect(await projectName(container)).toBe('the-board')
     expect(await projectName(repo)).toBe('the-board')
     expect(await projectName(outer)).toBe('dev')
+    // A folder the repository does not track, up to its top: the repository's.
     const loose = join(outer, 'github', 'loose')
     await mkdir(loose)
-    expect(await projectName(loose)).toBe('loose')
+    expect(await projectName(loose)).toBe('dev')
+    const built = join(repo, 'out', 'plugin')
+    await mkdir(built, { recursive: true })
+    expect(await projectName(built)).toBe('the-board')
+    // Unless another repository's .git is passed on the way.
+    const inner = join(outer, 'github', 'inner')
+    await mkdir(join(inner, '.git', 'x'), { recursive: true })
+    await mkdir(join(inner, 'sub'))
+    expect(await projectName(join(inner, 'sub'))).toBe('sub')
+  })
+
+  it('make no draft for a session while the settings cannot be read', async () => {
+    await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
+    await writeFile(settingsFile(), 'broken')
+    await expect(newSessionBoard({ session: 's1', project: 'proj' })).rejects.toThrow(/cannot be read/)
+    expect(await readdir(process.env.KOINOGRAPHA_HOME)).not.toContain('drafts')
+  })
+
+  it("answer a request sent again with what the window did, even after a late answer", async () => {
+    const sent = []
+    const w = createWindowAsk({ send: (m) => sent.push(m), timeoutMs: 20 })
+    const ask = w.ask('/b/One.excalidraw', 3)
+    expect(await ask({ remove: ['a'] }, 'r1')).toEqual({ timeout: true })
+    // The answer arrives late; the request sent again is not sent to the window.
+    w.reply(sent[0].seq, { removed: 1 })
+    expect(await ask({ remove: ['a'] }, 'r1')).toEqual({ removed: 1 })
+    expect(sent).toHaveLength(1)
+    // Refused and waiting answers are not taken for what was done.
+    const p = ask({ add: [] }, 'r2')
+    w.reply(sent[1].seq, { wait: 'later' })
+    expect(await p).toEqual({ wait: 'later' })
+    const q = w.ask('/b/One.excalidraw', 4)({ add: [] }, 'r2')
+    expect(sent[2]).toMatchObject({ id: 'r2', generation: 4 })
+    w.reply(sent[2].seq, { added: 0 })
+    expect(await q).toEqual({ added: 0 })
+    // Another board's request of the same id is its own.
+    w.ask('/b/Two.excalidraw', 4)({}, 'r1')
+    expect(sent).toHaveLength(4)
   })
 
   it("set a session's project at its start only, from the folder Claude Code started in", async () => {

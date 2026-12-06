@@ -68,19 +68,25 @@ async function worktreesIn(dir) {
 // The name of the project a folder belongs to:
 //   1. a folder at the top of a repository's worktree, or holding files the
 //      repository tracks: the repository's name (repositoryName);
-//   2. a container folder of worktrees, or a folder within one that no
-//      repository tracks: the repository's name, read from its worktrees,
-//      else the container's own name;
-//   3. otherwise the folder's own name.
-// A folder that only lies below a repository's top without being tracked by
-// it (a folder of clones inside a repository of notes) is not taken for that
-// repository.
+//   2. a container folder of worktrees, or a folder within one, met on the
+//      way up from the folder: the repository's name, read from its
+//      worktrees, else the container's own name;
+//   3. a folder the repository does not track, below its top with no other
+//      repository's `.git` on the way up: the repository's name;
+//   4. otherwise the folder's own name.
+// So a container of clones inside a repository of notes (as ~/dev holds
+// github/ParkviewLab/koinographa/) takes the clones' name, not the notes'.
 export async function projectName(cwd) {
   const dir = real(cwd)
   const top = await git(dir, ['rev-parse', '--show-toplevel'])
   if (top && (real(top) === dir || (await git(dir, ['ls-tree', '--name-only', 'HEAD', '.'])))) return (await repositoryName(dir)) ?? basename(dir)
-  for (let d = dir, i = 0; i < 3 && d !== dirname(d); d = dirname(d), i++) {
-    if (top && real(top) === d) break
+  // Outside any repository, three levels up at most.
+  for (let d = dir, i = 0; d !== dirname(d) && (top || i < 3); d = dirname(d), i++) {
+    // Up to the repository's top, with no repository of its own on the way:
+    // a folder the repository does not track (a build's output, say) is the
+    // repository's project.
+    if (top && real(top) === d) return (await repositoryName(d)) ?? basename(d)
+    if (top && d !== dir && (await exists(join(d, '.git')))) break
     const trees = await worktreesIn(d)
     if (trees.length) {
       for (const t of trees) {

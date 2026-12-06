@@ -18,7 +18,7 @@
 import { readdir, mkdir, open } from 'node:fs/promises'
 import { join, resolve, dirname } from 'node:path'
 import { pairOf, exists, DRAWING, isDraft, nextDraft, writeAtomic, sidecarText, draftsDir } from './files.js'
-import { loadSettings, updateSettings, cleanId, cleanProject } from './settings.js'
+import { loadSettings, updateSettings, checkSettings, cleanId, cleanProject } from './settings.js'
 import { drawingText } from './board.js'
 
 const same = (a, b) => (a.session ? b.session === a.session : b.project === a.project) && b.board === a.board
@@ -131,6 +131,8 @@ export async function boardsOf({ session = null, project = null } = {}) {
 // the person saves it elsewhere, and attaches it to the session. Its name is
 // the session's project's, with "session" after it.
 export async function newSessionBoard({ session, project = null }) {
+  // The board is made only when its attachment can be recorded.
+  await checkSettings()
   await mkdir(draftsDir(), { recursive: true })
   // The name is claimed by making the file, so that two boards made at once
   // never take the same one.
