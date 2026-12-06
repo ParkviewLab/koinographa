@@ -483,7 +483,12 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
       if (sidecarProblem && (await exists(p.sidecar))) await writeAtomic(b.sidecar, await readFile(p.sidecar))
       else await writeAtomic(b.sidecar, (side = sidecarOut()))
     } catch (err) {
-      await (replaced ? writeAtomic(b.drawing, replaced) : rm(b.drawing, { force: true })).catch(() => {})
+      try {
+        await (replaced ? writeAtomic(b.drawing, replaced) : rm(b.drawing, { force: true }))
+      } catch (back) {
+        const undone = replaced ? 'the board it replaced could not be put back' : 'the drawing written there could not be removed'
+        throw Object.assign(new Error(`The side-car could not be written to ${b.sidecar} (${err.message}), and ${undone} (${back.message}): ${b.drawing} is now this board's drawing, without its side-car.`, { cause: err }), { code: 'SPLIT' })
+      }
       throw err
     }
     if (side != null) {
