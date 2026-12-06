@@ -8,23 +8,26 @@ SPDX-PackageSupplier = "Gary Frattarola <garyf@parkviewlab.ai>"
 
 # --- Documentation and repository metadata → CC-BY-4.0 ----------------------
 [[annotations]]
-path = ["docs/**", "README.md", "LICENSING.md", "REUSE.toml", ".gitignore", "AGENTS.md", "CLAUDE.md"]
+path = ["docs/**", "README.md", "CHANGELOG.md", "LICENSING.md", "REUSE.toml", ".gitignore", "AGENTS.md", "CLAUDE.md"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Gary Frattarola <garyf@parkviewlab.ai>"
 SPDX-License-Identifier = "CC-BY-4.0"
 
 # --- Code, build configuration, workflows, lockfile → AGPL-3.0-or-later -----
 [[annotations]]
-path = [".github/**", "LICENSE", "package.json", "package-lock.json", "electron-builder.yml", "plugin/**"]
+path = [".github/**", "LICENSE", "package.json", "package-lock.json", "electron-builder.yml", "plugin/**", "scripts/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Gary Frattarola <garyf@parkviewlab.ai>"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
 
-# --- The app icon is a mark: all rights reserved ----------------------------
-# No icon exists yet; the bucket is ready for build/icon.png. When one is added,
-# add LICENSES/LicenseRef-AllRightsReserved.txt with it.
+# --- The app icon and other brand artwork are marks: all rights reserved ---
+# build/ is the brand bucket: electron-builder takes the app's icon from
+# build/icon.png (1024 x 1024) and derives the rest. The icon is still to come;
+# the bucket is ready for it. When the icon is added, add
+# LICENSES/LicenseRef-AllRightsReserved.txt (the handbook's text) with it: REUSE
+# fails on a license text that no file uses.
 [[annotations]]
-path = ["build/icon.png", "build/icon.svg", "build/icon.icns"]
+path = ["build/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Gary Frattarola <garyf@parkviewlab.ai>"
 SPDX-License-Identifier = "LicenseRef-AllRightsReserved"

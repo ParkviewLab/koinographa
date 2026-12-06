@@ -4,7 +4,7 @@ Koinographa is a board shared by a person and AI agents: drawings with questions
 
 ## Status
 
-In development; no release yet. The app opens, edits and saves boards, several at once in tabs that can be dragged out into windows of their own and back: the drawing, questions asked of its shapes with the answers joined to them and follow-up questions in chains, the agent's notes, Editing and Review, and images. The agents' side is built: the board tools as an MCP server, Koinographa's Claude Code plugin with its watcher and start-up rules, boards attached to sessions, and boards named by name from any session. It has been tested headless only, not yet in a running Claude Code session.
+In development; no release yet, though the release is wired: a tag `v*` on `main` builds a signed and notarised macOS `.dmg` and, for Ubuntu, an `.AppImage` and a `.deb` (no Windows installer; see [`docs/decisions.md`](docs/decisions.md)), and the app carries its Claude Code plugin and its licence notices. The app's icon is still to come: until `build/icon.png` exists, the default Electron icon ships. The app opens, edits and saves boards, several at once in tabs that can be dragged out into windows of their own and back: the drawing, questions asked of its shapes with the answers joined to them and follow-up questions in chains, the agent's notes, Editing and Review, and images. The agents' side is built: the board tools as an MCP server, Koinographa's Claude Code plugin with its watcher and start-up rules, boards attached to sessions, and boards named by name from any session. It has been tested headless only, not yet in a running Claude Code session.
 
 ## Boards
 
@@ -34,6 +34,8 @@ A board is attached to a session in this machine's settings: by the person, in t
 
 Koinographa's plugin (`plugin/koinographa/`, built into `out/plugin/` by `npm run build`) carries the MCP server; a watcher that Claude Code runs as an `asyncRewake` hook at the end of every turn and on resume, which wakes the session when the person asks for a Review or answers a note on one of its boards, and which never runs twice for one session; and a session-start hook that puts Koinographa's rules (`plugin/koinographa/rules.md`) and the session's boards into each session at its start and after each compaction. Nothing is written into `~/.claude/CLAUDE.md`.
 
+The packaged app carries the plugin as real files beside it, in a local marketplace at `plugin/` among the app's resources (`Contents/Resources/plugin` on macOS, `resources/plugin` on Linux, which under an AppImage is inside a mount that changes at every start), built from the same `out/plugin/` and left out of `app.asar`, which Claude Code cannot read a plugin from. Nothing in the app installs it yet. The plugin's folder carries the notices of the packages bundled into its scripts (`THIRD-PARTY-NOTICES.txt`). The plugin keeps its launcher script in `hooks/node.sh`, not in a top-level `bin/`, a folder with which a plugin may not install from claude.ai. A plugin built in CI takes the app's version as its own, in a marketplace named `koinographa`; one built on a workstation takes it with a build stamp, in a marketplace named `koinographa-dev`.
+
 Until the first release the plugin is turned on for the koinographa folder only, in local scope, so that no other session sees unfinished tools. Build it in a worktree (`npm ci && npm run build`, in, say, `koinographa-develop`), then, from the folder whose sessions are to have it:
 
 ```bash
@@ -57,10 +59,17 @@ node node_modules/electron/install.js   # unpack Electron's runtime (Electron 43
 npm run dev            # start the app with live reload
 npm run build          # bundle the app, and the plugin, into out/
 npm run build:plugin   # bundle the plugin alone into out/plugin/
-npm run build:dist     # bundle, then package installers into dist/
+npm run legal          # the licence notices bundle, legal/ (needs the unpacked Electron above)
+npm run build:dist     # legal, then build, then package installers into dist/ (signed where a Developer ID is found; see docs/CONTRIBUTING.md for an unsigned build)
 npm run lint           # ESLint
 npm test               # Vitest
 ```
+
+## Releases and licence notices
+
+A release is a tag `v<version>` on `main`, cut with `git release` from [`dev-tools`](https://github.com/ParkviewLab/dev-tools); `.github/workflows/release.yml` then checks the tag against `package.json`, builds the installers on a macOS and an Ubuntu runner, and creates the GitHub Release with them. `dev-release.yml`, run from `develop` with a `kind`, builds the same installers unsigned, stamped `X.Y.Z-devN`, as seven-day workflow artifacts. The macOS build is signed and notarised with the organisation's secrets `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_API_KEY_B64`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`. The version is `package.json`'s alone; the app takes it from there when it is built (`src/main/version.js`).
+
+The third-party notices travel with the app: `npm run legal` makes the gitignored `legal/` (the project's licences, Electron's Chromium and Node.js notices, the full texts of the licences of the packages bundled into the app, and their list), `electron-builder.yml` ships it as `legal/` among the app's resources, and Help, Open Source Licenses opens a window that lists it. The Help menu also links to the source code.
 
 ## Contributing and licensing
 

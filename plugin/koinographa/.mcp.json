@@ -2,7 +2,7 @@
   "mcpServers": {
     "koinographa": {
       "command": "bash",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/node.sh", "${CLAUDE_PLUGIN_ROOT}/dist/server.mjs"]
+      "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/node.sh", "${CLAUDE_PLUGIN_ROOT}/dist/server.mjs"]
     }
   }
 }
