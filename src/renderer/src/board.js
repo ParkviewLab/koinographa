@@ -374,10 +374,13 @@ async function sizeImages(req) {
 const takenRequests = new Map()
 async function takeRequest({ seq, id, request }) {
   if (takenRequests.has(id)) return kg.requestDone(seq, takenRequests.get(id)).catch(() => {})
+  const waiting = { wait: "the person has unsaved changes to the board's drawing, which changed on disk under them; the change waits until they choose which to keep" }
+  // Looked at before the images are decoded, and again after.
+  if (conflict) return kg.requestDone(seq, waiting).catch(() => {})
   let d
   try {
     await sizeImages(request)
-    if (conflict) return kg.requestDone(seq, { wait: "the person has unsaved changes to the board's drawing, which changed on disk under them; the change waits until they choose which to keep" }).catch(() => {})
+    if (conflict) return kg.requestDone(seq, waiting).catch(() => {})
     d = applyRequest(request ?? {})
     const did = [d.added && `added ${d.added}`, d.relabelled && `relabelled ${d.relabelled}`, d.removed && `removed ${d.removed}`].filter(Boolean).join(', ')
     setStatus(`The agent ${did || 'changed nothing'}.${d.problems.length ? ` Problems: ${d.problems.join('; ')}.` : ''}`, d.problems.length > 0)

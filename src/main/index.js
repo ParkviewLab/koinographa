@@ -19,6 +19,7 @@ import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder
 import { runningSessions, sessionsDir, sessionLabel } from './sessions.js'
 import { moveRequests, requestsDir, writeAppMarker, clearAppMarkerSync } from './requests.js'
 import { carryOutRequests } from './agentside.js'
+import { createWindowAsk } from './windowask.js'
 
 const isMac = process.platform === 'darwin'
 const FILTERS = [{ name: 'Boards (Excalidraw drawings)', extensions: ['excalidraw'] }]
@@ -303,30 +304,8 @@ async function shown() {
   takeRequests()
 }
 
-// The window carries out a request's changes to the drawing and answers what
-// it did. The message carries the window's generation for the board shown, so
-// that a page showing another board refuses it; one that does not answer
-// within ten seconds is reported as `{ timeout }`, and the request stays to be
-// sent again (the window answers a request it has carried out already with
-// what it did then, without doing it twice).
-const windowWaiters = new Map()
-let windowSeq = 0
-function askWindow(generation) {
-  return (request, id) => {
-    const seq = ++windowSeq
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        windowWaiters.delete(seq)
-        resolve({ timeout: true })
-      }, 10000)
-      windowWaiters.set(seq, (d) => {
-        clearTimeout(timer)
-        resolve(d)
-      })
-      send('board:request', { seq, id, request, generation })
-    })
-  }
-}
+// The window carries out a request's changes to the drawing (windowask.js).
+const windowAsk = createWindowAsk({ send: (message) => send('board:request', message) })
 
 // Carries out the requests waiting for the board shown, oldest first.
 // Requests wait while the window's editor is not yet mounted.
@@ -345,7 +324,7 @@ function takeRequests() {
       const shownBoard = board
       const generation = gate.current()
       const current = () => board === shownBoard && windowReady && gate.current() === generation
-      await carryOutRequests({ board: shownBoard, askWindow: askWindow(generation), current, told: waitingTold }).catch(() => {})
+      await carryOutRequests({ board: shownBoard, askWindow: windowAsk.ask(shownBoard.paths.drawing, generation), current, told: waitingTold }).catch(() => {})
     } while (takeAgain)
   })().finally(() => {
     taking = null
@@ -605,9 +584,7 @@ function registerIpc() {
   })
   ipcMain.handle('board:request-done', (e, token, seq, result) => {
     if (!own(e)) return
-    const done = windowWaiters.get(seq)
-    windowWaiters.delete(seq)
-    done?.(gate.admits(token) ? (result ?? {}) : { refused: true })
+    windowAsk.reply(seq, gate.admits(token) ? (result ?? {}) : { refused: true })
   })
   ipcMain.handle('board:rename', (e, token, name) => (current(e, token) ? command(() => rename(name)) : stale()))
   ipcMain.handle('board:flushed', (e, report) => {
