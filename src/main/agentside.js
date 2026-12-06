@@ -3,7 +3,7 @@
 //
 // What an agent does to a board, as data: its answers to the person's
 // signals applied to the board's state (in the app, or straight to the
-// side-car when the app is not showing the board), and the board read as
+// side-car when the app does not have the board open), and the board read as
 // text from its two files, with or without the app.
 //
 // This module imports nothing from Electron.
@@ -62,7 +62,7 @@ export function applyAnswer(state, req, { elements = null, at = now() } = {}) {
 }
 
 // Applies the agent's answers straight to the board's side-car, for when the
-// app is not showing the board. A side-car that cannot be read is never
+// app does not have the board open. A side-car that cannot be read is never
 // written over; what it holds that this version does not read is kept.
 export async function answerOnDisk(drawingPath, req) {
   const p = boardPaths(drawingPath)
@@ -155,7 +155,7 @@ export async function carryOutRequests({ board, askWindow, current = () => true,
     try {
       if (has(request, STATE_PARTS)) {
         // The board's own state, through the board's own object: its files
-        // whichever board the window shows by then.
+        // whatever happens to the board's page meanwhile.
         const o = await board.update((state, elements) => applyAnswer(state, request, { elements }))
         Object.assign(outcome, o, { problems: [...outcome.problems, ...(o.problems ?? [])] })
         rest = Object.fromEntries(Object.entries(request).filter(([k]) => !STATE_PARTS.includes(k)))
@@ -171,7 +171,7 @@ export async function carryOutRequests({ board, askWindow, current = () => true,
             a.error = err.message
           }
         }
-        // Checked again after every wait: the window may show another board.
+        // Checked again after every wait: the board may have been closed.
         if (!current()) return await leave()
         const d = await askWindow(changes, id)
         if (d?.refused || d?.timeout || d?.wait) {

@@ -57,12 +57,14 @@ const boardImageColours = {
 
 export default defineConfig({
   main: { build: { externalizeDeps: false } },
-  preload: { build: { externalizeDeps: false } },
+  // Two pages: a board's, one per tab, and a window's tab bar, each with its
+  // own preload.
+  preload: { build: { externalizeDeps: false, rollupOptions: { input: { index: resolve('src/preload/index.js'), tabbar: resolve('src/preload/tabbar.js') } } } },
   renderer: {
     plugins: [excalidrawFonts, boardFullLayout, boardImageColours],
     build: {
       rollupOptions: {
-        input: { index: resolve('src/renderer/index.html') },
+        input: { index: resolve('src/renderer/index.html'), tabbar: resolve('src/renderer/tabbar.html') },
       },
     },
   },

@@ -8,11 +8,14 @@
 // answers at once with what became of the call.
 //
 // `board_read` reads the board's two files, with or without the app.
-// `board_answer` is carried out by the app when it shows the board, and is
-// otherwise written straight to the side-car. `board_change` is carried out
-// by the app's window, which draws the shapes: for a change the person asked
-// for, the app is asked to show the board; a change of the agent's own
-// choosing to a board the app is not showing waits until it is shown.
+// `board_answer` is carried out by the app when it has the board open, in
+// front or not, and is otherwise written straight to the side-car.
+// `board_change` is carried out by the board's page in the app, which draws
+// the shapes: a board not open is opened for it, in a tab in front for a
+// change the person asked for and in a tab behind for one of the agent's own
+// choosing, and a board open behind is brought to the front for a change the
+// person asked for. A change waits when the app is not running, or when the
+// board cannot be opened because a board of its name is open.
 
 import { resolve, isAbsolute } from 'node:path'
 import { stat } from 'node:fs/promises'
@@ -26,7 +29,7 @@ const KOINO = 'The person may call a Koinographa board a "koino board".'
 
 const BOARD = {
   type: 'string',
-  description: "The Koinographa board: the path of its drawing (Name.excalidraw), or the name of any Koinographa board this machine knows (its file name without the extension, in any case). May be left out when one board is attached to this session.",
+  description: "The Koinographa board: the path of its drawing (Name.excalidraw), or the name of any Koinographa board this machine knows (its file name without the extension, in any case); a name means the board of that name open in Koinographa, if one is. May be left out when one board is attached to this session.",
 }
 
 export const TOOLS = [
@@ -39,13 +42,13 @@ export const TOOLS = [
   {
     name: 'board_change',
     description:
-      "Changes a Koinographa board's drawing: add shapes, text, images and connections; relabel or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or that the change waits until the board is shown in Koinographa. For a change the person asked for, Koinographa opens the board and switches to it; say unasked for one that is your own initiative. Without a board, acts on the one board attached to this session. To make a new board, give newBoard, a name that says what the board is for. " + KOINO,
+      "Changes a Koinographa board's drawing: add shapes, text, images and connections; relabel or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or why the change waits. Koinographa opens each board in a tab: for a change the person asked for, it opens the board in a tab in front, or brings its tab to the front; for one that is your own initiative (say unasked), it opens the board in a tab behind the one in use, or makes the change where the board is. A change waits only when Koinographa is not running, when another board of the same name is open there, or when the person must first choose between their edits and the copy on disk. Without a board, acts on the one board attached to this session. To make a new board, give newBoard, a name that says what the board is for. " + KOINO,
     inputSchema: {
       type: 'object',
       properties: {
         board: BOARD,
-        newBoard: { type: 'string', description: "A name for a new Koinographa board, saying what it is for; numbered if another board has it. The board is made for this session as a draft in Koinographa, and the change is made on it. Give it in place of board." },
-        unasked: { type: 'boolean', description: 'True when the person did not ask for this change and it is your own initiative: Koinographa then leaves its window where it is, and a change to a board it is not showing waits until that board is shown. Leave it out for a change the person asked for: Koinographa then opens the board and switches to it.' },
+        newBoard: { type: 'string', description: "A name for a new Koinographa board, saying what it is for; numbered if another board has it. The board is made for this session as a draft in Koinographa, opened in a tab (in front, or behind when unasked), and the change is made on it. Give it in place of board." },
+        unasked: { type: 'boolean', description: 'True when the person did not ask for this change and it is your own initiative: Koinographa then brings nothing to the front, opening a board that is not open in a tab behind the one in use; with Koinographa not running, the change waits until the board is next opened. Leave it out for a change the person asked for: Koinographa then opens the board in a tab in front, or brings its tab to the front (at its next start, when it is not running).' },
         add: { type: 'array', description: 'Items: { id?, kind: rectangle|ellipse|diamond|text|image|arrow|line, text?, x?, y?, path? (image: an absolute path to a png, jpg, gif, webp or svg), width?, from?, to? (arrow, line: shape ids) }', items: { type: 'object' } },
         relabel: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } } } },
         remove: { type: 'array', items: { type: 'string' } },
@@ -56,7 +59,7 @@ export const TOOLS = [
   {
     name: 'board_answer',
     description:
-      "Answers the person's signals on a Koinographa board: answers (to questions asked on the board, by id), reviewed (the board has been read; clears the Review request), notes (one-line notes pinned to shapes instead of stopping to ask). Without a board, acts on the one board attached to this session. " + KOINO,
+      "Answers the person's signals on a Koinographa board: answers (to questions asked on the board, by id), reviewed (the board has been read; clears the Review request), notes (one-line notes pinned to shapes instead of stopping to ask). Carried out at once, by Koinographa when the board is open there and in its files otherwise; it never opens a board or brings one to the front. Without a board, acts on the one board attached to this session. " + KOINO,
     inputSchema: {
       type: 'object',
       properties: {
@@ -99,10 +102,11 @@ const LIST_MAX = 30
 export function createTools({ context, waitMs = 4000 }) {
   // The board named by `arg`, or the session's one attached board: `{ board }`,
   // or `{ none }` when no board is attached to the session, `{ several }` when
-  // more than one is, or `{ error }`. A name means the board Koinographa
-  // shows, when that board bears it; otherwise it is looked for among all the
-  // boards this machine knows, the session's own taking no precedence, and
-  // one that several bear is refused, never settled by a guess.
+  // more than one is, or `{ error }`. A name means the board of that name
+  // open in Koinographa (only one of a name is open at a time); otherwise it
+  // is looked for among all the boards this machine knows, the session's own
+  // taking no precedence, and one that several bear is refused, never
+  // settled by a guess.
   async function target(arg, ctx) {
     if (typeof arg === 'string' && arg.trim()) {
       const a = arg.trim()
@@ -112,8 +116,7 @@ export function createTools({ context, waitMs = 4000 }) {
         if (!drawing || !(await exists(drawing))) return { error: `there is no board at ${a}.` }
         return { board: drawing }
       }
-      const { board: shown } = await appState()
-      if (shown && pairOf(shown).name.toLowerCase() === a.toLowerCase() && (await exists(shown))) return { board: shown }
+      for (const { board: open } of (await appState()).boards) if (pairOf(open).name.toLowerCase() === a.toLowerCase() && (await exists(open))) return { board: open }
       const named = await boardsNamed(a)
       if (named.length === 1) return { board: named[0] }
       if (named.length > 1) return { error: `${named.length} Koinographa boards are named "${a}"; name one by its path, asking the person which if you cannot tell:\n${named.map((b) => `- ${b}`).join('\n')}` }
@@ -151,33 +154,43 @@ export function createTools({ context, waitMs = 4000 }) {
     }
   }
 
-  // Whether the app shows `board`, by whatever path it is reached.
-  const shows = async (app, board) => Boolean(app.board) && (app.board === resolve(board) || (await sameFile(app.board, board)))
+  // The app's entry for `board` among the boards it has open (`{ board,
+  // window, front }`), by whatever path it is reached, or null.
+  async function openEntry(app, board) {
+    for (const b of app.boards) if (b.board === resolve(board) || (await sameFile(b.board, board))) return b
+    return null
+  }
+  // The board open in the app that bears `board`'s name but is another file:
+  // only one board of a name is open at a time, so `board` cannot be opened
+  // while it is.
+  async function clashOf(app, board) {
+    const name = pairOf(board).name.toLowerCase()
+    for (const b of app.boards) if (pairOf(b.board).name.toLowerCase() === name && !(await sameFile(b.board, board)) && b.board !== resolve(board)) return b.board
+    return null
+  }
 
-  // After a board is asked to be shown, waits up to three seconds for
-  // Koinographa to show it, so that the change is made at once.
-  async function waitShown(board) {
+  // After the app is asked to open a board, waits up to three seconds for it
+  // to be open (and in front of its window, when `front`), so that the change
+  // is made at once.
+  async function waitOpen(board, front) {
     for (let i = 0; i < 30; i++) {
       const app = await appState()
       if (!app.running) return false
-      if (await shows(app, board)) return true
+      const e = await openEntry(app, board)
+      if (e && (!front || e.front)) return true
       await new Promise((r) => setTimeout(r, 100))
     }
     return false
   }
 
-  // Sends a request to the app and waits for its outcome when the app shows
-  // the board; otherwise leaves it waiting. Answers `{ text, unshown }`:
-  // `unshown` when the request was left because the board was not shown.
-  async function send(board, request) {
-    const app = await appState()
+  // Sends a request to the app and waits for its outcome when the app has
+  // the board open; otherwise leaves it waiting, `why` saying why.
+  async function send(board, request, why) {
+    const open = await openEntry(await appState(), board)
     const id = await writeRequest(board, request)
-    if (!(await shows(app, board))) {
-      const why = app.running ? 'Koinographa is showing another board' : 'Koinographa is not running'
-      return { unshown: true, text: `Queued: ${why}, so the change waits and is made when this board is next opened in Koinographa. Until then board_read shows the board without it.` }
-    }
+    if (!open) return `Queued: ${why}, so the change waits and is made when this board is next opened in Koinographa. Until then board_read shows the board without it.`
     const o = await waitOutcome(board, id, waitMs)
-    return { unshown: false, text: o ? describeOutcome(o) : 'Sent: Koinographa has not answered within four seconds. The request is kept and is carried out when the app reads it.' }
+    return o ? describeOutcome(o) : 'Sent: Koinographa has not answered within four seconds. The request is kept and is carried out when the app reads it.'
   }
 
   // Images are checked before they are sent, so that a wrong path is reported
@@ -210,11 +223,9 @@ export function createTools({ context, waitMs = 4000 }) {
     if (Array.isArray(args.add) && args.add.length) request.add = await checkImages(args.add, problems)
     for (const k of ['relabel', 'remove', 'removeExchange']) if (Array.isArray(args[k]) && args[k].length) request[k] = args[k]
     if (request.add && !request.add.length) delete request.add
-    // For a change the person asked for, a board Koinographa is not showing
-    // is asked to be shown, and the server waits for that, so that the change
-    // is made at once. A change the agent chose to make says so (`unasked`),
-    // and moves nothing: with one window a board cannot be opened without
-    // switching to it, so such a change waits until the board is shown.
+    // A change the person asked for opens its board in a tab in front, or
+    // brings it to the front; one the agent chose to make (`unasked`) opens
+    // its board in a tab behind, or is made where the board is.
     const asked = args.unasked !== true
     let t
     let made = false
@@ -225,7 +236,10 @@ export function createTools({ context, waitMs = 4000 }) {
       if (!name) return 'Refused: newBoard is the name for a new board: a file name, without a folder.'
       if (!ctx.session) return 'Refused: a new board is made for a session, and this client has none.'
       if (problems.length && !Object.keys(request).length) return `Refused: nothing asked for the new board could be added, so no board was made. Problems: ${problems.join('; ')}.`
-      t = { board: await newSessionBoard({ session: ctx.session, name }) }
+      // Numbered against the boards open in Koinographa too: a new draft
+      // there has no file until its first change.
+      const taken = (await appState()).boards.map((b) => pairOf(b.board).name)
+      t = { board: await newSessionBoard({ session: ctx.session, name, taken }) }
       made = true
     } else {
       t = await target(args.board, ctx)
@@ -233,31 +247,45 @@ export function createTools({ context, waitMs = 4000 }) {
       if (t.several) return listing(t.several)
       if (t.none) return `Refused: no Koinographa board is named and none is attached to ${whose(ctx)}, so nothing was changed. Name a board there is with "board" (its path or its name; board_read without a board lists them), or make a new one with "newBoard", a name that says what the board is for.`
     }
-    // A board there is, is asked for only when there is a change to make on
-    // it; a board just made is asked for whatever it holds.
+    // A board there is, is opened only when there is a change to make on it;
+    // a board just made is opened whatever it holds.
     const has = Object.keys(request).length > 0
-    let showAsked = false
-    if (asked && (made || has) && !(await shows(await appState(), t.board))) {
-      await askToShow(t.board)
-      await waitShown(t.board)
-      showAsked = true
+    let why = 'Koinographa is not running'
+    let opening = null
+    if (made || has) {
+      const app = await appState()
+      const open = await openEntry(app, t.board)
+      const clash = open ? null : await clashOf(app, t.board)
+      if (clash) why = `another board named ${pairOf(clash).name} is open in Koinographa (${clash}), and only one board of a name is open at a time; ask the person to close it, or to rename one of the two`
+      else if (open) {
+        why = 'Koinographa closed the board before the change reached it'
+        // Behind another tab: brought to the front for the person's change.
+        if (asked && !open.front) {
+          await askToShow(t.board, { front: true })
+          await waitOpen(t.board, true)
+          opening = 'front'
+        }
+      } else if (app.running) {
+        await askToShow(t.board, { front: asked })
+        why = 'Koinographa was asked to open the board, and has not yet'
+        await waitOpen(t.board, asked)
+        opening = asked ? 'front' : 'behind'
+      } else if (asked) {
+        // Opened, in front, when Koinographa next starts.
+        await askToShow(t.board, { front: true })
+        opening = 'start'
+      }
     }
     const reported = problems.length ? ` Problems: ${problems.join('; ')}.` : ''
-    const sent = has ? await send(t.board, request) : { unshown: false, text: 'Nothing to change.' }
-    let result = sent.text
-    // Whether the board is shown is said after the change, from the app's
-    // state then. A change left because the board was not shown, just before
-    // the app opened it, is carried out on opening, and is not called queued
-    // beside "shows it". Of several boards asked for together the app shows
-    // the newest, and the reply to the others says so.
-    let shown = ''
-    if (showAsked) {
-      const app = await appState()
-      const now = await shows(app, t.board)
-      if (now && sent.unshown) result = 'Sent: Koinographa opened the board just after the change was left for it, and carries it out on opening.'
-      shown = now ? 'Koinographa shows it.' : app.running ? 'Koinographa was asked to show it, and has not yet; a board asked for after it may be shown in its place.' : 'Koinographa shows it when it next starts, unless another board is asked for after it.'
+    const result = has ? await send(t.board, request, why) : 'Nothing to change.'
+    // Where the board is, said after the change from the app's state then.
+    let where = ''
+    if (opening === 'start') where = 'Koinographa opens it, in front, when it next starts.'
+    else if (opening) {
+      const e = await openEntry(await appState(), t.board)
+      where = !e ? 'Koinographa was asked to open it, and has not yet.' : e.front ? 'Koinographa has it open, in front.' : 'Koinographa has it open, in a tab behind the one in use.'
     }
-    const madeLine = made ? `Made a new board for this session, ${pairOf(t.board).name}: a draft in Koinographa's folder (${t.board}) until the person saves it elsewhere.${shown ? ` ${shown}` : ''}\n` : shown ? `${shown}\n` : ''
+    const madeLine = made ? `Made a new board for this session, ${pairOf(t.board).name}: a draft in Koinographa's folder (${t.board}) until the person saves it elsewhere.${where ? ` ${where}` : ''}\n` : where ? `${where}\n` : ''
     return `${header(t.board)}\n${madeLine}${result}${reported}`
   }
 
@@ -271,8 +299,9 @@ export function createTools({ context, waitMs = 4000 }) {
     if (t.none) return `Refused: no Koinographa board is named and none is attached to ${whose(ctx)}. Name the board to answer on with "board" (its path or its name).`
     if (t.several) return listing(t.several)
     if (!Object.keys(request).length) return `${header(t.board)}\nNothing to answer.`
-    const app = await appState()
-    if (await shows(app, t.board)) return `${header(t.board)}\n${(await send(t.board, request)).text}`
+    // Never opens a board: carried out by the app when the board is open
+    // there, in front or not, and in its side-car otherwise.
+    if (await openEntry(await appState(), t.board)) return `${header(t.board)}\n${await send(t.board, request, 'Koinographa closed the board')}`
     return `${header(t.board)}\n${describeOutcome(await answerOnDisk(t.board, request))}`
   }
 

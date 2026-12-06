@@ -6,14 +6,14 @@
 // folder, `~/.koinographa/requests/<name>-<hash>/<id>.request.json` (the same
 // name as the board's derived folder, which is emptied whenever the board
 // opens, so requests are kept apart from it), so that several sessions can
-// send to one board at once. The app, while it shows the board, carries each
+// send to one board at once. The app, while it has the board open, carries each
 // out in order and writes `<id>.outcome.json` beside it; the server reads the
-// outcome and removes it. A request for a board the app is not showing waits
-// in the folder until the board is opened.
+// outcome and removes it. A request for a board the app does not have open
+// waits in the folder until the board is opened.
 //
-// The app records which board it shows in `~/.koinographa/app.json`, with its
-// process id, so that the server can tell whether a request will be carried
-// out now.
+// The app records the boards it has open, and which is in front, in
+// `~/.koinographa/app.json`, with its process id, so that the server can tell
+// whether a request will be carried out now.
 //
 // This module imports nothing from Electron.
 
@@ -152,18 +152,21 @@ export async function moveRequests(from, to) {
   }
 }
 
-// A board that an agent changes or makes at the person's asking is shown at
-// once: the board tools' server leaves a file naming it in
-// `~/.koinographa/show/`, and the app, running or next started, takes each
-// such file once and shows the newest board named. A change of the agent's
-// own choosing asks for nothing, so the window moves on its own only for
-// what the person asked for.
+// A board that an agent changes or makes is opened for it: the board tools'
+// server leaves a file naming the board in `~/.koinographa/show/`, with
+// `front` true for a change the person asked for (the board is opened, or
+// brought, to the front of its window) and false for one of the agent's own
+// choosing (a board not open is opened in a tab behind the one in use). The
+// app takes each such file once, oldest first; at start it takes the asks to
+// show in front and drops the others.
 export const showDir = () => join(home(), 'show')
-export async function askToShow(drawing) {
+export async function askToShow(drawing, { front = true } = {}) {
   await mkdir(showDir(), { recursive: true })
-  await writeAtomic(join(showDir(), `${newRequestId()}.json`), JSON.stringify({ board: resolve(drawing) }) + '\n')
+  await writeAtomic(join(showDir(), `${newRequestId()}.json`), JSON.stringify({ board: resolve(drawing), front: front === true }) + '\n')
 }
-// The boards asked for, oldest first; each file is removed as it is read.
+// The boards asked for, oldest first, each `{ board, front }`; each file is
+// removed as it is read. An ask without `front` (an earlier version's) asks
+// for the front.
 export async function takeShowAsks() {
   const dir = showDir()
   const names = (await readdir(dir).catch(() => [])).filter((n) => n.endsWith('.json') && !n.startsWith('.')).sort()
@@ -171,19 +174,25 @@ export async function takeShowAsks() {
   for (const n of names) {
     const file = join(dir, n)
     try {
-      const { board } = JSON.parse(await readFile(file, 'utf8'))
-      if (typeof board === 'string' && board) out.push(board)
+      const { board, front } = JSON.parse(await readFile(file, 'utf8'))
+      if (typeof board === 'string' && board) out.push({ board, front: front !== false })
     } catch {}
     await unlink(file).catch(() => {})
   }
   return out
 }
 
-// The app records the board it shows (or none); the server asks whether the
-// app is running and showing a given board.
-export async function writeAppMarker(board) {
+// The app records the boards it has open: `record` is `{ boards: [{ board,
+// window, front }], front }` (tabs.js), where each board's `front` says
+// whether it is in front of its window and `front` names the board in front
+// of the window in use; a bare path is one board, in front; null is none.
+// `board` repeats `front`, for a board tools' server of an earlier version.
+export async function writeAppMarker(record) {
+  const r = typeof record === 'string' ? { boards: [{ board: record, window: 1, front: true }], front: record } : (record ?? { boards: [], front: null })
+  const boards = r.boards.map((b) => ({ board: resolve(b.board), window: b.window, front: b.front === true }))
+  const front = r.front ? resolve(r.front) : null
   await mkdir(home(), { recursive: true })
-  await writeAtomic(appFile(), JSON.stringify({ pid: process.pid, board: board ? resolve(board) : null }) + '\n')
+  await writeAtomic(appFile(), JSON.stringify({ pid: process.pid, boards, front, board: front }) + '\n')
 }
 
 export async function clearAppMarker() {
@@ -205,13 +214,24 @@ export function clearAppMarkerSync() {
   } catch {}
 }
 
-// `{ running, board }`: whether Koinographa is running, and the board it shows.
+// `{ running, board, boards }`: whether Koinographa is running, the board in
+// front of its window in use, and every board it has open, each `{ board,
+// window, front }`. A record of an earlier version, which names one board, is
+// read as that board open in front.
 export async function appState() {
+  const none = { running: false, board: null, boards: [] }
   try {
     const m = JSON.parse(await readFile(appFile(), 'utf8'))
-    return alive(m?.pid) ? { running: true, board: typeof m.board === 'string' ? m.board : null } : { running: false, board: null }
+    if (!alive(m?.pid)) return none
+    const front = typeof m.front === 'string' ? m.front : typeof m.board === 'string' ? m.board : null
+    const boards = Array.isArray(m.boards)
+      ? m.boards.filter((b) => typeof b?.board === 'string').map((b) => ({ board: b.board, window: b.window ?? null, front: b.front === true }))
+      : front
+        ? [{ board: front, window: null, front: true }]
+        : []
+    return { running: true, board: front, boards }
   } catch {
-    return { running: false, board: null }
+    return none
   }
 }
 

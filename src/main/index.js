@@ -1,175 +1,465 @@
 // SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Koinographa's main process: one window on one board at a time, and the File
-// menu's commands on the board's two files (new, open, save, save as, rename
-// and move). The board itself is read and written by board.js.
+// Koinographa's main process: windows of tabs, one open board in each tab,
+// and the File menu's commands on the board in front (new, open, save, save
+// as, rename and move). Which boards are open where is kept in a registry
+// (tabs.js); each board's work, front or not, is its slot's (slot.js); the
+// board itself is read and written by board.js.
+//
+// Each window is a tab bar (a page of its own) above one view per tab; only
+// the front tab's view is shown. A tab is dragged by following the pointer:
+// let go over another window's tab bar it joins that window, over the window
+// it came from it moves within the bar, and elsewhere it tears out into a
+// window of its own. A view moves between windows without its page being
+// reloaded. Under Wayland an app is not told where the pointer or its windows
+// are, so there the tabs stay within one window and a drag only reorders them.
 
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, session } from 'electron'
+import { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, dialog, Menu, shell, session, screen } from 'electron'
 import { join, basename } from 'node:path'
 import { watch } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { VERSION } from './version.js'
-import { openBoard } from './board.js'
-import { pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, DRAWING, SIDECAR } from './files.js'
+import { pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, movePair, DRAWING, SIDECAR } from './files.js'
 import { loadSettings, noteRecent as recordRecent } from './settings.js'
-import { createGate } from './gate.js'
-import { settleHeld } from './held.js'
 import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder, newSessionBoard, newDraftPath } from './attachments.js'
 import { runningSessions, sessionsDir, sessionLabel } from './sessions.js'
-import { moveRequests, requestsDir, writeAppMarker, clearAppMarkerSync, showDir, takeShowAsks } from './requests.js'
-import { carryOutRequests } from './agentside.js'
-import { createWindowAsk } from './windowask.js'
+import { moveRequests, writeAppMarker, clearAppMarkerSync, showDir, takeShowAsks } from './requests.js'
+import { createRegistry, openCheck, openIfFree, openPlanned, settleEvery, createRecorder, clashMessage, renameRefusal, takeAsks, startPlan, readOpenRecord, saveOpenRecord } from './tabs.js'
+import { createSlot } from './slot.js'
 
 const isMac = process.platform === 'darwin'
+// Under Wayland the positions an app is given are not real ones (the tabs
+// trial, 2026-11-24), so no tab leaves its window there.
+const wayland = process.platform === 'linux' && (process.env.XDG_SESSION_TYPE === 'wayland' || Boolean(process.env.WAYLAND_DISPLAY)) && !process.argv.some((a) => /ozone-platform(-hint)?=x11/.test(a))
 const FILTERS = [{ name: 'Boards (Excalidraw drawings)', extensions: ['excalidraw'] }]
+const BAR = 34
+const SIZE = { width: 1200, height: 800 }
+const PREVIEW_WIDTH = 240
 
-let win = null
-let board = null
-// The window's writes carry the generation its page was given when it opened
-// the board; those of an earlier page, or for an earlier board, are refused.
-const gate = createGate()
+const reg = createRegistry()
+const wins = new Map() // window id → { win: BaseWindow, bar: WebContentsView, closing }
+const views = new Map() // tab id → { view: WebContentsView, slot }
+let quitting = false
+// Quitting has begun: every board is being settled, and no agent's ask is taken.
+let ending = false
 
-const send = (channel, payload) => win && !win.isDestroyed() && win.webContents.send(channel, payload)
-const describe = () => {
-  const p = board.paths
-  return { path: p.drawing, name: p.name, dir: p.dir, draft: isDraft(p.drawing) }
+const viewOf = (tabId) => views.get(tabId)?.view ?? null
+const slotOf = (tabId) => views.get(tabId)?.slot ?? null
+const live = (wc) => wc && !wc.isDestroyed()
+const sendTo = (tabId, channel, payload) => {
+  const v = viewOf(tabId)
+  if (v && live(v.webContents)) v.webContents.send(channel, payload)
 }
+// The tab of a board page that sent a message.
+const tabOfSender = (sender) => {
+  for (const [id, v] of views) if (v.view.webContents === sender) return id
+  return null
+}
+const windowOfBar = (sender) => {
+  for (const [id, w] of wins) if (w.bar.webContents === sender) return id
+  return null
+}
+// The window a tab is in now, for its dialogs: a tab may have moved since
+// the action began.
+const windowOfTab = (tabId) => {
+  const t = reg.tab(tabId)
+  const w = t && wins.get(t.win)
+  return w && !w.win.isDestroyed() ? w.win : null
+}
+// The tab in front of the window in use.
+const current = () => reg.front()
 
 // The recent list is kept in the settings; settings that cannot be read are
 // left as they are, and the person told, without stopping what was asked.
-const noteRecent = (path, opts) => recordRecent(path, opts).catch((err) => send('board:status', { text: err.message, error: true }))
+const noteRecent = (path, opts, tabId = current()) => recordRecent(path, opts).catch((err) => sendTo(tabId, 'board:status', { text: err.message, error: true }))
 
-// A message box on the window, or on its own when there is none.
-const box = (options) => (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
+// A message box on a window, or on its own when there is none.
+const box = (win, options) => (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
 
-// The window's pending edits are saved (held ones settled as `settle` says:
-// 'keep', 'reload', or null; the side-car too when `sidecar` says it is held),
-// then every write asked for is done. Answers whether the window still holds
-// edits it could not write.
-let flushWaiters = []
-function flush(settle = null, sidecar = false) {
-  if (!board) return Promise.resolve({ drawing: false })
-  const settled = async (r) => (await board?.settled(), r)
-  if (!win || win.isDestroyed()) return settled({ drawing: false })
-  return new Promise((resolve) => {
-    // A window that does not answer (its page has stopped) holds nothing that
-    // can still be written.
-    const timer = setTimeout(() => resolve({ drawing: false }), 10000)
-    flushWaiters.push((report) => {
-      clearTimeout(timer)
-      resolve({ drawing: report?.held === true })
-    })
-    send('board:flush', { settle, sidecar })
-  }).then(settled)
-}
+// ---- windows, tabs and their order ----
 
-// What is held back from the board's files after a flush: the window's
-// drawing, and the board's questions, notes and Review.
-async function pending(settle) {
-  // The window settles a held side-car itself, so that the balloons of the
-  // questions dropped with it go too.
-  const { drawing } = await flush(settle, settle != null && board ? await board.heldSidecar() : false)
-  return { drawing, sidecar: board ? await board.heldSidecar() : false }
-}
-
-async function askHeld(held) {
-  const parts = [held.drawing && 'drawing', held.sidecar && 'questions, notes or Review'].filter(Boolean).join(' and ')
-  const r = await box({
-    type: 'warning',
-    buttons: ['Keep Mine', 'Discard', 'Cancel'],
-    defaultId: 0,
-    cancelId: 2,
-    message: `Changes to ${board.paths.name} are not saved.`,
-    detail: `The board's ${parts} changed on disk while you had changes not yet saved, or the file cannot be read, or your changes could not be written. Keep Mine writes yours over the copy on disk (never over a file that cannot be read); Discard drops yours and keeps the copy on disk; Cancel leaves both as they are.`,
-  })
-  return ['keep', 'discard', 'cancel'][r.response] ?? 'cancel'
-}
-
-// Before the board is closed, replaced, saved elsewhere, renamed or moved:
-// its pending edits are written, and any held back are settled by the person.
-// Answers whether the action may proceed. An error on the way stops the
-// action and is shown; when quitting, the person is asked whether to quit
-// anyway.
-let settling = null
-function settle({ quitting: forQuit = false } = {}) {
-  settling ??= (async () => {
-    if (!board) return true
-    const name = board.paths.name
-    try {
-      const r = await settleHeld({ pending, ask: askHeld, settleSidecar: (choice) => board.settleSidecar(choice) })
-      if (r.held) await box({ type: 'error', message: `Changes to ${name} could not be written.`, detail: 'Nothing else was done; the board is still open, with your changes.' })
-      return r.go
-    } catch (err) {
-      if (!forQuit) {
-        await box({ type: 'error', message: `Changes to ${name} could not be saved.`, detail: `${err.message}\n\nNothing else was done; the board is still open, with your changes.` })
-        return false
-      }
-      const r = await box({ type: 'error', buttons: ['Don’t Quit', 'Quit Anyway'], defaultId: 0, cancelId: 0, message: `Changes to ${name} could not be saved.`, detail: `${err.message}\n\nQuit anyway? Changes not saved are lost.` })
-      return r.response === 1
-    }
-  })().finally(() => {
-    settling = null
-  })
-  return settling
-}
-
-// The window's title, the represented file on macOS, and the menu.
-async function refresh() {
-  if (win && !win.isDestroyed() && board) {
-    const d = describe()
-    win.setTitle(d.draft ? `${d.name} (not saved)` : d.name)
-    if (isMac) win.setRepresentedFilename(d.draft ? '' : d.path)
+function layout(winId) {
+  const w = wins.get(winId)
+  if (!w || w.win.isDestroyed()) return
+  const [width, height] = w.win.getContentSize()
+  w.bar.setBounds({ x: 0, y: 0, width, height: BAR })
+  const front = reg.frontOf(winId)
+  for (const id of reg.tabsOf(winId)) {
+    const v = viewOf(id)
+    if (!v) continue
+    v.setBounds({ x: 0, y: BAR, width, height: Math.max(0, height - BAR) })
+    v.setVisible(id === front)
   }
+}
+
+function pushBar(winId) {
+  const w = wins.get(winId)
+  if (!w || !live(w.bar.webContents)) return
+  const tabs = reg.tabsOf(winId).map((id) => ({ id, ...(slotOf(id)?.describe() ?? { name: '', draft: false }) }))
+  w.bar.webContents.send('tabs:state', { tabs, front: reg.frontOf(winId) })
+}
+
+function title(winId) {
+  const w = wins.get(winId)
+  if (!w || w.win.isDestroyed()) return
+  const d = slotOf(reg.frontOf(winId))?.describe()
+  w.win.setTitle(d ? (d.draft ? `${d.name} (not saved)` : d.name) : 'Koinographa')
+  if (isMac) w.win.setRepresentedFilename(d && !d.draft ? d.path : '')
+}
+
+// The record the board tools read, and the record of the boards open kept
+// for the next start, written one at a time whenever they have changed;
+// neither is changed once quitting begins, so that the boards open then are
+// opened again.
+const record = createRecorder({
+  snapshot: () => reg.record(),
+  write: async (r) => {
+    await writeAppMarker(r)
+    await saveOpenRecord(r)
+  },
+  stopped: () => quitting,
+})
+
+// After any change to the tabs: every window laid out, its bar and title
+// drawn, the records written and the menu built for the window in use.
+async function refresh() {
+  for (const id of reg.windowIds()) {
+    layout(id)
+    pushBar(id)
+    title(id)
+  }
+  await record()
   await buildMenu()
 }
 
-// Shows the board whose drawing is at `path` in the window, in place of the
-// one there.
-async function showBoard(path) {
-  if (board) {
-    if (!(await settle())) return
-    board.close()
+function focusFront(winId) {
+  const v = viewOf(reg.frontOf(winId))
+  if (v && live(v.webContents)) v.webContents.focus()
+}
+
+// A window, with its tab bar and no tabs yet. `inactive` shows it without
+// taking the focus, for a board an agent opened unasked.
+function createWindow({ bounds = null, inactive = false } = {}) {
+  const win = new BaseWindow({ ...SIZE, ...(bounds ?? {}), title: 'Koinographa', backgroundColor: '#17181a', show: false })
+  const bar = new WebContentsView({ webPreferences: { preload: join(__dirname, '../preload/tabbar.js'), contextIsolation: true, sandbox: true } })
+  const id = reg.addWindow()
+  const w = { win, bar, closing: false }
+  wins.set(id, w)
+  win.contentView.addChildView(bar)
+  bar.webContents.on('did-finish-load', () => pushBar(id))
+  guardPage(bar.webContents)
+  load(bar.webContents, 'tabbar.html')
+  win.on('resize', () => layout(id))
+  win.on('focus', () => {
+    reg.focus(id)
+    focusFront(id)
+    refresh().catch(() => {})
+  })
+  // A window's boards are settled before it closes; the person may cancel.
+  // On Linux, closing the last window quits, and the boards in it are
+  // opened again at the next start.
+  win.on('close', (e) => {
+    if (w.closing || quitting) return
+    e.preventDefault()
+    if (!isMac && reg.windowIds().length === 1) return app.quit()
+    if (reg.isClosing(id)) return
+    // From now on no board is opened or moved into the window.
+    reg.setClosing(id, true)
+    command(async () => {
+      // Whatever goes wrong in settling, the window can be closed again.
+      let go = false
+      try {
+        go = await settleForClose(() => reg.tabsOf(id))
+      } finally {
+        if (!go) reg.setClosing(id, false)
+      }
+      if (!go) return
+      w.closing = true
+      if (!win.isDestroyed()) win.close()
+    })
+  })
+  win.on('closed', () => {
+    for (const tabId of reg.tabsOf(id)) dropTab(tabId)
+    if (live(bar.webContents)) bar.webContents.close()
+    reg.removeWindow(id)
+    wins.delete(id)
+    refresh().catch(() => {})
+  })
+  layout(id)
+  if (inactive) win.showInactive()
+  else win.show()
+  return id
+}
+
+// The page a view shows, from the dev server or the build.
+function load(wc, page) {
+  if (process.env.ELECTRON_RENDERER_URL) wc.loadURL(`${process.env.ELECTRON_RENDERER_URL}/${page}`)
+  else wc.loadFile(join(__dirname, '../renderer', page))
+}
+
+// A link opens in the system's browser; a page never leaves the app.
+function guardPage(wc) {
+  const openLink = (url) => /^https?:/i.test(url) && shell.openExternal(url)
+  wc.setWindowOpenHandler(({ url }) => (openLink(url), { action: 'deny' }))
+  wc.on('will-navigate', (e, url) => {
+    e.preventDefault()
+    openLink(url)
+  })
+}
+
+// Opens a tab for the board at `drawing` in window `winId`, in front unless
+// `front` is false. The board's page lives in the tab for the tab's life.
+function openTab(winId, drawing, { front = true } = {}) {
+  // Not throttled when behind, so that its saves and agents' changes go on.
+  const view = new WebContentsView({ webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false } })
+  view.setBackgroundColor('#17181a')
+  const id = reg.addTab(winId, drawing, { front })
+  const slot = createSlot(drawing, { send: (channel, payload) => live(view.webContents) && view.webContents.send(channel, payload) })
+  views.set(id, { view, slot })
+  guardPage(view.webContents)
+  wins.get(winId).win.contentView.addChildView(view)
+  load(view.webContents, 'index.html')
+  if (!isDraft(drawing)) app.addRecentDocument(drawing)
+  noteRecent(drawing, undefined, id)
+  return id
+}
+
+// A tab's board and page go (its board already settled).
+function dropTab(tabId) {
+  const v = views.get(tabId)
+  if (!v) return
+  views.delete(tabId)
+  v.slot.close()
+  const t = reg.tab(tabId)
+  const w = t && wins.get(t.win)
+  if (w && !w.win.isDestroyed()) w.win.contentView.removeChildView(v.view)
+  if (live(v.view.webContents)) v.view.webContents.close()
+}
+
+// Moves a tab into window `toId` at `index`; within one window it reorders.
+// A window left with no tabs closes.
+function moveTab(tabId, toId, index) {
+  const t = reg.tab(tabId)
+  const to = wins.get(toId)
+  if (!t || !to || reg.isClosing(toId)) return
+  const fromId = t.win
+  if (fromId !== toId) {
+    wins.get(fromId)?.win.contentView.removeChildView(viewOf(tabId))
+    to.win.contentView.addChildView(viewOf(tabId))
   }
-  gate.next()
-  windowReady = false
-  board = openBoard(path, { onExternal: () => send('board:external'), onState: (s) => send('board:state', s), onSidecar: (n) => send('board:sidecar', n) })
-  if (!isDraft(path)) app.addRecentDocument(path)
-  await noteRecent(path)
-  await shown()
-  if (win && !win.isDestroyed()) win.reload()
-  else createWindow()
+  const { emptied } = reg.moveTab(tabId, toId, index)
+  if (emptied) {
+    const from = wins.get(fromId)
+    from.closing = true
+    from.win.close()
+  }
+  reg.focus(toId)
+  to.win.focus()
+  focusFront(toId)
+  refresh().catch(() => {})
+}
+
+// The window in which a board is opened: the one in use, or a new one.
+// A window being closed is passed over.
+const targetWindow = ({ inactive = false } = {}) => reg.usableWindow() ?? createWindow({ inactive })
+
+// ---- settling a board's held edits ----
+
+// Before a board is closed, saved elsewhere, renamed or moved, or the app
+// quits: its pending edits are written, and any held back are settled by the
+// person, whose tab is brought to the front first. Answers whether the action
+// may proceed.
+function settle(tabId, { quitting: forQuit = false } = {}) {
+  const slot = slotOf(tabId)
+  if (!slot) return Promise.resolve(true)
+  const name = () => slot.board.paths.name
+  return slot.settle({
+    ask: async (held) => {
+      // The board asked about is brought to the front, and its window raised.
+      reg.select(tabId)
+      await refresh()
+      const win = windowOfTab(tabId)
+      if (win) {
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+      }
+      const parts = [held.drawing && 'drawing', held.sidecar && 'questions, notes or Review'].filter(Boolean).join(' and ')
+      const r = await box(windowOfTab(tabId), {
+        type: 'warning',
+        buttons: ['Keep Mine', 'Discard', 'Cancel'],
+        defaultId: 0,
+        cancelId: 2,
+        message: `Changes to ${name()} are not saved.`,
+        detail: `The board's ${parts} changed on disk while you had changes not yet saved, or the file cannot be read, or your changes could not be written. Keep Mine writes yours over the copy on disk (never over a file that cannot be read); Discard drops yours and keeps the copy on disk; Cancel leaves both as they are.`,
+      })
+      return ['keep', 'discard', 'cancel'][r.response] ?? 'cancel'
+    },
+    unwritten: () => box(windowOfTab(tabId), { type: 'error', message: `Changes to ${name()} could not be written.`, detail: 'Nothing else was done; the board is still open, with your changes.' }),
+    failed: async (err) => {
+      if (!forQuit) {
+        await box(windowOfTab(tabId), { type: 'error', message: `Changes to ${name()} could not be saved.`, detail: `${err.message}\n\nNothing else was done; the board is still open, with your changes.` })
+        return false
+      }
+      const r = await box(windowOfTab(tabId), { type: 'error', buttons: ['Don’t Quit', 'Quit Anyway'], defaultId: 0, cancelId: 0, message: `Changes to ${name()} could not be saved.`, detail: `${err.message}\n\nQuit anyway? Changes not saved are lost.` })
+      return r.response === 1
+    },
+  })
+}
+
+// Before boards are closed (a tab, a window, or every board at quitting):
+// each takes no more agents' requests, is settled in turn with the person
+// (the boards `tabs()` lists afresh are settled too, until none is new), and
+// is then saved once more without asking, so that a change made in a page
+// meanwhile is written. Answers whether they may close; when they may not,
+// they take requests again.
+async function settleForClose(tabs, opts) {
+  const paused = new Set()
+  const pause = async () => {
+    for (const id of tabs()) {
+      if (paused.has(id)) continue
+      paused.add(id)
+      await slotOf(id)?.pause()
+    }
+  }
+  let go = false
+  try {
+    await pause()
+    go = await settleEvery(tabs, async (id) => (await pause(), settle(id, opts)))
+  } finally {
+    // The boards that stay open take requests again, also when settling
+    // failed; so does a tab dragged out of a closing window meanwhile.
+    const listed = new Set(tabs())
+    for (const id of paused) if (!go || !listed.has(id)) slotOf(id)?.resume()
+  }
+  if (!go) return false
+  for (const id of tabs()) await slotOf(id)?.pending(null).catch(() => {})
+  return true
+}
+
+async function closeTab(tabId) {
+  const t = reg.tab(tabId)
+  if (!t || !(await settleForClose(() => (reg.tab(tabId) ? [tabId] : [])))) return
+  if (!reg.tab(tabId)) return
+  const winId = reg.tab(tabId).win
+  dropTab(tabId)
+  const { emptied } = reg.closeTab(tabId)
+  if (emptied) {
+    const w = wins.get(winId)
+    w.closing = true
+    w.win.close()
+  }
   await refresh()
 }
 
-// Opens a drawing, or the drawing beside a side-car. A side-car with no
-// drawing beside it is not a board, and is ignored.
+async function closeWindow() {
+  const id = reg.focused()
+  if (id != null) wins.get(id)?.win.close()
+}
+
+// ---- opening boards ----
+
+// Opens a drawing, or the drawing beside a side-car, in a tab in front. A
+// board open already is brought to the front; a board of the name of one open
+// is opened only under another name, if the person renames it. A side-car
+// with no drawing beside it is not a board, and is ignored.
 async function openFile(path) {
   const drawing = await drawingFor(path)
   if (!drawing) return
-  if (board?.paths.drawing === drawing) return win?.focus()
+  const c = await openCheck(reg, drawing, sameFile)
+  if (c.open) return bringForward(c.open.id)
   try {
     await readDrawing(drawing)
   } catch (err) {
     if (err.code === 'ENOENT') await noteRecent(drawing, { remove: true })
-    await dialog.showMessageBox(win, { type: 'error', message: `${basename(drawing)} could not be opened.`, detail: err.code === 'ENOENT' ? 'It is no longer there.' : err.message })
+    await box(windowOfTab(current()), { type: 'error', message: `${basename(drawing)} could not be opened.`, detail: err.code === 'ENOENT' ? 'It is no longer there.' : err.message })
     return refresh()
   }
-  await showBoard(drawing)
+  // Checked again at the moment of opening: an agent's board may have been
+  // opened meanwhile. A board renamed to be opened is opened as any other.
+  const r = await openIfFree(reg, drawing, { same: sameFile, open: (d) => openTab(targetWindow(), d) })
+  if (r.open) return bringForward(r.open.id)
+  if (r.clash) {
+    const renamed = await renameToOpen(drawing, r.clash)
+    return renamed ? openFile(renamed) : undefined
+  }
+  await refresh()
 }
 
-const newBoard = async () => showBoard(await newDraftPath())
+function bringForward(tabId) {
+  reg.select(tabId)
+  const winId = reg.tab(tabId).win
+  reg.focus(winId)
+  wins.get(winId)?.win.focus()
+  focusFront(winId)
+  return refresh()
+}
+
+// A board of the name of an open board: the person is told where the open
+// one is, and renames the one being opened, in its own folder, or cancels.
+// Answers its new place, or null.
+async function renameToOpen(drawing, clash) {
+  const parent = windowOfTab(current())
+  const m = clashMessage(drawing, clash)
+  const r = await box(parent, { type: 'warning', buttons: ['Rename…', 'Cancel'], defaultId: 0, cancelId: 1, message: m.message, detail: m.detail })
+  if (r.response !== 0) return null
+  const p = pairOf(drawing)
+  for (;;) {
+    const s = await (parent ? dialog.showSaveDialog(parent, renameOptions(p)) : dialog.showSaveDialog(renameOptions(p)))
+    if (s.canceled || !s.filePath) return null
+    const n = cleanName(basename(s.filePath).replace(/\.excalidraw$/i, ''))
+    if (!n) {
+      await box(parent, { type: 'warning', message: 'A name cannot be empty, begin with a full stop, or contain / \\ or :.' })
+      continue
+    }
+    const target = join(p.dir, `${n}${DRAWING}`)
+    const refusal = renameRefusal(reg, null, n)
+    if (refusal) {
+      await box(parent, { type: 'warning', message: refusal })
+      continue
+    }
+    const there = await occupant(target, { from: drawing })
+    if (there === 'board') {
+      await box(parent, { type: 'warning', message: `A board named ${n} is already in ${p.dir}.`, detail: 'Choose another name.' })
+      continue
+    }
+    if (there === 'stray' && !(await strayAllowed(target, parent))) continue
+    try {
+      await movePair(drawing, target, { replaceStray: there === 'stray' })
+    } catch (err) {
+      await box(parent, { type: 'error', message: `${p.name} could not be renamed.`, detail: err.message })
+      return null
+    }
+    await noteRecent(drawing, { remove: true })
+    await follow(drawing, target, null)
+    return target
+  }
+}
+const renameOptions = (p) => ({ title: `Rename ${p.name} To Open It`, buttonLabel: 'Rename and Open', defaultPath: join(p.dir, `${p.name} 2${DRAWING}`), filters: FILTERS, properties: ['showOverwriteConfirmation'] })
+
+// The names of the boards open: a new draft open in a tab has no file until
+// its first change, so drafts are numbered against these too.
+const openNames = () => reg.all().map((t) => pairOf(t.drawing).name)
+
+const newBoard = async () => {
+  for (;;) {
+    const r = await openIfFree(reg, await newDraftPath('Untitled', { taken: openNames() }), { same: sameFile, open: (d) => openTab(targetWindow(), d) })
+    if (r.opened != null) break
+  }
+  await refresh()
+}
 
 async function openDialog() {
-  const r = await dialog.showOpenDialog(win, { title: 'Open Board', filters: FILTERS, properties: ['openFile'] })
+  const r = await dialog.showOpenDialog(windowOfTab(current()) ?? undefined, { title: 'Open Board', filters: FILTERS, properties: ['openFile'] })
   if (!r.canceled && r.filePaths[0]) await openFile(r.filePaths[0])
 }
 
 // Asks whether a side-car left without its drawing, where the board is to be
 // written, may be replaced by the board's own.
-async function strayAllowed(target) {
+async function strayAllowed(target, parent) {
   const { name, dir } = pairOf(target)
-  const r = await dialog.showMessageBox(win, {
+  const r = await box(parent, {
     type: 'question',
     buttons: ['Replace', 'Cancel'],
     defaultId: 1,
@@ -180,22 +470,30 @@ async function strayAllowed(target) {
   return r.response === 0
 }
 
+// ---- the File menu's commands on the board in front ----
+
 // Save: a board in a folder of the person's is saved as it changes, so Save
 // only makes sure every change is written; a new board is saved as.
-async function save() {
-  if (isDraft(board.paths.drawing)) return saveAs()
-  const held = await pending(null)
-  if (held.drawing || held.sidecar) send('board:status', { text: 'Not saved: the board changed on disk while you had changes, or one of its files cannot be read or written; the notice above the board says which. You are asked about your changes before the board is closed or left.', error: true })
-  else send('board:status', 'Saved.')
+async function save(tabId) {
+  const slot = slotOf(tabId)
+  if (!slot) return
+  if (isDraft(slot.drawing)) return saveAs(tabId)
+  const held = await slot.pending(null)
+  if (held.drawing || held.sidecar) sendTo(tabId, 'board:status', { text: 'Not saved: the board changed on disk while you had changes, or one of its files cannot be read or written; the notice above the board says which. You are asked about your changes before the board is closed or left.', error: true })
+  else sendTo(tabId, 'board:status', 'Saved.')
 }
 
-// Save As: the board written as a new pair, which the window then shows. A
-// draft, saved, leaves Koinographa's folder. Any name may be chosen: boards
-// in different folders may bear one name, as files may.
-async function saveAs() {
-  const p = board.paths
+// Save As: the board written as a new pair, which the tab then shows. A
+// draft, saved, leaves Koinographa's folder. Any name may be chosen that no
+// other open board bears: boards in different folders may bear one name, as
+// files may, but only one board of a name is open at a time.
+async function saveAs(tabId) {
+  const slot = slotOf(tabId)
+  if (!slot) return
+  const p = slot.board.paths
   const draft = isDraft(p.drawing)
-  const r = await dialog.showSaveDialog(win, {
+  const parent = windowOfTab(tabId)
+  const r = await dialog.showSaveDialog(parent, {
     title: draft ? 'Save Board' : 'Save Board As',
     defaultPath: join(draft ? app.getPath('documents') : p.dir, `${p.name}${DRAWING}`),
     filters: FILTERS,
@@ -203,27 +501,48 @@ async function saveAs() {
   })
   if (r.canceled || !r.filePath) return
   const { target, appended } = saveAsTarget(r.filePath)
-  if (target === p.drawing || (await sameFile(target, p.drawing))) return draft ? undefined : save()
+  if (target === p.drawing || (await sameFile(target, p.drawing))) return draft ? undefined : save(tabId)
+  const refusal = renameRefusal(reg, tabId, pairOf(target).name)
+  if (refusal) return void (await box(windowOfTab(tabId), { type: 'warning', message: refusal }))
   const there = await occupant(target)
   // A board there under the name chosen: the save dialog asked already whether
   // to replace it; under the name with the extension added, it did not.
-  if (there === 'board' && appended && !(await boardReplaceAllowed(target))) return
-  if (there === 'stray' && !(await strayAllowed(target))) return
-  if (!(await settle())) return
-  const { warning, base } = await board.saveAs(target)
-  // A draft's side-car that could not be read was carried to the new place.
-  if (draft) {
-    await removePair(p.drawing)
-    await noteRecent(p.drawing, { remove: true })
-    // A draft saved elsewhere takes its attachments and waiting requests.
-    await follow(p.drawing, target)
+  if (there === 'board' && appended && !(await boardReplaceAllowed(target, windowOfTab(tabId)))) return
+  if (there === 'stray' && !(await strayAllowed(target, windowOfTab(tabId)))) return
+  if (!(await settle(tabId))) return
+  // Checked again, and the name held, at the moment of saving.
+  if (!(await nameStillFree(tabId, pairOf(target).name))) return
+  try {
+    const { warning, base } = await slot.board.saveAs(target)
+    // A draft's side-car that could not be read was carried to the new place.
+    if (draft) {
+      await removePair(p.drawing)
+      await noteRecent(p.drawing, { remove: true }, tabId)
+      // A draft saved elsewhere takes its attachments and waiting requests.
+      await follow(p.drawing, target, tabId)
+    }
+    await placed(tabId, target, warning, base)
+  } finally {
+    reg.release(tabId)
   }
-  await placed(target, warning, base)
 }
 
-async function boardReplaceAllowed(target) {
+// The name a tab's board is to take, checked again just before the files are
+// written and then held for it until the action ends: answers false, having
+// told the person, when another open board has taken it meanwhile.
+async function nameStillFree(tabId, name) {
+  const refusal = renameRefusal(reg, tabId, name)
+  if (refusal) {
+    await box(windowOfTab(tabId), { type: 'warning', message: refusal })
+    return false
+  }
+  reg.reserve(tabId, name)
+  return true
+}
+
+async function boardReplaceAllowed(target, parent) {
   const { name, dir } = pairOf(target)
-  const r = await dialog.showMessageBox(win, {
+  const r = await box(parent, {
     type: 'warning',
     buttons: ['Replace', 'Cancel'],
     defaultId: 1,
@@ -234,128 +553,118 @@ async function boardReplaceAllowed(target) {
   return r.response === 0
 }
 
-// Rename and Move To: both files go, or neither.
-async function relocate(target) {
-  const from = board.paths.drawing
+// Rename and Move To: both files go, or neither. A name another open board
+// bears is refused.
+async function relocate(tabId, target) {
+  const slot = slotOf(tabId)
+  if (!slot) return { error: null }
+  const from = slot.drawing
   const to = pairOf(target)
   if (to.drawing === from) return {}
+  const refusal = renameRefusal(reg, tabId, to.name)
+  if (refusal) {
+    await box(windowOfTab(tabId), { type: 'warning', message: refusal })
+    return { error: refusal }
+  }
   const there = await occupant(to.drawing, { from })
   if (there === 'board') {
     const message = `A board named ${to.name} is already in ${to.dir}.`
-    await dialog.showMessageBox(win, { type: 'warning', message, detail: 'Choose another name or folder.' })
+    await box(windowOfTab(tabId), { type: 'warning', message, detail: 'Choose another name or folder.' })
     return { error: message }
   }
-  if (there === 'stray' && !(await strayAllowed(to.drawing))) return { error: null }
-  if (!(await settle())) return { error: null }
-  let warning, base
+  if (there === 'stray' && !(await strayAllowed(to.drawing, windowOfTab(tabId)))) return { error: null }
+  if (!(await settle(tabId))) return { error: null }
+  if (!(await nameStillFree(tabId, to.name))) return { error: renameRefusal(reg, tabId, to.name) }
   try {
-    ;({ warning, base } = await board.moveTo(to.drawing, { replaceStray: there === 'stray' }))
-  } catch (err) {
-    await dialog.showMessageBox(win, { type: 'error', message: `The board could not be moved to ${to.dir}.`, detail: err.message })
-    return { error: err.message }
+    let warning, base
+    try {
+      ;({ warning, base } = await slot.board.moveTo(to.drawing, { replaceStray: there === 'stray' }))
+    } catch (err) {
+      await box(windowOfTab(tabId), { type: 'error', message: `The board could not be moved to ${to.dir}.`, detail: err.message })
+      return { error: err.message }
+    }
+    await noteRecent(from, { remove: true }, tabId)
+    await follow(from, to.drawing, tabId)
+    await placed(tabId, to.drawing, warning, base)
+    return {}
+  } finally {
+    reg.release(tabId)
   }
-  await noteRecent(from, { remove: true })
-  await follow(from, to.drawing)
-  await placed(to.drawing, warning, base)
-  return {}
 }
 
-// After Save As, Rename or Move To: the board's new place is shown, with the
-// hash of its drawing there for the window's next save, and a failure to make
-// its derived files there is reported.
-async function placed(target, warning = null, base = null) {
+// After Save As, Rename or Move To: the board's new place is shown in its
+// tab, with the hash of its drawing there for the page's next save, and a
+// failure to make its derived files there is reported.
+async function placed(tabId, target, warning = null, base = null) {
   if (!isDraft(target)) app.addRecentDocument(target)
-  await noteRecent(target)
-  send('board:placed', { ...describe(), base })
-  if (warning) send('board:status', { text: warning, error: true })
-  await shown()
+  await noteRecent(target, undefined, tabId)
+  reg.setDrawing(tabId, target)
+  const slot = slotOf(tabId)
+  slot?.moved()
+  sendTo(tabId, 'board:placed', { ...slot?.describe(), base })
+  if (warning) sendTo(tabId, 'board:status', { text: warning, error: true })
   await refresh()
 }
 
 // A board's attachments and the requests waiting for it follow it to its new
 // place. A failure is reported, not taken for a failure of the move.
-async function follow(from, to) {
+async function follow(from, to, tabId) {
   try {
     await moveAttachments(from, to)
     await moveRequests(from, to)
   } catch (err) {
-    send('board:status', { text: `The board moved, but its attachments or waiting requests could not follow it: ${err.message}`, error: true })
+    const text = `The board moved, but its attachments or waiting requests could not follow it: ${err.message}`
+    if (tabId != null) sendTo(tabId, 'board:status', { text, error: true })
+    else await box(windowOfTab(current()), { type: 'warning', message: text })
   }
+}
+
+async function rename(tabId, name) {
+  const slot = slotOf(tabId)
+  const n = cleanName(name)
+  if (!slot) return { error: null }
+  if (!n) return { error: 'A name cannot be empty, begin with a full stop, or contain / \\ or :.' }
+  return relocate(tabId, join(slot.board.paths.dir, `${n}${DRAWING}`))
+}
+
+async function moveDialog(tabId) {
+  const slot = slotOf(tabId)
+  if (!slot) return
+  const p = slot.board.paths
+  const r = await dialog.showOpenDialog(windowOfTab(tabId), { title: `Move ${p.name} To`, buttonLabel: 'Move Here', defaultPath: isDraft(p.drawing) ? app.getPath('documents') : p.dir, properties: ['openDirectory', 'createDirectory'] })
+  if (!r.canceled && r.filePaths[0]) await relocate(tabId, join(r.filePaths[0], `${p.name}${DRAWING}`))
 }
 
 // ---- the agents' side ----
 
-// The window's editor is mounted for the board shown: requests can be carried out.
-let windowReady = false
-let requestWatcher = null
-
-// The board shown is recorded for the board tools' server, and its requests
-// are watched.
-async function shown() {
-  if (!board) return
-  await writeAppMarker(board.paths.drawing).catch(() => {})
-  requestWatcher?.close()
-  requestWatcher = null
-  const dir = requestsDir(board.paths.drawing)
-  try {
-    await mkdir(dir, { recursive: true })
-    requestWatcher = watch(dir, () => takeRequests())
-    requestWatcher.on('error', () => {})
-  } catch {}
-  takeRequests()
-}
-
-// The window carries out a request's changes to the drawing (windowask.js).
-const windowAsk = createWindowAsk({ send: (message) => send('board:request', message) })
-
-// Carries out the requests waiting for the board shown, oldest first.
-// Requests wait while the window's editor is not yet mounted.
-let taking = null
-let takeAgain = false
-const waitingTold = new Set()
-function takeRequests() {
-  if (taking) {
-    takeAgain = true
-    return taking
-  }
-  taking = (async () => {
-    do {
-      takeAgain = false
-      if (!board || !windowReady || !win || win.isDestroyed()) break
-      const shownBoard = board
-      const generation = gate.current()
-      const current = () => board === shownBoard && windowReady && gate.current() === generation
-      await carryOutRequests({ board: shownBoard, askWindow: windowAsk.ask(shownBoard.paths.drawing, generation), current, told: waitingTold }).catch(() => {})
-    } while (takeAgain)
-  })().finally(() => {
-    taking = null
-  })
-  return taking
-}
-
-// A board that an agent changes or makes at the person's asking is shown. Of
-// several asked for together, the newest is shown; a board no longer there is
-// passed over, and the board already shown, by whatever path, is left as it
-// is. Answers whether one was shown.
-// An ask arriving while one is being taken is taken in another pass.
+// The boards agents asked for are opened: in a tab in front for a change the
+// person asked for, in a tab behind otherwise; a board open behind is brought
+// to the front of its window for a change the person asked for. Asks arriving
+// while some are being taken are taken in another pass. They are taken
+// beside the menu's commands, not after them, so that a dialog the person
+// has open does not hold an agent's change; but not before the boards of the
+// last quit are opened at start, nor once quitting begins.
 let showing = null
 let showAgain = false
+let launched = false
 function showAsked() {
+  if (!launched || quitting || ending) return Promise.resolve()
   if (showing) {
     showAgain = true
     return showing
   }
-  showing = command(async () => {
+  showing = (async () => {
     do {
       showAgain = false
-      const asked = await takeShowAsks()
-      for (const p of asked.reverse()) {
-        if (!(await exists(p))) continue
-        if (board?.paths.drawing !== p && !(board && (await sameFile(board.paths.drawing, p)))) await openFile(p)
-        break
-      }
+      const asks = await takeShowAsks()
+      if (!asks.length) continue
+      await takeAsks(reg, asks, { same: sameFile, exists, open: async (drawing, { front }) => openTab(targetWindow({ inactive: !front }), drawing, { front }) })
+      await refresh()
+      // The keys go to the tab now in front of the window in use.
+      const w = reg.focused()
+      if (w != null && wins.get(w)?.win.isFocused()) focusFront(w)
     } while (showAgain)
-  }).finally(() => {
+  })().finally(() => {
     showing = null
   })
   return showing
@@ -371,28 +680,32 @@ async function watchShowAsks() {
 
 // ---- attachments, in the Board menu ----
 
-async function toggleSession(id) {
-  const p = board.paths.drawing
+async function toggleSession(tabId, id) {
+  const p = slotOf(tabId)?.drawing
+  if (!p) return
   if ((await attachmentsOf(p)).some((a) => a.session === id)) await detach({ board: p, session: id })
   else await attach({ board: p, session: id })
   await refresh()
 }
 
-// An ordinary numbered draft ("Untitled 2"), attached to the session.
+// An ordinary numbered draft ("Untitled 2"), attached to the session, in a tab in front.
 async function newBoardFor(r) {
-  await showBoard(await newSessionBoard({ session: r.id }))
+  await openIfFree(reg, await newSessionBoard({ session: r.id, taken: openNames() }), { same: sameFile, open: (d) => openTab(targetWindow(), d) })
+  await refresh()
 }
 
 async function addFolderDialog() {
-  const r = await dialog.showOpenDialog(win, { title: 'Add a Folder Where Boards Are Kept', buttonLabel: 'Add', properties: ['openDirectory'] })
+  const parent = windowOfTab(current())
+  const opts = { title: 'Add a Folder Where Boards Are Kept', buttonLabel: 'Add', properties: ['openDirectory'] }
+  const r = await (parent ? dialog.showOpenDialog(parent, opts) : dialog.showOpenDialog(opts))
   if (!r.canceled && r.filePaths[0]) await addFolder(r.filePaths[0])
   await refresh()
 }
 
-async function boardMenu(current) {
+async function boardMenu(currentPath) {
   const s = await loadSettings()
   const sessions = await runningSessions().catch(() => [])
-  const attached = current ? s.attachments.filter((a) => a.board === current) : []
+  const attached = currentPath ? s.attachments.filter((a) => a.board === currentPath) : []
   const none = (label) => [{ label, enabled: false }]
   const labelOf = (id) => {
     const r = sessions.find((x) => x.id === id)
@@ -403,13 +716,13 @@ async function boardMenu(current) {
     submenu: [
       {
         label: 'Attach to Session',
-        enabled: Boolean(current),
-        submenu: sessions.length ? sessions.map((r) => ({ label: sessionLabel(r), type: 'checkbox', checked: attached.some((a) => a.session === r.id), click: () => command(() => toggleSession(r.id)) })) : none('No session is running'),
+        enabled: Boolean(currentPath),
+        submenu: sessions.length ? sessions.map((r) => ({ label: sessionLabel(r), type: 'checkbox', checked: attached.some((a) => a.session === r.id), click: () => command(() => toggleSession(current(), r.id)) })) : none('No session is running'),
       },
       {
         label: 'Detach',
         enabled: attached.length > 0,
-        submenu: attached.length ? attached.map((a) => ({ label: `From Session ${labelOf(a.session)}`, click: () => command(() => toggleSession(a.session)) })) : none('Not attached'),
+        submenu: attached.length ? attached.map((a) => ({ label: `From Session ${labelOf(a.session)}`, click: () => command(() => toggleSession(current(), a.session)) })) : none('Not attached'),
       },
       { type: 'separator' },
       { label: 'New Board for Session', submenu: sessions.length ? sessions.map((r) => ({ label: sessionLabel(r), click: () => command(() => newBoardFor(r)) })) : none('No session is running') },
@@ -461,18 +774,6 @@ async function watchHome() {
   }
 }
 
-async function rename(name) {
-  const n = cleanName(name)
-  if (!n) return { error: 'A name cannot be empty, begin with a full stop, or contain / \\ or :.' }
-  return relocate(join(board.paths.dir, `${n}${DRAWING}`))
-}
-
-async function moveDialog() {
-  const p = board.paths
-  const r = await dialog.showOpenDialog(win, { title: `Move ${p.name} To`, buttonLabel: 'Move Here', defaultPath: isDraft(p.drawing) ? app.getPath('documents') : p.dir, properties: ['openDirectory', 'createDirectory'] })
-  if (!r.canceled && r.filePaths[0]) await relocate(join(r.filePaths[0], `${p.name}${DRAWING}`))
-}
-
 // The menu's commands run one at a time; a failure is shown, not lost.
 let commands = Promise.resolve()
 function command(fn) {
@@ -481,19 +782,35 @@ function command(fn) {
   return result
 }
 
+// The front tab's page, for the View menu.
+const frontContents = () => {
+  const v = viewOf(current())
+  return v && live(v.webContents) ? v.webContents : null
+}
+const focusedWindow = () => wins.get(reg.focused())?.win ?? null
+
+// The menu acts on the board in front of the window in use, as it is when
+// the menu is built; a command chosen acts on that tab.
+let menuBuild = 0
 async function buildMenu() {
+  const n = ++menuBuild
   const { recent } = await loadSettings()
-  const current = board?.paths.drawing ?? null
+  const tabId = current()
+  const slot = slotOf(tabId)
+  const currentPath = slot?.drawing ?? null
   const items = []
-  for (const p of recent) if (p !== current && !isDraft(p) && (await exists(p))) items.push({ label: p, click: () => command(() => openFile(p)) })
-  const drafts = (await listDrafts()).filter((p) => p !== current)
+  for (const p of recent) if (p !== currentPath && !isDraft(p) && (await exists(p))) items.push({ label: p, click: () => command(() => openFile(p)) })
+  const drafts = (await listDrafts()).filter((p) => p !== currentPath)
   if (drafts.length) {
     if (items.length) items.push({ type: 'separator' })
     items.push({ label: 'Drafts', enabled: false }, ...drafts.map((p) => ({ label: pairOf(p).name, click: () => command(() => openFile(p)) })))
   }
   if (!items.length) items.push({ label: 'None', enabled: false })
-  const draft = current ? isDraft(current) : true
-  const boardItems = await boardMenu(current)
+  const draft = currentPath ? isDraft(currentPath) : true
+  const has = Boolean(slot)
+  const boardItems = await boardMenu(currentPath)
+  // A build begun later has the menu; this one, made from an earlier state, is dropped.
+  if (n !== menuBuild) return
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       ...(isMac ? [{ role: 'appMenu' }] : []),
@@ -504,70 +821,179 @@ async function buildMenu() {
           { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => command(openDialog) },
           { label: 'Open Recent', submenu: items },
           { type: 'separator' },
-          { label: 'Save', accelerator: 'CmdOrCtrl+S', enabled: Boolean(board), click: () => command(save) },
-          { label: 'Save As…', accelerator: 'Shift+CmdOrCtrl+S', enabled: Boolean(board), click: () => command(saveAs) },
-          { label: 'Rename…', enabled: Boolean(board), click: () => send('board:rename-prompt') },
-          { label: 'Move To…', enabled: Boolean(board), click: () => command(moveDialog) },
+          { label: 'Save', accelerator: 'CmdOrCtrl+S', enabled: has, click: () => command(() => save(current())) },
+          { label: 'Save As…', accelerator: 'Shift+CmdOrCtrl+S', enabled: has, click: () => command(() => saveAs(current())) },
+          { label: 'Rename…', enabled: has, click: () => sendTo(current(), 'board:rename-prompt') },
+          { label: 'Move To…', enabled: has, click: () => command(() => moveDialog(current())) },
           { type: 'separator' },
-          { label: isMac ? 'Show in Finder' : 'Show in the File Manager', enabled: !draft, click: () => shell.showItemInFolder(current) },
+          { label: isMac ? 'Show in Finder' : 'Show in the File Manager', enabled: !draft, click: () => shell.showItemInFolder(currentPath) },
           { type: 'separator' },
-          isMac ? { role: 'close' } : { role: 'quit' },
+          { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', enabled: has, click: () => command(() => closeTab(current())) },
+          { label: 'Close Window', accelerator: 'Shift+CmdOrCtrl+W', enabled: reg.focused() != null, click: () => closeWindow() },
+          ...(isMac ? [] : [{ type: 'separator' }, { role: 'quit' }]),
         ],
       },
       { role: 'editMenu' },
       boardItems,
-      { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }, { type: 'separator' }, { role: 'toggleDevTools' }] },
-      { role: 'windowMenu' },
+      {
+        label: 'View',
+        submenu: [
+          { label: 'Toggle Full Screen', accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11', click: () => focusedWindow()?.setFullScreen(!focusedWindow().isFullScreen()) },
+          { type: 'separator' },
+          { label: 'Toggle Developer Tools', accelerator: isMac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', click: () => frontContents()?.toggleDevTools() },
+        ],
+      },
+      { label: 'Window', submenu: [{ label: 'Minimize', accelerator: 'CmdOrCtrl+M', click: () => focusedWindow()?.minimize() }, ...(isMac ? [{ type: 'separator' }, { role: 'front' }] : [])] },
       ...(isMac ? [] : [{ role: 'help', submenu: [{ label: 'About Koinographa', click: () => app.showAboutPanel() }] }]),
     ]),
   )
 }
 
-// Quitting saves the window's pending edits first, and settles held ones.
-let quitting = false
+// ---- dragging tabs ----
 
-function createWindow() {
-  const w = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    title: 'Koinographa',
-    backgroundColor: '#17181a',
-    webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true },
-  })
-  win = w
-  // The window's pending edits are saved before it closes; held ones are
-  // settled by the person, who may cancel the closing.
-  let closing = false
-  w.on('close', (e) => {
-    if (closing || quitting) return
-    e.preventDefault()
-    settle().then((go) => {
-      if (!go) return
-      closing = true
-      if (!w.isDestroyed()) w.close()
-    })
-  })
-  // The title names the board, not the page.
-  w.on('page-title-updated', (e) => e.preventDefault())
-  w.on('closed', () => {
-    if (win === w) {
-      win = null
-      windowReady = false
-      // No window carries out requests now: answers go to the side-car. Not
-      // while quitting, when the marker is removed instead.
-      if (!quitting) writeAppMarker(null).catch(() => {})
-    }
-  })
-  // A link opens in the system's browser; the window never leaves the app's page.
-  const openLink = (url) => /^https?:/i.test(url) && shell.openExternal(url)
-  w.webContents.setWindowOpenHandler(({ url }) => (openLink(url), { action: 'deny' }))
-  w.webContents.on('will-navigate', (e, url) => {
-    e.preventDefault()
-    openLink(url)
-  })
-  if (process.env.ELECTRON_RENDERER_URL) w.loadURL(process.env.ELECTRON_RENDERER_URL)
-  else w.loadFile(join(__dirname, '../renderer/index.html'))
+// A drag in progress: the tab, the small window with a picture of its page
+// that follows the pointer, the bar it is over, and the timer that follows it.
+let drag = null
+
+const inside = (p, b) => p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height
+// The window whose tab bar is under a point of the screen, the drag's own first.
+function barAt(point, firstId) {
+  const ids = reg.windowIds().sort((a, b) => (b === firstId) - (a === firstId))
+  return (
+    ids.find((id) => {
+      const w = wins.get(id)
+      if (!w || w.win.isDestroyed()) return false
+      const c = w.win.getContentBounds()
+      return inside(point, { x: c.x, y: c.y, width: c.width, height: BAR })
+    }) ?? null
+  )
 }
+// The window under a point of the screen, the drag's own first.
+const windowAt = (point, firstId) =>
+  reg
+    .windowIds()
+    .sort((a, b) => (b === firstId) - (a === firstId))
+    .find((id) => inside(point, wins.get(id).win.getBounds())) ?? null
+
+// Ends the drag in progress, if any, without moving its tab: the timer
+// stops, the bar it was over is no longer outlined, and its picture goes.
+function stopDrag() {
+  const d = drag
+  drag = null
+  if (!d) return null
+  clearInterval(d.timer)
+  const w = wins.get(d.over)
+  if (w && live(w.bar.webContents)) w.bar.webContents.send('tabs:hover', false)
+  // The picture stays a moment, so that a new window is seen to take its place.
+  if (d.preview) setTimeout(() => !d.preview.isDestroyed() && d.preview.destroy(), 60)
+  return d
+}
+
+// A drag given up (Escape, or the pointer taken away): nothing moves.
+function dragCancel(tabId) {
+  stopDrag()
+  const t = reg.tab(tabId)
+  if (t) focusFront(t.win)
+}
+const previewPlace = (point) => ({ x: Math.round(point.x - PREVIEW_WIDTH / 2), y: Math.round(point.y - 11) })
+
+async function dragStart(tabId) {
+  if (drag || wayland || !reg.tab(tabId)) return
+  const d = (drag = { tabId, preview: null, over: null, size: null, timer: null })
+  // The tab dragged is brought to the front, so that its page can be pictured.
+  reg.select(tabId)
+  await refresh()
+  if (drag !== d) return
+  d.timer = setInterval(() => dragStep(screen.getCursorScreenPoint()), 16)
+  const image = await viewOf(tabId)
+    ?.webContents.capturePage()
+    .catch(() => null)
+  if (drag !== d) return
+  const size = image?.getSize() ?? { width: 0, height: 0 }
+  const height = size.width ? Math.round((PREVIEW_WIDTH * size.height) / size.width) : 150
+  const picture = size.width ? image.resize({ width: PREVIEW_WIDTH * 2 }).toDataURL() : ''
+  d.size = { width: PREVIEW_WIDTH, height: height + 22 }
+  const preview = new BrowserWindow({ ...d.size, show: false, frame: false, alwaysOnTop: true, focusable: false, skipTaskbar: true, resizable: false, hasShadow: true, webPreferences: { sandbox: true, contextIsolation: true } })
+  preview.setIgnoreMouseEvents(true)
+  if (isMac) preview.setOpacity(0.85)
+  const name = (slotOf(tabId)?.describe().name ?? '').replace(/[<&]/g, (c) => (c === '<' ? '&lt;' : '&amp;'))
+  await preview.loadURL('data:text/html,' + encodeURIComponent(`<!doctype html><meta charset=utf-8><body style="margin:0;overflow:hidden;background:#1b1c1f;color:#d8d4c8;font:12px Helvetica,Arial,sans-serif"><div style="height:22px;line-height:22px;padding:0 8px">${name}</div>${picture ? `<img src="${picture}" style="display:block;width:100%">` : ''}`))
+  if (drag !== d) return preview.destroy()
+  d.preview = preview
+}
+
+function dragStep(point) {
+  const d = drag
+  if (!d) return
+  // The tab, or its window, closed under the drag: the drag ends.
+  const t = reg.tab(d.tabId)
+  if (!t || !wins.has(t.win)) return void stopDrag()
+  const over = barAt(point, t.win)
+  if (over !== d.over) {
+    const was = wins.get(d.over)
+    if (was && live(was.bar.webContents)) was.bar.webContents.send('tabs:hover', false)
+    const now = wins.get(over)
+    if (now) now.bar.webContents.send('tabs:hover', true)
+    d.over = over
+  }
+  if (!d.preview || d.preview.isDestroyed()) return
+  if (over != null) {
+    if (d.preview.isVisible()) d.preview.hide()
+    return
+  }
+  d.preview.setBounds({ ...previewPlace(point), ...d.size })
+  if (!d.preview.isVisible()) d.preview.showInactive()
+}
+
+// The drag ends. `index` is the place in the tab's own bar where the pointer
+// was let go, or null when it was let go off that bar.
+async function dragEnd(tabId, index) {
+  // Whatever becomes of the tab, the drag's timer and picture end first.
+  const d = stopDrag()
+  const t = reg.tab(tabId)
+  if (!t || !wins.has(t.win)) return
+  if (wayland) {
+    // The tabs stay within one window: a drag only reorders them.
+    if (Number.isInteger(index)) moveTab(tabId, t.win, index)
+    else focusFront(t.win)
+    return
+  }
+  const point = screen.getCursorScreenPoint()
+  const own = t.win
+  const over = Number.isInteger(index) ? own : barAt(point, own)
+  if (over === own && Number.isInteger(index)) moveTab(tabId, own, index)
+  else if (over != null) {
+    const w = wins.get(over)
+    const x = point.x - w.win.getContentBounds().x
+    const at = await w.bar.webContents.executeJavaScript(`indexAt(${Number(x)})`).catch(() => Infinity)
+    moveTab(tabId, over, Number.isInteger(at) ? at : Infinity)
+  } else {
+    const under = windowAt(point, own)
+    if (under === own) {
+      // Let go over its own window's board: nothing moves.
+      focusFront(own)
+    } else if (under != null) moveTab(tabId, under, Infinity)
+    else tearOut(tabId, point, d?.size ? { ...previewPlace(point), ...d.size } : null)
+  }
+}
+
+// A tab let go where no window of the app is: a window of its own, starting
+// at the picture's place and growing to full size. A window's only tab moves
+// the window instead.
+function tearOut(tabId, point, startAt) {
+  const t = reg.tab(tabId)
+  const from = wins.get(t.win)
+  const position = { x: Math.round(point.x - 120), y: Math.round(point.y - BAR / 2) }
+  if (reg.tabsOf(t.win).length === 1) {
+    from.win.setPosition(position.x, position.y)
+    return
+  }
+  const id = createWindow({ bounds: startAt ?? position })
+  moveTab(tabId, id, 0)
+  if (startAt) wins.get(id).win.setBounds({ x: startAt.x, y: startAt.y, ...SIZE }, true)
+}
+
+// ---- the pages' messages ----
 
 // The board works without a network: its fonts are the app's own, and nothing
 // is fetched from elsewhere.
@@ -581,71 +1007,103 @@ function refuseNetwork() {
 }
 
 function registerIpc() {
-  const own = (e) => Boolean(win && !win.isDestroyed() && e.sender === win.webContents && board)
-  // A write is taken only from the window's page of the board's present generation.
-  const current = (e, token) => own(e) && gate.admits(token)
-  const stale = () => Promise.reject(new Error('This window no longer shows that board; the change was not written.'))
-  ipcMain.handle('board:open', async (e) => {
-    if (!own(e)) return null
-    const generation = gate.next()
-    try {
-      return { ...describe(), generation, ...(await board.load()) }
-    } catch (err) {
-      return { ...describe(), generation, error: err.message }
-    }
+  // A write is taken only from a tab's page of its present generation.
+  const slotFor = (e) => slotOf(tabOfSender(e.sender))
+  const write = (e, token, fn) => {
+    const slot = slotFor(e)
+    return slot && slot.admits(token) ? fn(slot) : Promise.reject(new Error('This page no longer shows that board; the change was not written.'))
+  }
+  ipcMain.handle('board:open', async (e) => (await slotFor(e)?.open()) ?? null)
+  ipcMain.handle('board:save', (e, token, scene, opts) => write(e, token, (s) => s.board.save(scene, { force: opts?.force === true })))
+  ipcMain.handle('board:reload', (e, token) => write(e, token, (s) => s.board.reload()))
+  ipcMain.handle('board:set-state', (e, token, next) => write(e, token, (s) => s.board.setState(next ?? {})))
+  ipcMain.handle('board:settle-sidecar', (e, token, choice) => write(e, token, (s) => s.board.settleSidecar(choice === 'keep' ? 'keep' : 'reload')))
+  ipcMain.handle('board:picture', (e, token, qid, bytes) => {
+    const s = slotFor(e)
+    return s && s.admits(token) ? s.board.picture(qid, bytes) : null
   })
-  ipcMain.handle('board:save', (e, token, scene, opts) => (current(e, token) ? board.save(scene, { force: opts?.force === true }) : stale()))
-  ipcMain.handle('board:reload', (e, token) => (current(e, token) ? board.reload() : stale()))
-  ipcMain.handle('board:set-state', (e, token, next) => (current(e, token) ? board.setState(next ?? {}) : stale()))
-  ipcMain.handle('board:settle-sidecar', (e, token, choice) => (current(e, token) ? board.settleSidecar(choice === 'keep' ? 'keep' : 'reload') : stale()))
-  ipcMain.handle('board:picture', (e, token, qid, bytes) => (current(e, token) ? board.picture(qid, bytes) : null))
   ipcMain.handle('board:ready', (e, token) => {
-    if (!current(e, token)) return null
-    board.ready()
-    windowReady = true
-    writeAppMarker(board.paths.drawing).catch(() => {})
-    takeRequests()
+    slotFor(e)?.markReady(token)
     return null
   })
-  ipcMain.handle('board:request-done', (e, token, seq, result) => {
-    if (!own(e)) return
-    windowAsk.reply(seq, gate.admits(token) ? (result ?? {}) : { refused: true })
+  ipcMain.handle('board:request-done', (e, token, seq, result) => slotFor(e)?.requestDone(token, seq, result))
+  ipcMain.handle('board:rename', (e, token, name) => {
+    const tabId = tabOfSender(e.sender)
+    return write(e, token, () => command(() => rename(tabId, name)))
   })
-  ipcMain.handle('board:rename', (e, token, name) => (current(e, token) ? command(() => rename(name)) : stale()))
-  ipcMain.handle('board:flushed', (e, report) => {
-    if (!own(e)) return
-    for (const done of flushWaiters.splice(0)) done(report)
+  ipcMain.handle('board:flushed', (e, report) => slotFor(e)?.flushed(report))
+  // The tab bars.
+  ipcMain.on('tabs:select', (e, id) => {
+    const winId = windowOfBar(e.sender)
+    if (winId == null || reg.tab(id)?.win !== winId) return
+    reg.select(id)
+    focusFront(winId)
+    refresh().catch(() => {})
+  })
+  ipcMain.on('tabs:close', (e, id) => {
+    if (windowOfBar(e.sender) != null && reg.tab(id)) command(() => closeTab(id))
+  })
+  ipcMain.on('tabs:drag-start', (e, id) => {
+    if (windowOfBar(e.sender) == null) return
+    // The keys go to the bar during a drag, so that Escape gives it up.
+    e.sender.focus()
+    dragStart(id).catch(() => {})
+  })
+  ipcMain.on('tabs:drag-cancel', (e, id) => {
+    if (windowOfBar(e.sender) != null) dragCancel(id)
+  })
+  ipcMain.on('tabs:drag-end', (e, msg) => {
+    if (windowOfBar(e.sender) != null) dragEnd(msg?.id, Number.isInteger(msg?.index) ? msg.index : null).catch(() => {})
   })
 }
-// At start: the board open last, if it is still there, else a new one.
+
+// At start: the boards open at the last quit, in one window, the one in front
+// then in front again, with the boards asked for while the app was not
+// running; with none, a new draft.
+// Only while no window is open: a launch asked for again (a second start, or
+// macOS's activate, during the first) opens nothing a second time.
 async function launch() {
-  const asked = (await takeShowAsks()).reverse()
-  for (const p of asked) if (await exists(p)) return showBoard(p)
-  const { recent } = await loadSettings()
-  for (const p of recent) {
-    try {
-      await readDrawing(p)
-      return showBoard(p)
-    } catch {}
+  try {
+    if (reg.windowIds().length) return
+    const plan = await startPlan({ record: await readOpenRecord(), asks: await takeShowAsks(), exists, same: sameFile })
+    if (reg.windowIds().length) return
+    if (!plan.boards.length) return await newBoard()
+    let winId = null
+    await openPlanned(reg, plan, { same: sameFile, first: () => (winId = createWindow()), open: (d, { front }) => openTab(winId, d, { front }) })
+    await refresh()
+  } finally {
+    launched = true
   }
-  return newBoard()
 }
 
 // One Koinographa at a time: a second one started gives way to the first,
-// whose window comes to the front, so that two never write one board.
+// whose window in use comes to the front, so that two never write one board.
 const first = app.requestSingleInstanceLock()
 if (!first) app.quit()
 app.on('second-instance', () => {
-  if (!win || win.isDestroyed()) return
-  if (win.isMinimized()) win.restore()
-  win.show()
-  win.focus()
+  const w = focusedWindow()
+  if (!w) return command(launch)
+  if (w.isMinimized()) w.restore()
+  w.show()
+  w.focus()
 })
 
+// Quitting settles every open board first; the record of the boards open is
+// kept as it is then, for the next start.
 app.on('before-quit', (e) => {
   if (quitting || !first) return
   e.preventDefault()
-  settle({ quitting: true }).then((go) => {
+  if (ending) return
+  // From now on no agent's ask is taken, and no board takes a request.
+  ending = true
+  command(async () => {
+    // Whatever goes wrong in settling, the app can be quit again.
+    let go = false
+    try {
+      go = await settleForClose(() => reg.all().map((t) => t.id), { quitting: true })
+    } finally {
+      if (!go) ending = false
+    }
     if (!go) return
     quitting = true
     app.quit()
@@ -660,22 +1118,23 @@ app.whenReady().then(() => {
   registerIpc()
   command(launch)
   watchHome()
-  // File events can be missed, so waiting requests are also looked for every
-  // two seconds.
+  // File events can be missed, so waiting requests and asks are also looked
+  // for every two seconds.
   setInterval(() => {
-    takeRequests()
+    for (const { slot } of views.values()) slot.takeRequests()
     showAsked().catch(() => {})
+    record().catch(() => {})
   }, 2000)
   watchShowAsks()
   app.on('activate', () => {
-    if (!win) command(async () => (board ? (createWindow(), refresh()) : launch()))
+    if (!reg.windowIds().length) command(launch)
   })
 })
 
 // The board tools' server learns that the app has ended.
 app.on('will-quit', () => {
-  requestWatcher?.close()
   for (const w of homeWatchers) w.close()
+  for (const { slot } of views.values()) slot.close()
   clearAppMarkerSync()
 })
 
