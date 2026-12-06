@@ -20,22 +20,25 @@ import { boardsOf, projectBoards, newSessionBoard } from '../main/attachments.js
 import { readBoard, answerOnDisk } from '../main/agentside.js'
 import { writeRequest, waitOutcome, appState, pendingRequests, askToShow, MAX_IMAGE_BYTES } from '../main/requests.js'
 
+// The short name the person may use, said in each tool's description.
+const KOINO = 'The person may call a Koinographa board a "koino board".'
+
 const BOARD = {
   type: 'string',
-  description: "The board: the path of its drawing (Name.excalidraw), or a board's name. May be left out when this session has one board; board_read without it lists the session's boards.",
+  description: "The Koinographa board: the path of its drawing (Name.excalidraw), or a board's name. May be left out when this session has one board; board_read without it lists the session's boards.",
 }
 
 export const TOOLS = [
   {
     name: 'board_read',
     description:
-      "Reads a Koinographa board (a drawing file Name.excalidraw with its side-car Name.board.json) as text: every shape with its id, kind, text and position, the connections, images, the notes you pinned, the questions the person asked, and the person's signals (Editing, Review). Without a board, lists this session's boards when it has several.",
+      "Reads a Koinographa board (a drawing file Name.excalidraw with its side-car Name.board.json) as text: every shape with its id, kind, text and position, the connections, images, the notes you pinned, the questions the person asked, and the person's signals (Editing, Review). Without a board, lists this session's boards when it has several. " + KOINO,
     inputSchema: { type: 'object', properties: { board: BOARD } },
   },
   {
     name: 'board_change',
     description:
-      "Changes a Koinographa board's drawing: add shapes, text, images and connections; relabel or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or that the change waits until the board is opened in Koinographa. On a session with no board, makes a new board for the session; with newBoard, makes a new board of that name for the session, when the person asks for a new board.",
+      "Changes a Koinographa board's drawing: add shapes, text, images and connections; relabel or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or that the change waits until the board is opened in Koinographa. On a session with no board, makes a new board for the session; with newBoard, makes a new board of that name for the session, when the person asks for a new board. " + KOINO,
     inputSchema: {
       type: 'object',
       properties: {
@@ -51,7 +54,7 @@ export const TOOLS = [
   {
     name: 'board_answer',
     description:
-      "Answers the person's signals on a Koinographa board: answers (to questions asked on the board, by id), reviewed (the board has been read; clears the Review request), notes (one-line notes pinned to shapes instead of stopping to ask).",
+      "Answers the person's signals on a Koinographa board: answers (to questions asked on the board, by id), reviewed (the board has been read; clears the Review request), notes (one-line notes pinned to shapes instead of stopping to ask). " + KOINO,
     inputSchema: {
       type: 'object',
       properties: {
@@ -65,7 +68,9 @@ export const TOOLS = [
 ]
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
-const header = (board) => `Board: ${pairOf(board).name} (${board})`
+// Replies name the board in full, so that it is not taken for a board of
+// another app.
+const header = (board) => `Koinographa board: ${pairOf(board).name} (${board})`
 
 // What became of a request, in a line.
 export function describeOutcome(o) {
@@ -114,7 +119,7 @@ export function createTools({ context, waitMs = 4000 }) {
 
   const noBoard = (ctx) =>
     `No Koinographa board is attached to ${ctx.session ? 'this session' : 'this client'}${ctx.project ? ` or found for its project, ${ctx.project}` : ''}. Name a board by its path (board: "/…/Name.excalidraw"), ask the person to attach one in Koinographa (Board menu), or make one for this session with board_change.`
-  const listing = (several) => `This session has ${several.length} boards; name one with "board" (its path or its name):\n${several.map((b) => `- ${pairOf(b.board).name}: ${b.board} (${b.how === 'session' ? 'attached to this session' : `the board of project ${b.project}`})`).join('\n')}`
+  const listing = (several) => `This session has ${several.length} Koinographa boards; name one with "board" (its path or its name):\n${several.map((b) => `- ${pairOf(b.board).name}: ${b.board} (${b.how === 'session' ? 'attached to this session' : `the board of project ${b.project}`})`).join('\n')}`
 
   async function read(args, ctx) {
     const t = await target(args.board, ctx)

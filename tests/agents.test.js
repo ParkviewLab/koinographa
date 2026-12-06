@@ -363,9 +363,9 @@ describe('the board tools', () => {
     await attach({ board: two, project: 'proj' })
     const t = tools()
     const list = await t.call('board_read', {})
-    expect(list).toMatch(/This session has 2 boards/)
+    expect(list).toMatch(/This session has 2 Koinographa boards/)
     expect(list).toContain(one)
-    expect(await t.call('board_read', { board: 'two' })).toMatch(/^Board: Two \(/)
+    expect(await t.call('board_read', { board: 'two' })).toMatch(/^Koinographa board: Two \(/)
     expect(await t.call('board_read', { board: one })).toMatch(/\[a\] rectangle "One"/)
     expect(await t.call('board_read', { board: join(folder, 'None.excalidraw') })).toMatch(/^Refused: there is no board/)
     expect(await t.call('board_read', { board: 'Nameless' })).toMatch(/^Refused: no board named "Nameless"/)
@@ -500,7 +500,7 @@ describe('the board tools', () => {
       await app
     }
     // The app does not answer: the request stays.
-    expect(await tools().call('board_change', { remove: ['a'] })).toMatch(/^Board: One .*\nSent: Koinographa has not answered/s)
+    expect(await tools().call('board_change', { remove: ['a'] })).toMatch(/^Koinographa board: One .*\nSent: Koinographa has not answered/s)
     expect(await pendingRequests(one)).toHaveLength(1)
     await clearAppMarker()
   })

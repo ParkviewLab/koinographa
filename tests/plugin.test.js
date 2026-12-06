@@ -58,7 +58,7 @@ describe('the MCP server', () => {
     }
     expect(client.getInstructions()).toMatch(/Koinographa's board tools/)
     const r = await client.callTool({ name: 'board_read', arguments: {} })
-    expect(r.content[0].text).toMatch(/^Board: One \(/)
+    expect(r.content[0].text).toMatch(/^Koinographa board: One \(/)
     const bad = await client.callTool({ name: 'board_nothing', arguments: {} })
     expect(bad.isError).toBe(true)
     await client.close()
