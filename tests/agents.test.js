@@ -274,13 +274,16 @@ describe('requests', () => {
     expect(await pendingRequests(b)).toEqual([])
   })
 
-  it("tell whether the app runs and which board it shows", async () => {
-    expect(await appState()).toEqual({ running: false, board: null })
+  it("tell whether the app runs and which boards it has open", async () => {
+    expect(await appState()).toEqual({ running: false, board: null, boards: [] })
     const b = await makeBoard('One')
     await writeAppMarker(b)
-    expect(await appState()).toEqual({ running: true, board: b })
+    expect(await appState()).toEqual({ running: true, board: b, boards: [{ board: b, window: 1, front: true }] })
     await clearAppMarker()
-    expect(await appState()).toEqual({ running: false, board: null })
+    expect(await appState()).toEqual({ running: false, board: null, boards: [] })
+    // An earlier version's record names one board, read as open in front.
+    await writeFile(join(process.env.KOINOGRAPHA_HOME, 'app.json'), JSON.stringify({ pid: process.pid, board: b }))
+    expect(await appState()).toEqual({ running: true, board: b, boards: [{ board: b, window: null, front: true }] })
     // At quitting: the marker, and a write of it cut short.
     await writeAppMarker(b)
     await writeFile(join(process.env.KOINOGRAPHA_HOME, `.app.json.${process.pid}.tmp`), '{')
@@ -425,8 +428,9 @@ describe('the board tools', () => {
     let stop = false
     const app = (async () => {
       while (!stop) {
-        const [asked] = await takeShowAsks()
-        if (asked) {
+        const [ask] = await takeShowAsks()
+        if (ask) {
+          const asked = ask.board
           await writeAppMarker(asked)
           for (;;) {
             const [r] = await pendingRequests(asked)
@@ -444,7 +448,7 @@ describe('the board tools', () => {
     stop = true
     await app
     await clearAppMarker()
-    expect(out).toMatch(/Koinographa shows it\./)
+    expect(out).toMatch(/Koinographa has it open, in front\./)
     expect(out).toMatch(/added 1/)
     expect(out).not.toMatch(/Queued/)
   })
@@ -454,8 +458,8 @@ describe('the board tools', () => {
     await writeAppMarker(await makeBoard('Other'))
     const out = await tools().call('board_change', { newBoard: 'Wait', add: [{ kind: 'rectangle', text: 'Wait' }] })
     await clearAppMarker()
-    expect(out).toMatch(/Koinographa was asked to show it, and has not yet/)
-    expect(out).toMatch(/Queued: Koinographa is showing another board/)
+    expect(out).toMatch(/Koinographa was asked to open it, and has not yet/)
+    expect(out).toMatch(/Queued: Koinographa was asked to open the board, and has not yet/)
     expect(out).not.toMatch(/when it next starts/)
   }, 10000)
 
@@ -471,29 +475,31 @@ describe('the board tools', () => {
     expect(mine).toContain(one)
     expect(mine).toContain(made)
     expect((await pendingRequests(made))[0].request.add).toEqual([{ kind: 'ellipse', text: 'Switch' }])
-    // It is asked to be shown, once: the person asked for it.
-    expect(out).toMatch(/Koinographa shows it when it next starts/)
-    expect(await takeShowAsks()).toEqual([made])
+    // It is asked to be opened in front, once: the person asked for it.
+    expect(out).toMatch(/Koinographa opens it, in front, when it next starts/)
+    expect(await takeShowAsks()).toEqual([{ board: made, front: true }])
     expect(await takeShowAsks()).toEqual([])
     // A name already taken gets a number, as other drafts do.
     const empty = await t.call('board_change', { newBoard: 'Sketch.excalidraw' })
     expect(empty).toMatch(/Made a new board for this session, Sketch 2: /)
     expect(empty).toMatch(/Nothing to change\.$/)
-    expect(await takeShowAsks()).toEqual([join(draftsDir(), 'Sketch 2.excalidraw')])
-    // A change of the agent's own choosing asks for nothing to be shown, and waits.
+    expect(await takeShowAsks()).toEqual([{ board: join(draftsDir(), 'Sketch 2.excalidraw'), front: true }])
+    // With Koinographa not running, a change of the agent's own choosing asks
+    // for nothing to be opened, and waits.
     const own = await t.call('board_change', { board: made, unasked: true, add: [{ kind: 'text', text: 'Later' }] })
     expect(own).toMatch(/Queued: Koinographa is not running/)
-    expect(own).not.toMatch(/shows it/)
+    expect(own).not.toMatch(/opens it|has it open/)
     expect(await takeShowAsks()).toEqual([])
-    // A later change the person asked for asks for the board to be shown again.
+    // A later change the person asked for asks for the board to be opened again.
     const again = await t.call('board_change', { board: made, add: [{ kind: 'text', text: 'Asked' }] })
-    expect(again).toMatch(/Koinographa shows it when it next starts, unless another board is asked for after it\.\nQueued: Koinographa is not running/)
-    expect(await takeShowAsks()).toEqual([made])
+    expect(again).toMatch(/Koinographa opens it, in front, when it next starts\.\nQueued: Koinographa is not running/)
+    expect(await takeShowAsks()).toEqual([{ board: made, front: true }])
     expect(await t.call('board_read', { board: made })).toMatch(/3 changes from agents wait for Koinographa to open this board/)
     // A board there is, is not asked for when there is nothing to change on it.
     expect(await t.call('board_change', { board: made })).toMatch(/\)\nNothing to change\.$/)
     expect(await takeShowAsks()).toEqual([])
-    // A board the agent makes of its own choosing is not asked to be shown.
+    // A board the agent makes of its own choosing, with Koinographa not
+    // running, is not asked to be opened.
     const ownBoard = await t.call('board_change', { newBoard: 'Own', unasked: true })
     expect(ownBoard).toMatch(/Made a new board for this session, Own: .* elsewhere\.\nNothing to change\.$/)
     expect(await takeShowAsks()).toEqual([])
@@ -546,8 +552,9 @@ describe('the board tools', () => {
     // Stands in for the app: shows the board asked for, then answers its request.
     const app = (async () => {
       for (;;) {
-        const [asked] = await takeShowAsks()
-        if (asked) {
+        const [ask] = await takeShowAsks()
+        if (ask) {
+          const asked = ask.board
           await writeAppMarker(asked)
           for (;;) {
             const [r] = await pendingRequests(asked)
@@ -561,7 +568,7 @@ describe('the board tools', () => {
     const out = await tools().call('board_change', { board: there, add: [{ kind: 'rectangle', text: 'Now' }] })
     await app
     await clearAppMarker()
-    expect(out).toMatch(/^Koinographa board: There \(.*\)\nKoinographa shows it\.\nDone: added 1/)
+    expect(out).toMatch(/^Koinographa board: There \(.*\)\nKoinographa has it open, in front\.\nDone: added 1/)
     expect(out).not.toMatch(/Queued/)
   })
 
@@ -571,10 +578,10 @@ describe('the board tools', () => {
     const out = await tools().call('board_change', { newBoard: 'First', add: [{ kind: 'rectangle', text: 'Wait' }] })
     await clearAppMarker()
     expect(out).toMatch(/^Koinographa board: First \(/)
-    expect(out).toMatch(/Koinographa was asked to show it, and has not yet/)
-    expect(out).toMatch(/Queued: Koinographa is showing another board/)
+    expect(out).toMatch(/Koinographa was asked to open it, and has not yet/)
+    expect(out).toMatch(/Queued: Koinographa was asked to open the board, and has not yet/)
     expect((await boardsOf({ session: 's1' })).map((b) => b.board)).toEqual([join(draftsDir(), 'First.excalidraw')])
-    expect(await takeShowAsks()).toEqual([join(draftsDir(), 'First.excalidraw')])
+    expect(await takeShowAsks()).toEqual([{ board: join(draftsDir(), 'First.excalidraw'), front: true }])
   }, 10000)
 
   it("check images' paths before sending", async () => {
