@@ -43,7 +43,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         board: BOARD,
-        newBoard: { type: 'string', description: "A name for a new board, made for this session as a draft in Koinographa and shown there, on which the change is then made. Give it when the person asks for a new board, in place of board." },
+        newBoard: { type: 'string', description: "A name for a new Koinographa board, made for this session as a draft in Koinographa and shown there, on which the change is then made. Give it when the person asks for a new board, in place of board." },
         add: { type: 'array', description: 'Items: { id?, kind: rectangle|ellipse|diamond|text|image|arrow|line, text?, x?, y?, path? (image: an absolute path to a png, jpg, gif, webp or svg), width?, from?, to? (arrow, line: shape ids) }', items: { type: 'object' } },
         relabel: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } } } },
         remove: { type: 'array', items: { type: 'string' } },
@@ -207,6 +207,7 @@ export function createTools({ context, waitMs = 4000 }) {
       const name = cleanName(args.newBoard)
       if (!name) return 'Refused: newBoard is the name for a new board: a file name, without a folder.'
       if (!ctx.session) return 'Refused: a new board is made for a session, and this client has none.'
+      if (problems.length && !Object.keys(request).length) return `Refused: nothing asked for the new board could be added, so no board was made. Problems: ${problems.join('; ')}.`
       t = { board: await makeBoard(name) }
       made = true
     } else {
@@ -220,12 +221,14 @@ export function createTools({ context, waitMs = 4000 }) {
       }
     }
     const reported = problems.length ? ` Problems: ${problems.join('; ')}.` : ''
-    const result = Object.keys(request).length ? await send(t.board, request) : 'Nothing to change.'
+    let result = Object.keys(request).length ? await send(t.board, request) : 'Nothing to change.'
     // Whether the new board is shown is said after the change, from the app's
-    // state then, so that the two never disagree.
+    // state then. A change left waiting just before the app opened the board
+    // is carried out on opening, and is not called queued beside "shows it".
     let madeLine = ''
     if (made) {
       const app = await appState()
+      if (app.board === resolve(t.board) && result.startsWith('Queued:')) result = 'Sent: Koinographa opened the board just after the change was left for it, and carries it out on opening.'
       const shown = app.board === resolve(t.board) ? 'Koinographa shows it.' : app.running ? 'Koinographa was asked to show it, and has not yet.' : 'Koinographa shows it when it next starts.'
       madeLine = `Made a new board for this session, ${pairOf(t.board).name}: a draft in Koinographa's folder (${t.board}) until the person saves it elsewhere. ${shown}\n`
     }

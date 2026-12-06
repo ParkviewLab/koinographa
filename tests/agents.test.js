@@ -452,7 +452,17 @@ describe('the board tools', () => {
     expect(await takeShowAsks()).toEqual([made])
     expect(await takeShowAsks()).toEqual([])
     // A name already taken gets a number, as other drafts do.
-    expect(await t.call('board_change', { newBoard: 'Sketch.excalidraw' })).toMatch(/Made a new board for this session, Sketch 2: /)
+    const empty = await t.call('board_change', { newBoard: 'Sketch.excalidraw' })
+    expect(empty).toMatch(/Made a new board for this session, Sketch 2: /)
+    expect(empty).toMatch(/Nothing to change\.$/)
+    expect(await takeShowAsks()).toEqual([join(draftsDir(), 'Sketch 2.excalidraw')])
+    // No board is made when nothing asked for it could be added, or for a
+    // name the file system would refuse or that holds a line break.
+    const before = (await boardsOf({ session: 's1' })).length
+    expect(await t.call('board_change', { newBoard: 'Pictures', add: [{ kind: 'image', path: 'relative.png' }] })).toMatch(/^Refused: nothing asked for the new board could be added, so no board was made\. Problems: image relative\.png/)
+    expect(await t.call('board_change', { newBoard: '\u677f'.repeat(100) })).toMatch(/^Refused: newBoard is the name/)
+    expect(await t.call('board_change', { newBoard: 'two\nlines' })).toMatch(/^Refused: newBoard is the name/)
+    expect((await boardsOf({ session: 's1' })).length).toBe(before)
     // What is refused, and the hint where a board named is not found.
     expect(await t.call('board_change', { board: 'One', newBoard: 'Two' })).toMatch(/^Refused: give board .* or newBoard/)
     expect(await t.call('board_change', { newBoard: 'a/b' })).toMatch(/^Refused: newBoard is the name/)
@@ -460,6 +470,18 @@ describe('the board tools', () => {
     expect(await tools({ session: null, project: null, cwd: null }).call('board_change', { newBoard: 'Free' })).toMatch(/^Refused: a new board is made for a session/)
     expect(await t.call('board_change', { board: 'Nameless', add: [{ kind: 'text', text: 'x' }] })).toMatch(/give newBoard in board_change/)
   })
+
+  it('make a board on request in a session with none, and say truly when Koinographa runs but has not shown it', async () => {
+    await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
+    await writeAppMarker(await makeBoard('Other'))
+    const out = await tools().call('board_change', { newBoard: 'First', add: [{ kind: 'rectangle', text: 'Wait' }] })
+    await clearAppMarker()
+    expect(out).toMatch(/^Koinographa board: First \(/)
+    expect(out).toMatch(/Koinographa was asked to show it, and has not yet/)
+    expect(out).toMatch(/Queued: Koinographa is showing another board/)
+    expect((await boardsOf({ session: 's1' })).map((b) => b.board)).toEqual([join(draftsDir(), 'First.excalidraw')])
+    expect(await takeShowAsks()).toEqual([join(draftsDir(), 'First.excalidraw')])
+  }, 10000)
 
   it("check images' paths before sending", async () => {
     const one = await makeBoard('One')

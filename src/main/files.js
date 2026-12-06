@@ -40,7 +40,10 @@ export const isDraft = (path) => pairOf(path).dir === resolve(draftsDir())
 // A board's name as the person types it: a file name without its extension.
 export function cleanName(name) {
   const n = String(name ?? '').trim()
-  if (!n || n.length > 200 || n.startsWith('.') || /[/\\:\0]/.test(n)) return null
+  // Counted in bytes, as the file system counts, and with no control
+  // characters, which would break a list of boards given a line each.
+  const control = [...n].some((c) => c.charCodeAt(0) < 32)
+  if (!n || Buffer.byteLength(n) > 200 || n.startsWith('.') || /[/\\:]/.test(n) || control) return null
   return n.endsWith(DRAWING) ? cleanName(n.slice(0, -DRAWING.length)) : n
 }
 
