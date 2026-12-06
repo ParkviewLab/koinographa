@@ -14,7 +14,7 @@ import { drawingText, openBoard } from '../src/main/board.js'
 import { loadSettings, updateSettings, noteRecent, settingsFile } from '../src/main/settings.js'
 import { attach, detach, attachmentsOf, moveAttachments, boardsOf, findBoardByName, projectBoards, addFolder, newSessionBoard, forgetFound } from '../src/main/attachments.js'
 import { registerSession, readSession, runningSessions, sessionOfProcess, projectName, nameFromRemote } from '../src/main/sessions.js'
-import { writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, appState } from '../src/main/requests.js'
+import { writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, clearAppMarkerSync, appState } from '../src/main/requests.js'
 import { applyAnswer, answerOnDisk, readBoard, carryOutRequests } from '../src/main/agentside.js'
 import { createTools } from '../src/plugin/tools.js'
 import { sessionContext } from '../src/plugin/context.js'
@@ -251,6 +251,12 @@ describe('requests', () => {
     expect(await appState()).toEqual({ running: true, board: b })
     await clearAppMarker()
     expect(await appState()).toEqual({ running: false, board: null })
+    // At quitting: the marker, and a write of it cut short.
+    await writeAppMarker(b)
+    await writeFile(join(process.env.KOINOGRAPHA_HOME, `.app.json.${process.pid}.tmp`), '{')
+    clearAppMarkerSync()
+    expect(await readdir(process.env.KOINOGRAPHA_HOME)).not.toContain('app.json')
+    expect((await readdir(process.env.KOINOGRAPHA_HOME)).filter((n) => n.endsWith('.tmp'))).toEqual([])
   })
 })
 

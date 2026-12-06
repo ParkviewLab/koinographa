@@ -18,7 +18,7 @@
 // This module imports nothing from Electron.
 
 import { readFile, readdir, mkdir, unlink, rename, stat, rmdir } from 'node:fs/promises'
-import { readFileSync, unlinkSync } from 'node:fs'
+import { readFileSync, unlinkSync, readdirSync } from 'node:fs'
 import { join, basename, resolve } from 'node:path'
 import { home, derivedDir, writeAtomic } from './files.js'
 import { alive } from './lock.js'
@@ -166,11 +166,15 @@ export async function clearAppMarker() {
   } catch {}
 }
 
-// The same, at the app's quitting, when nothing asynchronous is waited for.
+// The same, at the app's quitting, when nothing asynchronous is waited for;
+// a temporary file of a write of the marker cut short by the quitting goes too.
 export function clearAppMarkerSync() {
   try {
     const m = JSON.parse(readFileSync(appFile(), 'utf8'))
     if (m?.pid === process.pid) unlinkSync(appFile())
+  } catch {}
+  try {
+    for (const n of readdirSync(home())) if (n.startsWith(`.app.json.${process.pid}`) && n.endsWith('.tmp')) unlinkSync(join(home(), n))
   } catch {}
 }
 

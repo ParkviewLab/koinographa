@@ -549,8 +549,9 @@ function createWindow() {
     if (win === w) {
       win = null
       windowReady = false
-      // No window carries out requests now: answers go to the side-car.
-      writeAppMarker(null).catch(() => {})
+      // No window carries out requests now: answers go to the side-car. Not
+      // while quitting, when the marker is removed instead.
+      if (!quitting) writeAppMarker(null).catch(() => {})
     }
   })
   // A link opens in the system's browser; the window never leaves the app's page.
