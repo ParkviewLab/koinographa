@@ -23,7 +23,11 @@
     "build:plugin": "vite build -c plugin.vite.config.js",
     "lint": "eslint .",
     "test": "vitest run",
-    "build:dist": "electron-vite build && electron-builder"
+    "build:dist": "npm run legal && npm run build && electron-builder",
+    "legal:prepare": "node scripts/prepare-legal.mjs",
+    "legal:notices": "generate-license-file --input ./package.json --output ./legal/THIRD-PARTY-NOTICES.txt --overwrite --eol lf --ci",
+    "legal:list": "license-checker-rseidelsohn --production --json --out ./legal/oss-licenses.json && node scripts/clean-oss-licenses.mjs",
+    "legal": "npm run legal:prepare && npm run legal:notices && npm run legal:list"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -32,7 +36,9 @@
     "electron-builder": "^26.16.1",
     "electron-vite": "^5.0.0",
     "eslint": "^10.5.0",
+    "generate-license-file": "^4.2.5",
     "globals": "^17.6.0",
+    "license-checker-rseidelsohn": "^5.0.1",
     "vite": "^7.0.0",
     "vitest": "^4.1.12"
   },

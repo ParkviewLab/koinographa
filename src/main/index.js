@@ -20,6 +20,7 @@ import { join, basename } from 'node:path'
 import { watch } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { VERSION } from './version.js'
+import { helpMenu } from './legal.js'
 import { pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, movePair, DRAWING, SIDECAR } from './files.js'
 import { loadSettings, noteRecent as recordRecent } from './settings.js'
 import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder, newSessionBoard, newDraftPath } from './attachments.js'
@@ -779,7 +780,7 @@ async function buildMenu() {
         ],
       },
       { label: 'Window', submenu: [{ label: 'Minimize', accelerator: 'CmdOrCtrl+M', click: () => focusedWindow()?.minimize() }, ...(isMac ? [{ type: 'separator' }, { role: 'front' }] : [])] },
-      ...(isMac ? [] : [{ role: 'help', submenu: [{ label: 'About Koinographa', click: () => app.showAboutPanel() }] }]),
+      helpMenu(isMac),
     ]),
   )
 }
