@@ -1,0 +1,345 @@
+// SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The agents' side without Electron: settings and attachments, the session
+// registry, request files, answers written to a side-car, and the board
+// tools, against scratch folders with KOINOGRAPHA_HOME in a temporary folder.
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { mkdtemp, rm, readFile, writeFile, mkdir, readdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { execFileSync, spawn } from 'node:child_process'
+import { pairOf, draftsDir, sidecarText, isDraft } from '../src/main/files.js'
+import { drawingText } from '../src/main/board.js'
+import { loadSettings, updateSettings, noteRecent, settingsFile } from '../src/main/settings.js'
+import { attach, detach, attachmentsOf, moveAttachments, boardsOf, findBoardByName, projectBoards, addFolder, newSessionBoard } from '../src/main/attachments.js'
+import { registerSession, readSession, runningSessions, sessionOfProcess, projectName, nameFromRemote } from '../src/main/sessions.js'
+import { writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, appState } from '../src/main/requests.js'
+import { applyAnswer, answerOnDisk, readBoard } from '../src/main/agentside.js'
+import { createTools } from '../src/plugin/tools.js'
+import { sessionContext } from '../src/plugin/context.js'
+
+const rect = (id, text) => [
+  { id, type: 'rectangle', x: 0, y: 0, width: 100, height: 50, version: 1, boundElements: [{ id: `${id}-t`, type: 'text' }] },
+  { id: `${id}-t`, type: 'text', text, originalText: text, containerId: id, x: 0, y: 0, width: 1, height: 1, version: 1 },
+]
+
+let dir
+let folder
+const saved = process.env.KOINOGRAPHA_HOME
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'koinographa-agents-'))
+  process.env.KOINOGRAPHA_HOME = join(dir, 'home')
+  folder = join(dir, 'notes')
+  await mkdir(folder)
+})
+afterEach(async () => {
+  process.env.KOINOGRAPHA_HOME = saved
+  await rm(dir, { recursive: true, force: true })
+})
+
+// A board's two files in `where`, written as the app writes them.
+async function makeBoard(name, { where = folder, elements = rect('a', name), state = {} } = {}) {
+  const { drawing, sidecar } = pairOf(join(where, `${name}.excalidraw`))
+  await mkdir(where, { recursive: true })
+  await writeFile(drawing, drawingText({ elements }))
+  await writeFile(sidecar, sidecarText({ editing: false, review: false, reviewAt: null, questions: [], notes: [], ...state }))
+  return drawing
+}
+const sidecarOf = async (drawing) => JSON.parse(await readFile(pairOf(drawing).sidecar, 'utf8'))
+
+describe('settings', () => {
+  it('keep attachments, folders and keys this version does not know when the recent list changes', async () => {
+    await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
+    await writeFile(settingsFile(), JSON.stringify({ later: { x: 1 }, attachments: [{ board: '/b/One.excalidraw', session: 's1' }], folders: ['/b'] }))
+    await noteRecent(join(folder, 'One.excalidraw'))
+    const s = await loadSettings()
+    expect(s.later).toEqual({ x: 1 })
+    expect(s.attachments).toEqual([{ board: '/b/One.excalidraw', session: 's1' }])
+    expect(s.folders).toEqual(['/b'])
+  })
+
+  it('drop attachments that name no board, or both or neither of a session and a project', async () => {
+    await updateSettings((s) => ({ ...s, attachments: [{ board: '/x.png', session: 's' }, { board: '/x.excalidraw' }, { board: '/x.excalidraw', session: '../bad' }, { board: '/y.excalidraw', project: 'p' }] }))
+    expect((await loadSettings()).attachments).toEqual([{ board: '/y.excalidraw', project: 'p' }])
+  })
+
+  it('lose no change when several processes write at once', async () => {
+    const script = `import { attach } from ${JSON.stringify(join(process.cwd(), 'src/main/attachments.js'))}; await attach({ board: process.argv[1], session: 's1' })`
+    const runs = Array.from({ length: 6 }, (_, i) =>
+      new Promise((done, fail) => {
+        const p = spawn(process.execPath, ['--input-type=module', '-e', script, join(folder, `B${i}.excalidraw`)], { env: process.env, stdio: 'ignore' })
+        p.on('exit', (code) => (code === 0 ? done() : fail(new Error(`exit ${code}`))))
+      }),
+    )
+    await Promise.all(runs)
+    expect((await loadSettings()).attachments).toHaveLength(6)
+  })
+})
+
+describe('attachments', () => {
+  it('attach a board to sessions and projects, several to one session, and detach', async () => {
+    const one = await makeBoard('One')
+    const two = await makeBoard('Two')
+    await attach({ board: one, session: 's1' })
+    await attach({ board: two, session: 's1' })
+    await attach({ board: one, session: 's1' })
+    await attach({ board: one, project: 'proj' })
+    expect((await boardsOf({ session: 's1' })).map((b) => b.board)).toEqual([one, two])
+    expect(await attachmentsOf(one)).toEqual([{ board: one, session: 's1' }, { board: one, project: 'proj' }])
+    await detach({ board: one, session: 's1' })
+    expect((await boardsOf({ session: 's1', project: 'proj' })).map((b) => [b.board, b.how])).toEqual([
+      [two, 'session'],
+      [one, 'project'],
+    ])
+  })
+
+  it('follow a board that is moved', async () => {
+    const one = await makeBoard('One')
+    await attach({ board: one, session: 's1' })
+    const moved = join(folder, 'sub', 'Renamed.excalidraw')
+    await moveAttachments(one, moved)
+    expect(await attachmentsOf(moved)).toEqual([{ board: moved, session: 's1' }])
+  })
+
+  it("leave out boards whose drawing is gone", async () => {
+    await attach({ board: join(folder, 'Gone.excalidraw'), session: 's1' })
+    expect(await boardsOf({ session: 's1' })).toEqual([])
+  })
+
+  it("find a project's board by name in the board folders and the folders of recent boards", async () => {
+    const deep = await makeBoard('koinographa', { where: join(folder, 'Plans', 'Koinographa') })
+    await mkdir(join(folder, '.hidden'))
+    await makeBoard('koinographa', { where: join(folder, '.hidden') })
+    expect(await findBoardByName('Koinographa', [folder])).toBe(deep)
+    expect(await projectBoards('koinographa')).toEqual([])
+    await addFolder(folder)
+    expect((await projectBoards('koinographa'))[0]).toMatchObject({ board: deep, byName: true })
+    // A board the person attached to the project comes first.
+    const chosen = await makeBoard('Design')
+    await attach({ board: chosen, project: 'koinographa' })
+    expect((await projectBoards('koinographa')).map((b) => b.board)).toEqual([chosen])
+  })
+
+  it('make a draft board for a session, attached to it', async () => {
+    const d = await newSessionBoard({ session: 's1', project: 'proj' })
+    expect(isDraft(d)).toBe(true)
+    expect(pairOf(d).name).toBe('proj session')
+    expect((await boardsOf({ session: 's1' })).map((b) => b.board)).toEqual([d])
+    expect(JSON.parse(await readFile(d, 'utf8')).elements).toEqual([])
+    expect(await newSessionBoard({ session: 's2', project: 'proj' })).toBe(join(draftsDir(), 'proj session 2.excalidraw'))
+  })
+})
+
+describe('sessions', () => {
+  it("name a project by its remote's repository, or by the folder of its common git directory", async () => {
+    expect(nameFromRemote('git@github.com:ParkviewLab/koinographa.git')).toBe('koinographa')
+    expect(nameFromRemote('https://github.com/ParkviewLab/koinographa')).toBe('koinographa')
+    const repo = join(dir, 'proj')
+    await mkdir(repo)
+    const git = (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: 'ignore' })
+    git('init', '-q')
+    git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x')
+    git('worktree', 'add', '-q', join(dir, 'proj-feature-x'))
+    expect(await projectName(join(dir, 'proj-feature-x'))).toBe('proj')
+    git('remote', 'add', 'origin', 'https://example.org/org/the-repo.git')
+    expect(await projectName(join(dir, 'proj-feature-x'))).toBe('the-repo')
+    expect(await projectName(folder)).toBe('notes')
+  })
+
+  it('record sessions, list those running, and find the one a process runs', async () => {
+    await registerSession({ id: 'old', cwd: folder, pid: process.pid, project: 'p' })
+    await new Promise((r) => setTimeout(r, 5))
+    await registerSession({ id: 'new', cwd: folder, pid: process.pid, project: 'p' })
+    await registerSession({ id: 'gone', cwd: folder, pid: 999999, project: 'p' })
+    expect((await runningSessions()).map((r) => r.id)).toEqual(['new'])
+    expect((await sessionOfProcess(process.pid)).id).toBe('new')
+    // Recorded again at the end of a turn: the time it was first recorded stays.
+    const first = (await readSession('old')).at
+    await registerSession({ id: 'old', cwd: null, pid: process.pid })
+    expect((await readSession('old')).at).toBe(first)
+    expect((await readSession('old')).cwd).toBe(folder)
+    expect(await registerSession({ id: '../x', cwd: folder, pid: 1 })).toBeNull()
+  })
+
+  it('give the server its session from its parent process, the environment, or none', async () => {
+    await registerSession({ id: 's1', cwd: folder, pid: 4242, project: 'p' })
+    expect(await sessionContext({ env: {}, ppid: 4242, cwd: dir })).toEqual({ session: 's1', project: 'p', cwd: folder })
+    expect((await sessionContext({ env: { CLAUDE_CODE_SESSION_ID: 's1' }, ppid: 1, cwd: dir })).session).toBe('s1')
+    expect(await sessionContext({ env: {}, ppid: 1, cwd: folder })).toEqual({ session: null, project: 'notes', cwd: folder })
+  })
+})
+
+describe('requests', () => {
+  it('are kept one file each, in order, and their outcomes read once', async () => {
+    const b = await makeBoard('One')
+    const r1 = await writeRequest(b, { add: [{ kind: 'text', text: 'a' }] })
+    const r2 = await writeRequest(b, { remove: ['x'] })
+    await mkdir(requestsDir(b), { recursive: true })
+    await writeFile(join(requestsDir(b), 'r~bad.request.json'), '{nope')
+    const pending = await pendingRequests(b)
+    expect(pending.map((p) => p.id)).toEqual([r1, r2, 'r~bad'])
+    expect(pending[0].request).toMatchObject({ add: [{ kind: 'text', text: 'a' }], requestId: r1, board: b })
+    expect(pending[2].error).toMatch(/not valid JSON/)
+    await finishRequest(b, r1, { added: 1 })
+    expect((await pendingRequests(b)).map((p) => p.id)).toEqual([r2, 'r~bad'])
+    expect(await takeOutcome(b, r1)).toMatchObject({ added: 1, requestId: r1 })
+    expect(await takeOutcome(b, r1)).toBeNull()
+  })
+
+  it('follow a board that is moved', async () => {
+    const b = await makeBoard('One')
+    const id = await writeRequest(b, { remove: ['x'] })
+    const to = join(folder, 'Two.excalidraw')
+    await moveRequests(b, to)
+    expect((await pendingRequests(to)).map((p) => p.id)).toEqual([id])
+    expect(await pendingRequests(b)).toEqual([])
+  })
+
+  it("tell whether the app runs and which board it shows", async () => {
+    expect(await appState()).toEqual({ running: false, board: null })
+    const b = await makeBoard('One')
+    await writeAppMarker(b)
+    expect(await appState()).toEqual({ running: true, board: b })
+    await clearAppMarker()
+    expect(await appState()).toEqual({ running: false, board: null })
+  })
+})
+
+describe('answers', () => {
+  const state = { editing: false, review: true, reviewAt: '2026-12-06T10:00:00Z', questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'open' }, { id: 'q2', exchange: 'x1', text: 'Not sent', status: 'draft' }], notes: [] }
+
+  it('answer questions sent, clear the review, and pin notes to shapes on the board', () => {
+    const { state: s, outcome } = applyAnswer(state, { answers: [{ id: 'q1', text: ' Because. ' }, { id: 'q2', text: 'x' }, { id: 'q9', text: 'x' }], reviewed: true, notes: [{ on: 'shape:a', text: 'Assumed: A.' }, { on: 'shape:zz', text: 'x' }, { on: 'plan:step', text: 'x' }] }, { elements: rect('a', 'A'), at: 'T' })
+    expect(s.questions[0]).toMatchObject({ status: 'answered', answer: 'Because.', answeredAt: 'T' })
+    expect(s.questions[1].status).toBe('draft')
+    expect(s.review).toBe(false)
+    expect(s.notes).toHaveLength(1)
+    expect(s.notes[0]).toMatchObject({ shape: 'a', text: 'Assumed: A.', status: 'open' })
+    expect(outcome).toMatchObject({ answered: 1, reviewed: true, pinned: 1, notesRefused: 2 })
+    expect(outcome.problems).toHaveLength(4)
+  })
+
+  it("are written to the side-car when the app does not show the board, keeping what this version does not read", async () => {
+    const b = await makeBoard('One', { state })
+    const raw = await sidecarOf(b)
+    await writeFile(pairOf(b).sidecar, JSON.stringify({ ...raw, later: 1, questions: [...raw.questions, { id: 'q3', exchange: 'x2', status: 'someday' }] }))
+    const o = await answerOnDisk(b, { answers: [{ id: 'q1', text: 'Yes.' }], reviewed: true })
+    expect(o).toMatchObject({ answered: 1, reviewed: true })
+    const after = await sidecarOf(b)
+    expect(after.later).toBe(1)
+    expect(after.review).toBe(false)
+    expect(after.questions.map((q) => [q.id, q.status])).toEqual([
+      ['q1', 'answered'],
+      ['q2', 'draft'],
+      ['q3', 'someday'],
+    ])
+  })
+
+  it('never write over a side-car that cannot be read', async () => {
+    const b = await makeBoard('One')
+    await writeFile(pairOf(b).sidecar, '{"version": 9}')
+    expect((await answerOnDisk(b, { reviewed: true })).error).toMatch(/cannot be read/)
+    expect(await readFile(pairOf(b).sidecar, 'utf8')).toBe('{"version": 9}')
+  })
+
+  it('read the board as text from its files, with its images written out', async () => {
+    const png = 'iVBORw0KGgo='
+    const elements = [...rect('a', 'Alpha'), { id: 'i', type: 'image', fileId: 'f1', x: 0, y: 100, width: 10, height: 10, version: 1 }]
+    const b = await makeBoard('One', { elements, state })
+    const data = JSON.parse(await readFile(b, 'utf8'))
+    data.files = { f1: { id: 'f1', mimeType: 'image/png', dataURL: `data:image/png;base64,${png}` } }
+    await writeFile(b, JSON.stringify(data))
+    const text = await readBoard(b)
+    expect(text).toMatch(/\[a\] rectangle "Alpha"/)
+    expect(text).toMatch(/Review: requested/)
+    expect(text).toMatch(/\[q1\] in exchange \[x1\], open/)
+    expect(text).not.toMatch(/Not sent/)
+    const image = /image at .*: (.*\.png)/.exec(text)[1]
+    expect((await readFile(image)).toString('base64')).toBe(png)
+  })
+})
+
+describe('the board tools', () => {
+  const ctx = { session: 's1', project: 'proj', cwd: null }
+  const tools = (c = ctx) => createTools({ context: async () => c, waitMs: 1500 })
+
+  it('list the boards of a session with several, and read one by path or name', async () => {
+    const one = await makeBoard('One')
+    const two = await makeBoard('Two')
+    await attach({ board: one, session: 's1' })
+    await attach({ board: two, project: 'proj' })
+    const t = tools()
+    const list = await t.call('board_read', {})
+    expect(list).toMatch(/This session has 2 boards/)
+    expect(list).toContain(one)
+    expect(await t.call('board_read', { board: 'two' })).toMatch(/^Board: Two \(/)
+    expect(await t.call('board_read', { board: one })).toMatch(/\[a\] rectangle "One"/)
+    expect(await t.call('board_read', { board: join(folder, 'None.excalidraw') })).toMatch(/^Refused: there is no board/)
+    expect(await t.call('board_read', { board: 'Nameless' })).toMatch(/^Refused: no board named "Nameless"/)
+  })
+
+  it('say when a session has no board, and make one at its first change', async () => {
+    const t = tools()
+    expect(await t.call('board_read', {})).toMatch(/No Koinographa board is attached to this session/)
+    expect(await t.call('board_answer', { reviewed: true })).toMatch(/No Koinographa board/)
+    const out = await t.call('board_change', { add: [{ kind: 'rectangle', text: 'Start' }] })
+    expect(out).toMatch(/Made a new board for this session, proj session/)
+    expect(out).toMatch(/Queued: Koinographa is not running/)
+    const [b] = await boardsOf({ session: 's1' })
+    expect(isDraft(b.board)).toBe(true)
+    expect((await pendingRequests(b.board))[0].request.add).toEqual([{ kind: 'rectangle', text: 'Start' }])
+    // A client with no session makes no board.
+    expect(await tools({ session: null, project: null, cwd: null }).call('board_change', { add: [{ kind: 'text', text: 'x' }] })).toMatch(/attached to this client/)
+  })
+
+  it("check images' paths before sending", async () => {
+    const one = await makeBoard('One')
+    const pic = join(folder, 'pic.png')
+    await writeFile(pic, 'x')
+    const out = await tools().call('board_change', { board: one, add: [{ kind: 'image', path: 'rel.png' }, { kind: 'image', path: join(folder, 'missing.png') }, { kind: 'image', path: pic }] })
+    expect(out).toMatch(/Queued/)
+    expect(out).toMatch(/rel\.png: give the image's absolute path/)
+    expect(out).toMatch(/missing\.png: no such file/)
+    expect((await pendingRequests(one))[0].request.add).toEqual([{ kind: 'image', path: pic }])
+  })
+
+  it('answer straight to the side-car when the app does not show the board', async () => {
+    const one = await makeBoard('One', { state: { review: true, reviewAt: 'T', questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'open' }] } })
+    await attach({ board: one, session: 's1' })
+    expect(await tools().call('board_answer', { answers: [{ id: 'q1', text: 'Because.' }], reviewed: true })).toMatch(/Done: marked the review done, placed 1 answer on the board\./)
+    expect((await sidecarOf(one)).questions[0].answer).toBe('Because.')
+    expect(await pendingRequests(one)).toEqual([])
+  })
+
+  it('send to the app when it shows the board, and report its outcome', async () => {
+    const one = await makeBoard('One')
+    await attach({ board: one, session: 's1' })
+    await writeAppMarker(one)
+    // The app's side: carry out what arrives.
+    let stop = false
+    const app = (async () => {
+      while (!stop) {
+        for (const { id, request } of await pendingRequests(one)) await finishRequest(one, id, request.add ? { added: request.add.length } : { reviewed: request.reviewed === true })
+        await new Promise((r) => setTimeout(r, 20))
+      }
+    })()
+    try {
+      expect(await tools().call('board_change', { add: [{ kind: 'text', text: 'x' }, { kind: 'ellipse' }] })).toMatch(/Done: added 2\./)
+      expect(await tools().call('board_answer', { reviewed: true })).toMatch(/Done: marked the review done\./)
+    } finally {
+      stop = true
+      await app
+    }
+    // The app does not answer: the request stays.
+    expect(await tools().call('board_change', { remove: ['a'] })).toMatch(/^Board: One .*\nSent: Koinographa has not answered/s)
+    expect(await pendingRequests(one)).toHaveLength(1)
+    await clearAppMarker()
+  })
+
+  it('leave the request folders of other boards alone', async () => {
+    const one = await makeBoard('One')
+    await tools().call('board_change', { board: one, remove: ['a'] })
+    expect(await readdir(join(process.env.KOINOGRAPHA_HOME, 'requests'))).toHaveLength(1)
+  })
+})

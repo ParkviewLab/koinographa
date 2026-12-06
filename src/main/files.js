@@ -188,11 +188,12 @@ export function derivedDir(path) {
   return join(home(), 'boards', `${name.replace(/[^A-Za-z0-9 _.-]/g, '_').slice(0, 60)}-${key}`)
 }
 
-// A name for a new draft that no draft has.
-export async function nextDraft() {
+// A name for a new draft that no draft has: `base`, then `base 2` and on.
+export async function nextDraft(base = 'Untitled') {
   const dir = draftsDir()
+  const stem = cleanName(base) ?? 'Untitled'
   for (let i = 1; ; i++) {
-    const drawing = join(dir, `${i === 1 ? 'Untitled' : `Untitled ${i}`}${DRAWING}`)
+    const drawing = join(dir, `${i === 1 ? stem : `${stem} ${i}`}${DRAWING}`)
     const { sidecar } = pairOf(drawing)
     if (!(await exists(drawing)) && !(await exists(sidecar))) return drawing
   }

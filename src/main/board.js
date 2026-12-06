@@ -174,7 +174,8 @@ export function rendition(elements, { title = null, state = NO_STATE, imagePath 
     lines.push(`- [${q.id}] in exchange [${q.exchange}], ${q.status}${q.at ? ` (asked ${q.at})` : ''}: "${q.text.replace(/\n/g, ' ')}"`)
     if (q.about) lines.push(`  about: ${q.about}`)
     if (q.follows) lines.push(`  follows your answer to [${q.follows}]`)
-    if (picturePath) lines.push(`  picture of that area: ${picturePath(q.id)}`)
+    const picture = picturePath?.(q.id)
+    if (picture) lines.push(`  picture of that area: ${picture}`)
     if (q.answer) lines.push(`  your answer: "${q.answer.replace(/\n/g, ' ')}"`)
   }
   if (!qs.length) lines.push('- (none)')
