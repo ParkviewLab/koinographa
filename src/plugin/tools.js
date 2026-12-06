@@ -236,7 +236,10 @@ export function createTools({ context, waitMs = 4000 }) {
       if (!name) return 'Refused: newBoard is the name for a new board: a file name, without a folder.'
       if (!ctx.session) return 'Refused: a new board is made for a session, and this client has none.'
       if (problems.length && !Object.keys(request).length) return `Refused: nothing asked for the new board could be added, so no board was made. Problems: ${problems.join('; ')}.`
-      t = { board: await newSessionBoard({ session: ctx.session, name }) }
+      // Numbered against the boards open in Koinographa too: a new draft
+      // there has no file until its first change.
+      const taken = (await appState()).boards.map((b) => pairOf(b.board).name)
+      t = { board: await newSessionBoard({ session: ctx.session, name, taken }) }
       made = true
     } else {
       t = await target(args.board, ctx)
@@ -257,8 +260,11 @@ export function createTools({ context, waitMs = 4000 }) {
       else if (open) {
         why = 'Koinographa closed the board before the change reached it'
         // Behind another tab: brought to the front for the person's change.
-        if (asked && !open.front) await askToShow(t.board, { front: true })
-        opening = asked && !open.front ? 'front' : null
+        if (asked && !open.front) {
+          await askToShow(t.board, { front: true })
+          await waitOpen(t.board, true)
+          opening = 'front'
+        }
       } else if (app.running) {
         await askToShow(t.board, { front: asked })
         why = 'Koinographa was asked to open the board, and has not yet'

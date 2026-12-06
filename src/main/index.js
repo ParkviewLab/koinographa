@@ -392,8 +392,12 @@ async function renameToOpen(drawing, clash) {
 }
 const renameOptions = (p) => ({ title: `Rename ${p.name} To Open It`, buttonLabel: 'Rename and Open', defaultPath: join(p.dir, `${p.name} 2${DRAWING}`), filters: FILTERS, properties: ['showOverwriteConfirmation'] })
 
+// The names of the boards open: a new draft open in a tab has no file until
+// its first change, so drafts are numbered against these too.
+const openNames = () => reg.all().map((t) => pairOf(t.drawing).name)
+
 const newBoard = async () => {
-  openTab(targetWindow(), await newDraftPath())
+  openTab(targetWindow(), await newDraftPath('Untitled', { taken: openNames() }))
   await refresh()
 }
 
@@ -563,15 +567,20 @@ async function moveDialog(tabId) {
 // The boards agents asked for are opened: in a tab in front for a change the
 // person asked for, in a tab behind otherwise; a board open behind is brought
 // to the front of its window for a change the person asked for. Asks arriving
-// while some are being taken are taken in another pass.
+// while some are being taken are taken in another pass. They are taken
+// beside the menu's commands, not after them, so that a dialog the person
+// has open does not hold an agent's change; but not before the boards of the
+// last quit are opened at start, nor once quitting begins.
 let showing = null
 let showAgain = false
+let launched = false
 function showAsked() {
+  if (!launched || quitting) return Promise.resolve()
   if (showing) {
     showAgain = true
     return showing
   }
-  showing = command(async () => {
+  showing = (async () => {
     do {
       showAgain = false
       const asks = await takeShowAsks()
@@ -582,7 +591,7 @@ function showAsked() {
       const w = reg.focused()
       if (w != null && wins.get(w)?.win.isFocused()) focusFront(w)
     } while (showAgain)
-  }).finally(() => {
+  })().finally(() => {
     showing = null
   })
   return showing
@@ -608,7 +617,7 @@ async function toggleSession(tabId, id) {
 
 // An ordinary numbered draft ("Untitled 2"), attached to the session, in a tab in front.
 async function newBoardFor(r) {
-  openTab(targetWindow(), await newSessionBoard({ session: r.id }))
+  openTab(targetWindow(), await newSessionBoard({ session: r.id, taken: openNames() }))
   await refresh()
 }
 
@@ -620,7 +629,7 @@ async function addFolderDialog() {
   await refresh()
 }
 
-async function boardMenu(tabId, currentPath) {
+async function boardMenu(currentPath) {
   const s = await loadSettings()
   const sessions = await runningSessions().catch(() => [])
   const attached = currentPath ? s.attachments.filter((a) => a.board === currentPath) : []
@@ -635,12 +644,12 @@ async function boardMenu(tabId, currentPath) {
       {
         label: 'Attach to Session',
         enabled: Boolean(currentPath),
-        submenu: sessions.length ? sessions.map((r) => ({ label: sessionLabel(r), type: 'checkbox', checked: attached.some((a) => a.session === r.id), click: () => command(() => toggleSession(tabId, r.id)) })) : none('No session is running'),
+        submenu: sessions.length ? sessions.map((r) => ({ label: sessionLabel(r), type: 'checkbox', checked: attached.some((a) => a.session === r.id), click: () => command(() => toggleSession(current(), r.id)) })) : none('No session is running'),
       },
       {
         label: 'Detach',
         enabled: attached.length > 0,
-        submenu: attached.length ? attached.map((a) => ({ label: `From Session ${labelOf(a.session)}`, click: () => command(() => toggleSession(tabId, a.session)) })) : none('Not attached'),
+        submenu: attached.length ? attached.map((a) => ({ label: `From Session ${labelOf(a.session)}`, click: () => command(() => toggleSession(current(), a.session)) })) : none('Not attached'),
       },
       { type: 'separator' },
       { label: 'New Board for Session', submenu: sessions.length ? sessions.map((r) => ({ label: sessionLabel(r), click: () => command(() => newBoardFor(r)) })) : none('No session is running') },
@@ -713,7 +722,9 @@ const focusedWindow = () => wins.get(reg.focused())?.win ?? null
 
 // The menu acts on the board in front of the window in use, as it is when
 // the menu is built; a command chosen acts on that tab.
+let menuBuild = 0
 async function buildMenu() {
+  const n = ++menuBuild
   const { recent } = await loadSettings()
   const tabId = current()
   const slot = slotOf(tabId)
@@ -728,7 +739,9 @@ async function buildMenu() {
   if (!items.length) items.push({ label: 'None', enabled: false })
   const draft = currentPath ? isDraft(currentPath) : true
   const has = Boolean(slot)
-  const boardItems = await boardMenu(tabId, currentPath)
+  const boardItems = await boardMenu(currentPath)
+  // A build begun later has the menu; this one, made from an earlier state, is dropped.
+  if (n !== menuBuild) return
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       ...(isMac ? [{ role: 'appMenu' }] : []),
@@ -739,14 +752,14 @@ async function buildMenu() {
           { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => command(openDialog) },
           { label: 'Open Recent', submenu: items },
           { type: 'separator' },
-          { label: 'Save', accelerator: 'CmdOrCtrl+S', enabled: has, click: () => command(() => save(tabId)) },
-          { label: 'Save As…', accelerator: 'Shift+CmdOrCtrl+S', enabled: has, click: () => command(() => saveAs(tabId)) },
-          { label: 'Rename…', enabled: has, click: () => sendTo(tabId, 'board:rename-prompt') },
-          { label: 'Move To…', enabled: has, click: () => command(() => moveDialog(tabId)) },
+          { label: 'Save', accelerator: 'CmdOrCtrl+S', enabled: has, click: () => command(() => save(current())) },
+          { label: 'Save As…', accelerator: 'Shift+CmdOrCtrl+S', enabled: has, click: () => command(() => saveAs(current())) },
+          { label: 'Rename…', enabled: has, click: () => sendTo(current(), 'board:rename-prompt') },
+          { label: 'Move To…', enabled: has, click: () => command(() => moveDialog(current())) },
           { type: 'separator' },
           { label: isMac ? 'Show in Finder' : 'Show in the File Manager', enabled: !draft, click: () => shell.showItemInFolder(currentPath) },
           { type: 'separator' },
-          { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', enabled: has, click: () => command(() => closeTab(tabId)) },
+          { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', enabled: has, click: () => command(() => closeTab(current())) },
           { label: 'Close Window', accelerator: 'Shift+CmdOrCtrl+W', enabled: reg.focused() != null, click: () => closeWindow() },
           ...(isMac ? [] : [{ type: 'separator' }, { role: 'quit' }]),
         ],
@@ -952,11 +965,15 @@ function registerIpc() {
 // then in front again, with the boards asked for while the app was not
 // running; with none, a new draft.
 async function launch() {
-  const plan = await startPlan({ record: await readOpenRecord(), asks: await takeShowAsks(), exists, same: sameFile })
-  if (!plan.boards.length) return newBoard()
-  const winId = targetWindow()
-  for (const b of plan.boards) openTab(winId, b, { front: b === plan.front })
-  await refresh()
+  try {
+    const plan = await startPlan({ record: await readOpenRecord(), asks: await takeShowAsks(), exists, same: sameFile })
+    if (!plan.boards.length) return await newBoard()
+    const winId = targetWindow()
+    for (const b of plan.boards) openTab(winId, b, { front: b === plan.front })
+    await refresh()
+  } finally {
+    launched = true
+  }
 }
 
 // One Koinographa at a time: a second one started gives way to the first,

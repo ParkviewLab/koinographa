@@ -132,36 +132,38 @@ export async function boardsOf({ session = null } = {}) {
 }
 
 // The drafts that `base` numbered gives, in order ("Plan", "Plan 2", …),
-// passing over the names of the boards this machine knows, so that a board
-// Koinographa names has a name of its own.
-async function* draftNames(base) {
+// passing over the names of the boards this machine knows and the names in
+// `taken` (those of the boards open in Koinographa, a new draft among them
+// before its first change is written), so that a board Koinographa names has
+// a name of its own.
+async function* draftNames(base, taken = []) {
   const stem = cleanName(base) ?? 'Untitled'
-  const taken = new Set((await knownBoards()).map((b) => nameKey(pairOf(b).name)))
+  const takenNames = new Set([...(await knownBoards()).map((b) => nameKey(pairOf(b).name)), ...taken.map(nameKey)])
   for (let i = 1; ; i++) {
     const name = i === 1 ? stem : `${stem} ${i}`
-    if (taken.has(nameKey(name))) continue
+    if (takenNames.has(nameKey(name))) continue
     const drawing = join(draftsDir(), `${name}${DRAWING}`)
     if (!(await exists(drawing)) && !(await exists(pairOf(drawing).sidecar))) yield drawing
   }
 }
 
 // A place for a new draft, named `base` or numbered after it, that no known
-// board's name takes. Nothing is written there.
-export async function newDraftPath(base = 'Untitled') {
-  for await (const drawing of draftNames(base)) return drawing
+// board's name, nor any name in `taken`, takes. Nothing is written there.
+export async function newDraftPath(base = 'Untitled', { taken = [] } = {}) {
+  for await (const drawing of draftNames(base, taken)) return drawing
 }
 
 // Makes a new board for a session, as a draft in Koinographa's folder until
 // the person saves it elsewhere, and attaches it to the session. Its name is
 // the one given, or "Untitled", numbered when another known board has it.
-export async function newSessionBoard({ session, name = null }) {
+export async function newSessionBoard({ session, name = null, taken = [] }) {
   // The board is made only when its attachment can be recorded.
   await checkSettings()
   await mkdir(draftsDir(), { recursive: true })
   // The name is claimed by making the file, so that two boards made at once
   // never take the same one.
   let drawing
-  for await (const d of draftNames(name ?? 'Untitled')) {
+  for await (const d of draftNames(name ?? 'Untitled', taken)) {
     try {
       await (await open(d, 'wx')).close()
       drawing = d

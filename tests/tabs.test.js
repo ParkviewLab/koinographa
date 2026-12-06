@@ -10,9 +10,9 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtemp, rm, readFile, writeFile, mkdir, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pairOf, exists, sameFile, sidecarText } from '../src/main/files.js'
+import { pairOf, exists, sameFile, sidecarText, draftsDir } from '../src/main/files.js'
 import { drawingText } from '../src/main/board.js'
-import { addFolder } from '../src/main/attachments.js'
+import { addFolder, newDraftPath } from '../src/main/attachments.js'
 import { loadSettings } from '../src/main/settings.js'
 import { writeAppMarker, clearAppMarker, appState, takeShowAsks, askToShow, pendingRequests, finishRequest, writeRequest, waitOutcome } from '../src/main/requests.js'
 import { createRegistry, openCheck, clashMessage, renameRefusal, takeAsks, startPlan, saveOpenRecord, readOpenRecord, cleanOpenRecord } from '../src/main/tabs.js'
@@ -134,6 +134,22 @@ describe('the one-name rule', () => {
     expect(renameRefusal(reg, a, 'ALPHA')).toBe(null)
     expect(renameRefusal(reg, a, 'Gamma')).toBe(null)
   })
+})
+
+describe('new drafts', () => {
+  it('are numbered against the boards open, a draft not yet written among them, as well as those on disk', async () => {
+    const reg = createRegistry()
+    const w = reg.addWindow()
+    // An empty draft just opened: no file yet.
+    reg.addTab(w, await newDraftPath('Untitled', { taken: reg.all().map((t) => pairOf(t.drawing).name) }))
+    const next = await newDraftPath('Untitled', { taken: reg.all().map((t) => pairOf(t.drawing).name) })
+    expect(pairOf(next).name).toBe('Untitled 2')
+    // An agent's new board is numbered against the boards Koinographa has open.
+    reg.addTab(w, join(draftsDir(), 'Sketch.excalidraw'))
+    await writeAppMarker(reg.record())
+    const out = await createTools({ context: async () => ({ session: 's1', cwd: folder }), waitMs: 200 }).call('board_change', { newBoard: 'Sketch', unasked: true })
+    expect(out).toMatch(/Made a new board for this session, Sketch 2: /)
+  }, 10000)
 })
 
 describe("what an agent's ask opens", () => {
