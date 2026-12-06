@@ -6,7 +6,9 @@
 // into dist/ (Claude Code copies an installed plugin to a cache of its own, so
 // the plugin cannot reach this repository's node_modules), and a local
 // marketplace naming it. The plugin's version is the app's with a build stamp
-// after it, so that each build is a version Claude Code takes as new.
+// after it, so that each build is a version Claude Code takes as new; a build
+// in CI (GITHUB_ACTIONS set) takes the app's version as it is, a release's or a
+// dev build's own.
 import { resolve, join } from 'node:path'
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
@@ -21,7 +23,7 @@ const pluginFolder = {
     cpSync(resolve('plugin/koinographa'), ROOT, { recursive: true })
     const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
     const manifest = JSON.parse(readFileSync(resolve('plugin/koinographa/.claude-plugin/plugin.json'), 'utf8'))
-    const version = `${pkg.version}-dev.${stamp}`
+    const version = process.env.GITHUB_ACTIONS ? pkg.version : `${pkg.version}-dev.${stamp}`
     writeFileSync(join(ROOT, '.claude-plugin', 'plugin.json'), JSON.stringify({ ...manifest, version }, null, 2) + '\n')
     mkdirSync(join(OUT, '.claude-plugin'), { recursive: true })
     const market = { name: 'koinographa-dev', owner: { name: 'ParkviewLab' }, plugins: [{ name: 'koinographa', source: './koinographa', description: manifest.description, version }] }

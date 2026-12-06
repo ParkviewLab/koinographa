@@ -1,7 +1,10 @@
 # electron-builder — packages the electron-vite build (out/) into a macOS .dmg
 # and, for Ubuntu, an AppImage and a .deb. No Windows installer is built (docs/decisions.md).
-# Run after `npm run build`. The macOS build signs + notarizes when the Apple secrets
-# are set, else unsigned (see the handbook's electron-tooling.md).
+# Run after `npm run legal` and `npm run build`; `npm run build:dist` does all three.
+# The macOS build signs + notarizes when the Apple secrets are set, else unsigned
+# (see the handbook's electron-tooling.md). The app's icon is build/icon.png
+# (1024 x 1024), from which electron-builder derives the rest; with none, the
+# default Electron icon ships.
 appId: ai.parkviewlab.koinographa
 productName: Koinographa
 artifactName: ${name}-${version}-${arch}.${ext}
@@ -16,6 +19,7 @@ files:
   - '!.github/**'
   - '!LICENSES/**'
   - '!plugin/**'
+  - '!out/plugin/**'
   - '!{electron.vite.config.js,plugin.vite.config.js,eslint.config.mjs,electron-builder.yml,REUSE.toml,LICENSING.md,CHANGELOG.md,README.md,AGENTS.md,CLAUDE.md,.gitignore}'
 mac:
   category: public.app-category.productivity
@@ -54,6 +58,12 @@ npmRebuild: false
 extraResources:
   - from: legal
     to: legal
+    filter: ['**/*']
+  # Koinographa's Claude Code plugin, built to out/plugin/ by `npm run build`: a
+  # local marketplace holding the plugin, as real files beside the app (Claude Code
+  # cannot read a plugin out of app.asar). It is left out of app.asar above.
+  - from: out/plugin
+    to: plugin
     filter: ['**/*']
 publish:
   provider: github
