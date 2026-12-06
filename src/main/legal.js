@@ -9,25 +9,13 @@
 import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'node:path'
 import { SOURCE_URL, licensesPage } from './licenses-page.js'
-import { fileURLToPath } from 'node:url'
+import { lockDown } from './links.js'
+import { openManualWindow } from './manual.js'
 
 // The bundle is in the app's resources when packaged, and at the project's
 // root (made by `npm run legal`) when run from source.
 function legalDir() {
   return app.isPackaged ? join(process.resourcesPath, 'legal') : join(app.getAppPath(), 'legal')
-}
-
-// Links open in the system's browser or application, never inside the app.
-function lockDown(win) {
-  const open = (url) => (url.startsWith('file:') ? shell.openPath(fileURLToPath(url)) : shell.openExternal(url))
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^(https?|file):/i.test(url)) open(url)
-    return { action: 'deny' }
-  })
-  win.webContents.on('will-navigate', (e, url) => {
-    e.preventDefault()
-    if (/^(https?|file):/i.test(url)) open(url)
-  })
 }
 
 let licWin = null
@@ -49,13 +37,14 @@ export function openLicensesWindow() {
   })
 }
 
-// The Help menu: About (on macOS the application menu has it), the licences
-// window and the source code.
+// The Help menu: About (on macOS the application menu has it), the manual, the
+// licences window and the source code.
 export function helpMenu(isMac) {
   return {
     role: 'help',
     submenu: [
       ...(isMac ? [] : [{ label: 'About Koinographa', click: () => app.showAboutPanel() }]),
+      { label: 'Koinographa Manual', click: () => openManualWindow() },
       { label: 'Open Source Licenses…', click: () => openLicensesWindow() },
       { label: 'Source Code on GitHub', click: () => shell.openExternal(SOURCE_URL) },
     ],
