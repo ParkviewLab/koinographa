@@ -36,13 +36,19 @@ Run the same checks CI requires, so the PR is green on arrival:
 
 ```bash
 npm ci
+node node_modules/electron/install.js   # unpacks Electron's runtime, which `npm run legal` reads (Electron 43 has no install script)
 npm run lint
 npm run build
 npm test
+npm run legal
 uvx --from "reuse[charset-normalizer]" reuse lint
 ```
 
 A PR can't be merged until the required checks pass on a branch up to date with `develop` (lint, build, tests, REUSE, the version guard; see the handbook's `ci.md`); administrators are bound too. Push the branch when it is created, then after each commit. See also `electron-tooling.md` and `testing.md`.
+
+To prove the packaging locally without signing, run `CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:dist` (the installers land in the untracked `dist/`). A change to `.github/workflows/release.yml` or `dev-release.yml` is made in the handbook's parts and assembled with dev-tools' `assemble-workflows --handbook <handbook>`; `--check` reports a difference, and the repository's one declared slot (no Windows installer, in `.github/workflows/.assembly.toml`) is restored by hand after an assembly. Run `actionlint` on the result.
+
+The app's icon is `build/icon.png` (1024 by 1024, all rights reserved; `build/**` is the brand bucket in `REUSE.toml`; add `LICENSES/LicenseRef-AllRightsReserved.txt`, the handbook's text, in the commit that adds the icon). The plugin's launcher is `plugin/koinographa/hooks/node.sh`; keep no top-level `bin/` in the plugin folder.
 
 ## Versioning
 
