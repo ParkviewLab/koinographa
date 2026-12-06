@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai> -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'" />
+    <title>Tabs</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #111214; color: #d8d4c8; font: 13px Helvetica, Arial, sans-serif; user-select: none; }
+      #tabs { display: flex; align-items: stretch; height: 100%; }
+      #tabs.over { outline: 2px solid #4a90d9; outline-offset: -2px; }
+      .tab { display: flex; align-items: center; gap: 6px; min-width: 60px; max-width: 220px; padding: 0 6px 0 12px; border-right: 1px solid #2a2c30; background: #1b1c1f; cursor: default; }
+      .tab.front { background: #17181a; color: #fff6e0; box-shadow: inset 0 -2px 0 #c9b98f; }
+      .tab.dragging { opacity: 0.6; }
+      .tab .name { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .tab .draft { color: #8a8678; }
+      .tab button { font: inherit; background: none; border: 0; color: #8a8678; padding: 0 4px; line-height: 18px; border-radius: 3px; }
+      .tab button:hover { background: #2f3237; color: #fff6e0; }
+    </style>
+  </head>
+  <body>
+    <div id="tabs"></div>
+    <script type="module" src="./src/tabbar.js"></script>
+  </body>
+</html>
