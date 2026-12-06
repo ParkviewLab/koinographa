@@ -69,6 +69,7 @@ const header = (board) => `Board: ${pairOf(board).name} (${board})`
 // What became of a request, in a line.
 export function describeOutcome(o) {
   if (o.error) return `Refused: ${o.error}`
+  if (o.queued) return `Queued: ${o.note ?? 'the change waits in Koinographa.'} The request is kept and carried out when it can be.`
   const parts = []
   if (o.added) parts.push(`added ${o.added}`)
   if (o.relabelled) parts.push(`relabelled ${o.relabelled}`)

@@ -11,6 +11,7 @@ export function createGate() {
   return {
     // A new generation; the earlier ones are refused from now on.
     next: () => ++generation,
+    current: () => generation,
     admits: (token) => Number.isInteger(token) && token > 0 && token === generation,
   }
 }

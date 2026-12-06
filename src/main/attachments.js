@@ -15,9 +15,9 @@
 //
 // This module imports nothing from Electron.
 
-import { readdir, mkdir } from 'node:fs/promises'
+import { readdir, mkdir, open } from 'node:fs/promises'
 import { join, resolve, dirname } from 'node:path'
-import { pairOf, exists, DRAWING, isDraft, nextDraft, writeAtomic, sidecarText } from './files.js'
+import { pairOf, exists, DRAWING, isDraft, nextDraft, writeAtomic, sidecarText, draftsDir } from './files.js'
 import { loadSettings, updateSettings, cleanId, cleanProject } from './settings.js'
 import { drawingText } from './board.js'
 
@@ -72,7 +72,21 @@ export async function searchFolders(settings = null) {
 // first found, or null.
 const DEPTH = 4
 const MAX_DIRS = 4000
+// A search walks many folders, and the board tools' server and the watcher
+// ask often, so an answer is kept for a minute (one found, while it is still
+// there).
+const FOUND_MS = 60 * 1000
+const found = new Map()
 export async function findBoardByName(name, folders) {
+  const key = JSON.stringify([String(name).toLowerCase(), folders])
+  const hit = found.get(key)
+  if (hit && Date.now() - hit.at < FOUND_MS && (hit.board === null || (await exists(hit.board)))) return hit.board
+  const board = await searchByName(name, folders)
+  found.set(key, { board, at: Date.now() })
+  return board
+}
+export const forgetFound = () => found.clear()
+async function searchByName(name, folders) {
   const want = `${name}${DRAWING}`.toLowerCase()
   let budget = MAX_DIRS
   const queue = folders.map((f) => [resolve(f), 0])
@@ -117,9 +131,20 @@ export async function boardsOf({ session = null, project = null } = {}) {
 // the person saves it elsewhere, and attaches it to the session. Its name is
 // the session's project's, with "session" after it.
 export async function newSessionBoard({ session, project = null }) {
-  const drawing = await nextDraft(`${project ?? 'Agent'} session`)
-  const { sidecar, dir } = pairOf(drawing)
-  await mkdir(dir, { recursive: true })
+  await mkdir(draftsDir(), { recursive: true })
+  // The name is claimed by making the file, so that two boards made at once
+  // never take the same one.
+  let drawing
+  for (;;) {
+    drawing = await nextDraft(`${project ?? 'Agent'} session`)
+    try {
+      await (await open(drawing, 'wx')).close()
+      break
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err
+    }
+  }
+  const { sidecar } = pairOf(drawing)
   await writeAtomic(drawing, drawingText())
   await writeAtomic(sidecar, sidecarText())
   await attach({ board: drawing, session })

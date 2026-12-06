@@ -9,11 +9,11 @@
 // This module imports nothing from Electron.
 
 import { mkdir, access } from 'node:fs/promises'
-import { basename } from 'node:path'
-import { readDrawing, readSidecar, sidecarText, writeAtomic } from './files.js'
+import { basename, join } from 'node:path'
+import { readDrawing, readSidecar, sidecarText, writeAtomic, home, derivedDir } from './files.js'
 import { boardPaths, cleanState, extraKeys, unreadEntries, noteTarget, rendition, imageFile, pictureFile, NO_STATE } from './board.js'
 import { withLock } from './lock.js'
-import { pendingRequests, finishRequest, readImage } from './requests.js'
+import { pendingRequests, finishRequest, requeueRequest, reportWaiting, readImage } from './requests.js'
 
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z')
 const MAX_TEXT = 4000
@@ -72,8 +72,9 @@ export async function answerOnDisk(drawingPath, req) {
   } catch (err) {
     return { error: err.code === 'ENOENT' ? `there is no board at ${p.drawing}` : err.message }
   }
-  // One writer at a time among the board tools' servers.
-  return withLock(p.sidecar, async () => {
+  // One writer at a time among the board tools' servers. The lock is kept in
+  // Koinographa's folder: nothing but the board's two files is put beside it.
+  return withLock(join(home(), 'locks', basename(derivedDir(p.drawing))), async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
       const sc = await readSidecar(p.sidecar)
       if (sc.problem) return { error: `${basename(p.sidecar)} cannot be read (${sc.problem}); it is left as it is. Answer in the conversation instead.` }
@@ -128,10 +129,15 @@ const has = (req, keys) => keys.some((k) => (k === 'reviewed' ? req[k] === true 
 // The app's side of the request files: carries out the requests waiting for
 // the open board `board` (board.js's openBoard), oldest first, and writes
 // each one's outcome. Answers go to the board's state; changes to the
-// drawing go to the window, `askWindow(changes)`, which answers what it did,
-// with images read here from their paths and passed on as data. Stops when
-// `current()` says the board is no longer shown.
-export async function carryOutRequests({ board, askWindow, current = () => true }) {
+// drawing go to the window, `askWindow(changes, id)`, with images read here
+// from their paths and passed on as data. The window answers what it did, or
+// `{ refused }` (it shows another board now), `{ timeout }` (it did not
+// answer), or `{ wait }` (the change must wait, the reason given). In those
+// cases, or when `current()` says the board is no longer shown, the request
+// is left in its folder, without the part already carried out, to be carried
+// out later; and the requests after it wait behind it. `told` holds the ids of
+// requests whose waiting has been reported, so that it is reported once.
+export async function carryOutRequests({ board, askWindow, current = () => true, told = new Set() }) {
   const drawing = board.paths.drawing
   for (const { id, request, error } of await pendingRequests(drawing)) {
     if (!current() || board.paths.drawing !== drawing) return
@@ -139,14 +145,24 @@ export async function carryOutRequests({ board, askWindow, current = () => true 
       await finishRequest(drawing, id, { error })
       continue
     }
-    const outcome = { added: 0, relabelled: 0, removed: 0, answered: 0, reviewed: false, pinned: 0, notesRefused: 0, problems: [] }
+    const before = request.partial && typeof request.partial === 'object' ? request.partial : {}
+    const outcome = { added: 0, relabelled: 0, removed: 0, answered: 0, reviewed: false, pinned: 0, notesRefused: 0, ...before, problems: Array.isArray(before.problems) ? [...before.problems] : [] }
+    let rest = request
+    // The request left to be carried out later, with what was done so far.
+    const leave = async () => {
+      if (rest !== request) await requeueRequest(drawing, id, { ...rest, partial: outcome })
+    }
     try {
       if (has(request, STATE_PARTS)) {
+        // The board's own state, through the board's own object: its files
+        // whichever board the window shows by then.
         const o = await board.update((state, elements) => applyAnswer(state, request, { elements }))
         Object.assign(outcome, o, { problems: [...outcome.problems, ...(o.problems ?? [])] })
+        rest = Object.fromEntries(Object.entries(request).filter(([k]) => !STATE_PARTS.includes(k)))
       }
-      if (has(request, DRAWING_PARTS)) {
-        const changes = Object.fromEntries(DRAWING_PARTS.filter((k) => Array.isArray(request[k])).map((k) => [k, request[k]]))
+      if (has(rest, DRAWING_PARTS)) {
+        if (!current()) return await leave()
+        const changes = Object.fromEntries(DRAWING_PARTS.filter((k) => Array.isArray(rest[k])).map((k) => [k, k === 'add' ? rest[k].map((a) => (a && typeof a === 'object' ? { ...a } : a)) : rest[k]]))
         for (const a of Array.isArray(changes.add) ? changes.add : []) {
           if (a?.kind !== 'image') continue
           try {
@@ -155,13 +171,24 @@ export async function carryOutRequests({ board, askWindow, current = () => true 
             a.error = err.message
           }
         }
-        const d = await askWindow(changes)
+        // Checked again after every wait: the window may show another board.
+        if (!current()) return await leave()
+        const d = await askWindow(changes, id)
+        if (d?.refused || d?.timeout || d?.wait) {
+          await leave()
+          if (d.wait && !told.has(id)) {
+            told.add(id)
+            await reportWaiting(drawing, id, { queued: true, note: `${d.wait}.` })
+          }
+          return
+        }
         for (const k of ['added', 'relabelled', 'removed']) outcome[k] += Number(d?.[k]) || 0
         outcome.problems.push(...(Array.isArray(d?.problems) ? d.problems.map(String) : []))
       }
     } catch (err) {
       outcome.problems.push(err.message)
     }
+    told.delete(id)
     await finishRequest(drawing, id, outcome)
   }
 }

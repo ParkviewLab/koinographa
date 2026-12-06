@@ -12,7 +12,7 @@ import { mkdir } from 'node:fs/promises'
 import { VERSION } from './version.js'
 import { openBoard } from './board.js'
 import { pairOf, isDraft, cleanName, drawingFor, readDrawing, nextDraft, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, DRAWING, SIDECAR } from './files.js'
-import { loadSettings, noteRecent } from './settings.js'
+import { loadSettings, noteRecent as recordRecent } from './settings.js'
 import { createGate } from './gate.js'
 import { settleHeld } from './held.js'
 import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder, newSessionBoard } from './attachments.js'
@@ -34,6 +34,10 @@ const describe = () => {
   const p = board.paths
   return { path: p.drawing, name: p.name, dir: p.dir, draft: isDraft(p.drawing) }
 }
+
+// The recent list is kept in the settings; settings that cannot be read are
+// left as they are, and the person told, without stopping what was asked.
+const noteRecent = (path, opts) => recordRecent(path, opts).catch((err) => send('board:status', { text: err.message, error: true }))
 
 // A message box on the window, or on its own when there is none.
 const box = (options) => (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
@@ -300,28 +304,35 @@ async function shown() {
 }
 
 // The window carries out a request's changes to the drawing and answers what
-// it did; one that does not answer within ten seconds is reported.
+// it did. The message carries the window's generation for the board shown, so
+// that a page showing another board refuses it; one that does not answer
+// within ten seconds is reported as `{ timeout }`, and the request stays to be
+// sent again (the window answers a request it has carried out already with
+// what it did then, without doing it twice).
 const windowWaiters = new Map()
 let windowSeq = 0
-function askWindow(request) {
-  const id = ++windowSeq
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      windowWaiters.delete(id)
-      resolve({ problems: ["Koinographa's window did not answer within ten seconds; the change may not have been made"] })
-    }, 10000)
-    windowWaiters.set(id, (d) => {
-      clearTimeout(timer)
-      resolve(d)
+function askWindow(generation) {
+  return (request, id) => {
+    const seq = ++windowSeq
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        windowWaiters.delete(seq)
+        resolve({ timeout: true })
+      }, 10000)
+      windowWaiters.set(seq, (d) => {
+        clearTimeout(timer)
+        resolve(d)
+      })
+      send('board:request', { seq, id, request, generation })
     })
-    send('board:request', { id, request })
-  })
+  }
 }
 
 // Carries out the requests waiting for the board shown, oldest first.
 // Requests wait while the window's editor is not yet mounted.
 let taking = null
 let takeAgain = false
+const waitingTold = new Set()
 function takeRequests() {
   if (taking) {
     takeAgain = true
@@ -332,7 +343,9 @@ function takeRequests() {
       takeAgain = false
       if (!board || !windowReady || !win || win.isDestroyed()) break
       const shownBoard = board
-      await carryOutRequests({ board: shownBoard, askWindow, current: () => board === shownBoard && windowReady }).catch(() => {})
+      const generation = gate.current()
+      const current = () => board === shownBoard && windowReady && gate.current() === generation
+      await carryOutRequests({ board: shownBoard, askWindow: askWindow(generation), current, told: waitingTold }).catch(() => {})
     } while (takeAgain)
   })().finally(() => {
     taking = null
@@ -589,11 +602,11 @@ function registerIpc() {
     takeRequests()
     return null
   })
-  ipcMain.handle('board:request-done', (e, token, id, result) => {
-    if (!current(e, token)) return
-    const done = windowWaiters.get(id)
-    windowWaiters.delete(id)
-    done?.(result ?? {})
+  ipcMain.handle('board:request-done', (e, token, seq, result) => {
+    if (!own(e)) return
+    const done = windowWaiters.get(seq)
+    windowWaiters.delete(seq)
+    done?.(gate.admits(token) ? (result ?? {}) : { refused: true })
   })
   ipcMain.handle('board:rename', (e, token, name) => (current(e, token) ? command(() => rename(name)) : stale()))
   ipcMain.handle('board:flushed', (e, report) => {

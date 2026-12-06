@@ -17,7 +17,7 @@
 //
 // This module imports nothing from Electron.
 
-import { readFile, readdir, mkdir, unlink, rename, stat, rm } from 'node:fs/promises'
+import { readFile, readdir, mkdir, unlink, rename, stat, rmdir } from 'node:fs/promises'
 import { readFileSync, unlinkSync } from 'node:fs'
 import { join, basename, resolve } from 'node:path'
 import { home, derivedDir, writeAtomic } from './files.js'
@@ -86,6 +86,19 @@ export async function finishRequest(drawing, id, outcome) {
   }
 }
 
+// A request left to be carried out later, with only what is still to do.
+export async function requeueRequest(drawing, id, request) {
+  if (!validId(id)) return
+  await writeAtomic(join(requestsDir(drawing), `${id}${REQUEST}`), JSON.stringify(request) + '\n')
+}
+
+// An outcome written while the request still waits (`{ queued, note }`), so
+// that the agent is told why; the request stays.
+export async function reportWaiting(drawing, id, outcome) {
+  if (!validId(id)) return
+  await writeAtomic(join(requestsDir(drawing), `${id}${OUTCOME}`), JSON.stringify({ ...outcome, requestId: id, at: new Date().toISOString() }) + '\n')
+}
+
 // The outcome of a request, once written; read once and removed.
 export async function takeOutcome(drawing, id) {
   if (!validId(id)) return null
@@ -123,11 +136,20 @@ export async function moveRequests(from, to) {
   const a = requestsDir(from)
   const b = requestsDir(to)
   if (a === b) return
-  const names = await readdir(a).catch(() => [])
-  if (!names.length) return
-  await mkdir(b, { recursive: true })
-  for (const n of names) await rename(join(a, n), join(b, n)).catch(() => {})
-  await rm(a, { recursive: true, force: true }).catch(() => {})
+  // A request written while the folder is moved is swept on the next pass;
+  // the folder is removed only once it is empty, never with what is in it.
+  for (let pass = 0; pass < 5; pass++) {
+    const names = await readdir(a).catch(() => null)
+    if (!names) return
+    if (names.length) await mkdir(b, { recursive: true })
+    for (const n of names) await rename(join(a, n), join(b, n)).catch(() => {})
+    try {
+      await rmdir(a)
+      return
+    } catch (err) {
+      if (err.code !== 'ENOTEMPTY' && err.code !== 'EEXIST') return
+    }
+  }
 }
 
 // The app records the board it shows (or none); the server asks whether the

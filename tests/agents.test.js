@@ -5,14 +5,14 @@
 // registry, request files, answers written to a side-car, and the board
 // tools, against scratch folders with KOINOGRAPHA_HOME in a temporary folder.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtemp, rm, readFile, writeFile, mkdir, readdir } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile, mkdir, readdir, rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync, spawn } from 'node:child_process'
 import { pairOf, draftsDir, sidecarText, isDraft } from '../src/main/files.js'
 import { drawingText, openBoard } from '../src/main/board.js'
 import { loadSettings, updateSettings, noteRecent, settingsFile } from '../src/main/settings.js'
-import { attach, detach, attachmentsOf, moveAttachments, boardsOf, findBoardByName, projectBoards, addFolder, newSessionBoard } from '../src/main/attachments.js'
+import { attach, detach, attachmentsOf, moveAttachments, boardsOf, findBoardByName, projectBoards, addFolder, newSessionBoard, forgetFound } from '../src/main/attachments.js'
 import { registerSession, readSession, runningSessions, sessionOfProcess, projectName, nameFromRemote } from '../src/main/sessions.js'
 import { writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, appState } from '../src/main/requests.js'
 import { applyAnswer, answerOnDisk, readBoard, carryOutRequests } from '../src/main/agentside.js'
@@ -401,5 +401,113 @@ describe("the app's side of the requests", () => {
     await carryOutRequests({ board: b, askWindow: async () => ({}), current: () => false })
     b.close()
     expect(await pendingRequests(one)).toHaveLength(1)
+  })
+})
+
+const tools2 = () => createTools({ context: async () => ({ session: 's1', project: 'proj', cwd: null }), waitMs: 100 })
+
+describe('review fixes', () => {
+  it('put nothing beside a board but its two files when an answer is written', async () => {
+    const one = await makeBoard('One', { state: { review: true, reviewAt: 'T' } })
+    await answerOnDisk(one, { reviewed: true })
+    expect((await readdir(folder)).sort()).toEqual(['One.board.json', 'One.excalidraw'])
+  })
+
+  it('never write over settings that cannot be read, and say so', async () => {
+    await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
+    await writeFile(settingsFile(), '{"attachments": [ broken')
+    await expect(attach({ board: join(folder, 'One.excalidraw'), session: 's1' })).rejects.toThrow(/cannot be read .* left as it is/)
+    await expect(noteRecent(join(folder, 'One.excalidraw'))).rejects.toThrow(/cannot be read/)
+    expect(await readFile(settingsFile(), 'utf8')).toBe('{"attachments": [ broken')
+    // The board tools' server answers such an error as a refusal.
+    await expect(tools2().call('board_change', { add: [{ kind: 'text', text: 'x' }] })).rejects.toThrow(/cannot be read/)
+  })
+
+  it('give boards made at once for sessions names of their own', async () => {
+    const made = await Promise.all(Array.from({ length: 5 }, (_, i) => newSessionBoard({ session: `s${i}`, project: 'proj' })))
+    expect(new Set(made).size).toBe(5)
+    for (const d of made) expect(JSON.parse(await readFile(d, 'utf8')).elements).toEqual([])
+    expect((await loadSettings()).attachments).toHaveLength(5)
+  })
+
+  it("keep a found board's name for a minute, and look again once it is gone", async () => {
+    forgetFound()
+    expect(await findBoardByName('proj', [folder])).toBeNull()
+    const b = await makeBoard('proj')
+    expect(await findBoardByName('proj', [folder])).toBeNull()
+    forgetFound()
+    expect(await findBoardByName('proj', [folder])).toBe(b)
+    await rename(b, join(folder, 'elsewhere.excalidraw'))
+    expect(await findBoardByName('proj', [folder])).toBeNull()
+  })
+
+  it('remove a moved request folder only once it is empty', async () => {
+    const b = await makeBoard('One')
+    const id = await writeRequest(b, { remove: ['a'] })
+    const to = join(folder, 'Two.excalidraw')
+    await moveRequests(b, to)
+    await moveRequests(b, to)
+    expect((await pendingRequests(to)).map((p) => p.id)).toEqual([id])
+  })
+})
+
+describe('the board-switch race and waiting changes', () => {
+  async function setUp() {
+    const one = await makeBoard('One', { state: { questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'open' }] } })
+    const b = openBoard(one)
+    await b.load()
+    return { one, b }
+  }
+
+  it('leave the drawing part of a request when the board stops being shown during it, without its answers', async () => {
+    const { one, b } = await setUp()
+    const id = await writeRequest(one, { answers: [{ id: 'q1', text: 'Yes.' }], add: [{ kind: 'text', text: 'x' }] })
+    let shown = true
+    let asked = 0
+    const realUpdate = b.update
+    b.update = async (fn) => {
+      const o = await realUpdate(fn)
+      shown = false // another board is shown while the answer was written
+      return o
+    }
+    await carryOutRequests({ board: b, current: () => shown, askWindow: async () => (asked++, { added: 1 }) })
+    b.close()
+    expect(asked).toBe(0)
+    const [left] = await pendingRequests(one)
+    expect(left.id).toBe(id)
+    expect(left.request.answers).toBeUndefined()
+    expect(left.request.add).toEqual([{ kind: 'text', text: 'x' }])
+    expect(left.request.partial).toMatchObject({ answered: 1 })
+    expect((await sidecarOf(one)).questions[0].status).toBe('answered')
+    // Carried out later: one outcome with both parts.
+    const c = openBoard(one)
+    await carryOutRequests({ board: c, askWindow: async () => ({ added: 1 }) })
+    c.close()
+    expect(await takeOutcome(one, id)).toMatchObject({ answered: 1, added: 1 })
+  })
+
+  it('leave a request the window refused or did not answer, and stop behind it', async () => {
+    const { one, b } = await setUp()
+    const first = await writeRequest(one, { add: [{ kind: 'text', text: 'x' }] })
+    const second = await writeRequest(one, { remove: ['a'] })
+    for (const answer of [{ refused: true }, { timeout: true }]) {
+      await carryOutRequests({ board: b, askWindow: async () => answer })
+      expect((await pendingRequests(one)).map((p) => p.id)).toEqual([first, second])
+      expect(await takeOutcome(one, first)).toBeNull()
+    }
+    b.close()
+  })
+
+  it('tell the agent once why a change waits, and keep it', async () => {
+    const { one, b } = await setUp()
+    const id = await writeRequest(one, { add: [{ kind: 'text', text: 'x' }] })
+    const told = new Set()
+    const askWindow = async () => ({ wait: 'the person has unsaved changes' })
+    await carryOutRequests({ board: b, askWindow, told })
+    expect(await takeOutcome(one, id)).toMatchObject({ queued: true, note: 'the person has unsaved changes.' })
+    await carryOutRequests({ board: b, askWindow, told })
+    expect(await takeOutcome(one, id)).toBeNull()
+    expect(await pendingRequests(one)).toHaveLength(1)
+    b.close()
   })
 })

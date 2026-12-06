@@ -49,20 +49,40 @@ export function cleanSettings(raw) {
   return { ...rest, recent: [...new Set(recent)].slice(0, RECENT), attachments, folders }
 }
 
-export async function loadSettings() {
+// The settings as on disk: `{ settings }`, the defaults when there is no
+// file, or `{ problem }` when the file cannot be read.
+async function readSettings() {
+  let text
   try {
-    return cleanSettings(JSON.parse(await readFile(settingsFile(), 'utf8')))
-  } catch {
-    return cleanSettings(null)
+    text = await readFile(settingsFile(), 'utf8')
+  } catch (err) {
+    return err.code === 'ENOENT' ? { settings: cleanSettings(null) } : { problem: err.message }
+  }
+  try {
+    const raw = JSON.parse(text)
+    if (!isObject(raw)) throw new Error('it is not a JSON object')
+    return { settings: cleanSettings(raw) }
+  } catch (err) {
+    return { problem: err.message }
   }
 }
 
+// The settings for reading; the defaults when the file cannot be read.
+export async function loadSettings() {
+  const r = await readSettings()
+  return r.settings ?? cleanSettings(null)
+}
+
 // Changes the settings: `fn` is given them as they are on disk now and
-// answers them changed. Answers what was written.
+// answers them changed. Answers what was written. Settings that cannot be
+// read are never written over, so that the attachments they hold are not
+// lost: the change is refused, with the reason.
 export async function updateSettings(fn) {
   await mkdir(home(), { recursive: true })
   return withLock(settingsFile(), async () => {
-    const next = cleanSettings(await fn(await loadSettings()))
+    const r = await readSettings()
+    if (r.problem) throw new Error(`${settingsFile()} cannot be read (${r.problem}); it is left as it is, and nothing was changed in it. Repair or remove it.`)
+    const next = cleanSettings(await fn(r.settings))
     await writeAtomic(settingsFile(), JSON.stringify(next, null, 2) + '\n')
     return next
   })

@@ -84,8 +84,10 @@ export async function isStraySidecar(path) {
 export const sidecarText = (state = {}, extra = {}) => JSON.stringify({ ...extra, type: SIDECAR_TYPE, version: SIDECAR_VERSION, ...state }, null, 2) + '\n'
 
 // A file is written whole or not at all: to a hidden temporary file beside
-// it, then renamed over it.
-const tempName = (path) => join(dirname(path), `.${basename(path)}.${process.pid}.tmp`)
+// it, then renamed over it. The name carries the process's id, and a count,
+// so that two writes of one file in one process never share it.
+let writes = 0
+const tempName = (path) => join(dirname(path), `.${basename(path)}.${process.pid}${writes++ ? `.${writes}` : ''}.tmp`)
 export async function writeAtomic(path, data) {
   const tmp = tempName(path)
   try {
@@ -116,7 +118,7 @@ function running(pid) {
 // (a crash in the instant between writing and renaming).
 export async function removeLeftovers(path, { now = Date.now() } = {}) {
   const { drawing, sidecar, dir } = pairOf(path)
-  const mine = new RegExp(`^\\.(?:${[basename(drawing), basename(sidecar)].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\.(\\d+)\\.tmp$`)
+  const mine = new RegExp(`^\\.(?:${[basename(drawing), basename(sidecar)].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\.(\\d+)(?:\\.\\d+)?\\.tmp$`)
   for (const n of await readdir(dir).catch(() => [])) {
     const m = mine.exec(n)
     if (!m) continue

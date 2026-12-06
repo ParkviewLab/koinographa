@@ -8,7 +8,8 @@
 //
 // This module imports nothing from Electron.
 
-import { open, readFile, unlink, stat } from 'node:fs/promises'
+import { open, readFile, unlink, stat, mkdir } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
 export const STALE_MS = 5000
 const WAIT_MS = 4000
@@ -39,6 +40,7 @@ async function stale(lock) {
 // within a few seconds.
 export async function withLock(path, fn) {
   const lock = `${path}.lock`
+  await mkdir(dirname(lock), { recursive: true })
   const until = Date.now() + WAIT_MS
   for (;;) {
     try {

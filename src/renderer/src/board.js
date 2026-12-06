@@ -366,18 +366,26 @@ async function sizeImages(req) {
 }
 
 // An agent's changes to the drawing, sent by the main process from the board
-// tools' request files: made here, and what was done answered.
-async function takeRequest({ id, request }) {
+// tools' request files: made here, and what was done answered. A request
+// sent again (its answer was late) is answered with what was done the first
+// time, not done twice. While the drawing on disk has changed under the
+// person's unsaved edits, the change waits, so that a Reload from disk cannot
+// drop it after the agent was told it was made.
+const takenRequests = new Map()
+async function takeRequest({ seq, id, request }) {
+  if (takenRequests.has(id)) return kg.requestDone(seq, takenRequests.get(id)).catch(() => {})
   let d
   try {
     await sizeImages(request)
+    if (conflict) return kg.requestDone(seq, { wait: "the person has unsaved changes to the board's drawing, which changed on disk under them; the change waits until they choose which to keep" }).catch(() => {})
     d = applyRequest(request ?? {})
     const did = [d.added && `added ${d.added}`, d.relabelled && `relabelled ${d.relabelled}`, d.removed && `removed ${d.removed}`].filter(Boolean).join(', ')
     setStatus(`The agent ${did || 'changed nothing'}.${d.problems.length ? ` Problems: ${d.problems.join('; ')}.` : ''}`, d.problems.length > 0)
   } catch (err) {
     d = { added: 0, relabelled: 0, removed: 0, problems: [err.message] }
   }
-  kg.requestDone(id, d).catch(() => {})
+  takenRequests.set(id, d)
+  kg.requestDone(seq, d).catch(() => {})
 }
 
 // ---- questions on the board ----
