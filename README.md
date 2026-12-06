@@ -32,15 +32,14 @@ A board belongs to a session by attachment, kept in this machine's settings: to 
 
 Koinographa's plugin (`plugin/koinographa/`, built into `out/plugin/` by `npm run build`) carries the MCP server; a watcher that Claude Code runs as an `asyncRewake` hook at the end of every turn and on resume, which wakes the session when the person asks for a Review or answers a note on one of its boards, and which never runs twice for one session; and a session-start hook that puts Koinographa's rules (`plugin/koinographa/rules.md`) and the session's boards into each session at its start and after each compaction. Nothing is written into `~/.claude/CLAUDE.md`.
 
-Until the first release the plugin is turned on for the koinographa folder only, in local scope, so that no other session sees unfinished tools. In the folder where those sessions start (the container, `~/dev/github/ParkviewLab/koinographa/`), with the plugin built in a worktree (`npm ci && npm run build` in, say, `koinographa-develop`):
+Until the first release the plugin is turned on for the koinographa folder only, in local scope, so that no other session sees unfinished tools. Build it in a worktree (`npm ci && npm run build`, in, say, `koinographa-develop`), then, from the folder whose sessions are to have it:
 
 ```bash
-cd ~/dev/github/ParkviewLab/koinographa
 claude plugin marketplace add ~/dev/github/ParkviewLab/koinographa/koinographa-develop/out/plugin
 claude plugin install koinographa@koinographa-dev --scope local
 ```
 
-The install writes `"enabledPlugins": { "koinographa@koinographa-dev": true }` into that folder's `.claude/settings.local.json`, which is not committed. After a rebuild, `claude plugin marketplace update koinographa-dev` and `claude plugin update koinographa@koinographa-dev` take the new build (each build has a version of its own). These commands have not been run in building it, and three points are to be checked when it is first turned on: that `claude plugin marketplace add` records the marketplace for the user (in `~/.claude`) while the plugin stays enabled only here; that sessions started in a worktree below the container take the container's local settings; and that a session outside the folder lists no Koinographa tools (the build plan's check for phase 3).
+The install records the plugin as enabled in that folder's `.claude/settings.local.json`, which is not committed. The marketplace is a local folder and names the plugin by a relative path, so Claude Code loads the plugin in place from `out/plugin/koinographa/` rather than from a copy ("In-place and copied plugins" in Claude Code's documentation): no update step is needed after a rebuild, and a rebuild changes the plugin under the sessions already running. The hooks run the new build at their next run; a session's MCP server keeps the code it started with until the session restarts; and while a build runs, `dist/` is emptied and written again, so a hook or a server started at that moment fails. Rebuild that worktree when no session depends on it, or install from a worktree kept for the purpose. These commands have not been run in building the plugin; whether a session outside the folder lists no Koinographa tools is the build plan's check for phase 3.
 
 ### Other MCP clients
 
