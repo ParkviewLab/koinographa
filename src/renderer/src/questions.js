@@ -6,6 +6,8 @@
 // locked line elements over its edge: a filled wedge that covers the
 // rectangle's border where the arm leaves it, and the arm's two sides.
 
+import { tag } from './look.js'
+
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const HALF = 12 // half the width of the arm where it leaves the balloon
 const INSET = 2 // the wedge reaches this far inside, over the border
@@ -63,4 +65,26 @@ export function tipOf(tip, target, balloon) {
   }
   if (target) return { x: target.x + tip.fx * target.width, y: target.y + tip.fy * target.height }
   return { x: tip.x, y: tip.y }
+}
+
+// The exchanges that have lost a piece and are to be removed whole, among the
+// live elements `els`: one with an arm whose balloon is gone, or with a link
+// whose question or answer is gone. A link's ends are known by its question's
+// id (the balloon is `b-<id>`, the answer `a-<id>`), never by its bindings:
+// Excalidraw drops the bindings of a line whenever a drawing is loaded, so a
+// link read from disk has none, and an exchange judged by them was removed
+// from every board at its next opening. A link made before it carried the id
+// is judged by whether its exchange still has a question and an answer.
+export function orphanedExchanges(els) {
+  const ids = new Set(els.map((e) => e.id))
+  const has = (exchange, role) => els.some((e) => tag(e)?.exchange === exchange && tag(e)?.role === role)
+  const out = new Set()
+  for (const e of els) {
+    const g = tag(e)
+    if (g?.role === 'arm' && !ids.has(g.of)) out.add(g.exchange)
+    if (g?.role !== 'link') continue
+    const whole = g.qid ? ids.has(`b-${g.qid}`) && ids.has(`a-${g.qid}`) : has(g.exchange, 'question') && has(g.exchange, 'answer')
+    if (!whole) out.add(g.exchange)
+  }
+  return out
 }

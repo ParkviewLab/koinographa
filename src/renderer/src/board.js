@@ -11,7 +11,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, asLine, tipOf } from './questions.js'
+import { armGeometry, asLine, tipOf, orphanedExchanges } from './questions.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import { oneAtATime } from './queue.js'
 import '@excalidraw/excalidraw/index.css'
@@ -441,12 +441,7 @@ const placed = new Map() // handle id -> where the app last put it
 function updateArms() {
   const byId = new Map(live().map((e) => [e.id, e]))
   // A question or answer the person deleted takes its whole exchange with it.
-  const orphans = new Set()
-  for (const e of live()) {
-    const g = tag(e)
-    if (g?.role === 'arm' && !byId.has(g.of)) orphans.add(g.exchange)
-    if (g?.role === 'link' && !(byId.has(e.startBinding?.elementId) && byId.has(e.endBinding?.elementId))) orphans.add(g.exchange)
-  }
+  const orphans = orphanedExchanges(live())
   if (orphans.size) {
     for (const x of orphans) removeExchange(x)
     return
@@ -681,7 +676,7 @@ function placeAnswers(state) {
         ? { strokeColor: AC.line, backgroundColor: AC.fill, fillStyle: 'solid', strokeWidth: 2, ...tagged({ role: 'answer', qid: q.id, exchange: q.exchange }) }
         : e.id === textId
           ? { strokeColor: AC.ink, ...tagged({ role: 'answer-text', exchange: q.exchange }) }
-          : { strokeColor: AC.line, strokeWidth: 2, ...tagged({ role: 'link', exchange: q.exchange }) },
+          : { strokeColor: AC.line, strokeWidth: 2, ...tagged({ role: 'link', exchange: q.exchange, qid: q.id }) },
     )
   }
 }
@@ -709,7 +704,8 @@ function dropQuestions(qids) {
   for (const e of live()) {
     const g = tag(e)
     const bound = [g?.of, e.containerId, e.startBinding?.elementId, e.endBinding?.elementId]
-    if ((g?.exchange && exchanges.has(g.exchange) && !left.has(g.exchange)) || bound.some((id) => id && heads.has(id))) gone.add(e.id)
+    // A link read from disk has lost its bindings, and is known by its question's id.
+    if ((g?.exchange && exchanges.has(g.exchange) && !left.has(g.exchange)) || bound.some((id) => id && heads.has(id)) || (g?.role === 'link' && qids.has(g.qid))) gone.add(e.id)
   }
   for (const e of live()) if (e.containerId && gone.has(e.containerId)) gone.add(e.id)
   if (gone.size) replaceScene(elements.map((e) => (gone.has(e.id) ? bump(e, { isDeleted: true }) : e)))

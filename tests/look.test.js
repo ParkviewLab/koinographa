@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, it, expect } from 'vitest'
 import { offStyle, straighten, bump, tag, tagged, INK, NORMAL_FONT } from '../src/renderer/src/look.js'
-import { armSide, armGeometry, asLine, tipOf } from '../src/renderer/src/questions.js'
+import { armSide, armGeometry, asLine, tipOf, orphanedExchanges } from '../src/renderer/src/questions.js'
 
 describe('the board’s look', () => {
   it('brings rough lines, black ink and other faces to the board’s one look, as a new version', () => {
@@ -58,3 +58,32 @@ describe('a question’s balloon', () => {
     expect(tipOf({ x: 7, y: 9 }, null, r)).toEqual({ x: 7, y: 9 })
   })
 })
+
+describe('an exchange that has lost a piece', () => {
+  const k = (id, data, more = {}) => ({ id, customData: { koinographa: data }, ...more })
+  // A question, its arm and tip, its answer and the link between them, as a
+  // drawing read from disk holds them: the link, a line, has no bindings.
+  const exchange = (link = { role: 'link', exchange: 'x1', qid: 'q1' }) => [
+    k('b-q1', { role: 'question', qid: 'q1', exchange: 'x1' }),
+    k('b-q1-sides', { role: 'arm', of: 'b-q1', exchange: 'x1' }),
+    k('b-q1-tip', { role: 'tip', of: 'b-q1', exchange: 'x1' }),
+    k('a-q1', { role: 'answer', qid: 'q1', exchange: 'x1' }),
+    k('l1', link, { type: 'line', startBinding: null, endBinding: null }),
+  ]
+
+  it('keeps an answered exchange whose link has lost its bindings, as every link read from disk has', () => {
+    expect([...orphanedExchanges(exchange())]).toEqual([])
+    expect([...orphanedExchanges(exchange({ role: 'link', exchange: 'x1' }))]).toEqual([])
+  })
+
+  it('removes the exchange when the answer, or the question, is gone', () => {
+    expect([...orphanedExchanges(exchange().filter((e) => e.id !== 'a-q1'))]).toEqual(['x1'])
+    expect([...orphanedExchanges(exchange().filter((e) => e.id !== 'b-q1'))]).toEqual(['x1'])
+    expect([...orphanedExchanges(exchange({ role: 'link', exchange: 'x1' }).filter((e) => e.id !== 'a-q1'))]).toEqual(['x1'])
+  })
+
+  it('leaves alone what belongs to no exchange', () => {
+    expect([...orphanedExchanges([{ id: 'r1' }, { id: 'l2', type: 'line', startBinding: null, endBinding: null }])]).toEqual([])
+  })
+})
+

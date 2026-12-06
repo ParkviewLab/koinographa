@@ -19,3 +19,14 @@ The idea: Koinographa gains the same kind of manual, lessons that play on a demo
 To weigh before deciding: whether the lessons and their player are written again here or shared with garnet-scoping, which would bear on this app's independence from it; what a lesson plays on, a board needing an agent's side to show questions answered and shapes drawn; how the spoken captions are made and kept current, since each change to a control makes a caption stale; and what becomes of the written manual, which the documentation site publishes and the lessons could not replace there. garnet-scoping's lessons 20 to 24, on the board's agent-facing controls, were withdrawn when the board's tools passed to Koinographa, and are a starting point for the content.
 
 Origin: raised by the owner on 2026-12-06, during the hand trial of the first release's build, after seeing the written manual.
+
+## One file for a board: the side-car's contents inside the drawing
+
+A board is two files, `Name.excalidraw` and `Name.board.json`. The pair must be moved, renamed, synced and backed up together, and every tool that is not Koinographa sees two unrelated files: a file manager renames one and leaves the other, a sync tool can deliver one before the other, and Scrinotia has to be taught that the two are one item. Much of the app's care (Rename and Move To taking both, a stray side-car asked about, "two files, or neither") exists only because there are two.
+
+The idea: to think about replacing the side-car with an extension inside the drawing's own file, so that a board is one file. The Excalidraw format is JSON, and each element already carries `customData`, which Koinographa uses to mark a question's balloon, its arm and its answer; what the side-car holds (the questions and their answers, the agent's notes, Editing and Review) would go in the file as well, at its top level or on the elements they concern.
+
+To weigh before deciding: whether Excalidraw and the other tools that open `.excalidraw` files keep a top-level key they do not know when they save, or drop it, in which case a board edited elsewhere would lose its questions and notes (elements' `customData` is kept by Excalidraw; a top-level key is not known to be); that the side-car changes without the drawing changing (a Review, an answer, a note), so one file means the drawing is rewritten for each, with what that does to the hash a save is checked against and to a sync tool's conflicts; that an agent's answer to a board that is not open is today written to the side-car alone, and would have to be written into the drawing; what becomes of the boards that exist as pairs; and the note in `decisions.md`, "What the side-car holds", on why the two were kept apart.
+
+Origin: raised by the owner on 2026-12-06, during the hand trial of the first release's build.
+
