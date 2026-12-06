@@ -67,7 +67,7 @@ async function askHeld(held) {
     defaultId: 0,
     cancelId: 2,
     message: `Changes to ${board.paths.name} are not saved.`,
-    detail: `The board's ${parts} changed on disk while you had changes not yet saved, or your changes could not be written. Keep Mine writes yours over the copy on disk; Discard drops yours and keeps the copy on disk; Cancel leaves both as they are.`,
+    detail: `The board's ${parts} changed on disk while you had changes not yet saved, or the file cannot be read, or your changes could not be written. Keep Mine writes yours over the copy on disk (never over a file that cannot be read); Discard drops yours and keeps the copy on disk; Cancel leaves both as they are.`,
   })
   return ['keep', 'discard', 'cancel'][r.response] ?? 'cancel'
 }

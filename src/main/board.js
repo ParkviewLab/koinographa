@@ -233,6 +233,9 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
   let sidecarExtra = {}
   let sidecarUnread = { questions: [], notes: [] }
   let sidecarConflict = false
+  // The board's state changed while its side-car could not be read: the
+  // change lives in memory only.
+  let sidecarUnwritten = false
   // The drawing's text as last read or written and held by the window, its
   // hash (null while there is no drawing), and its images' data.
   let lastText = null
@@ -293,6 +296,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
   function takeSidecar(sc) {
     sidecarSeen = sc.text
     sidecarConflict = false
+    sidecarUnwritten = false
     sidecarProblem = sc.problem ? problemText(sc.problem) : null
     state = cleanState(sc.raw)
     sidecarExtra = extraKeys(sc.raw)
@@ -355,6 +359,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
     await writeAtomic(p.sidecar, text)
     sidecarSeen = text
     sidecarConflict = false
+    sidecarUnwritten = false
     return true
   }
 
@@ -369,7 +374,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
         state.reviewAt = now()
         state.editing = false
       }
-      await writeSidecar()
+      if (!(await writeSidecar()) && sidecarProblem) sidecarUnwritten = true
       await writeRendition()
       onState?.(state)
       return state
@@ -386,8 +391,10 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
       const sc = await readSidecar(p.sidecar)
       if (choice !== 'keep') takeSidecar(sc)
       else if (sc.problem) {
-        // Kept in memory, as for a side-car that could not be read at open.
+        // Kept in memory, as for a side-car that could not be read at open,
+        // and still held: the person is asked again before it is let go.
         sidecarConflict = false
+        sidecarUnwritten = true
         sidecarProblem = problemText(sc.problem)
       } else {
         sidecarExtra = extraKeys(sc.raw)
@@ -472,6 +479,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
     if (side != null) {
       sidecarSeen = side
       sidecarProblem = null
+      sidecarUnwritten = false
       if (sidecarConflict) {
         sidecarConflict = false
         sidecarNotice()
@@ -531,6 +539,19 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
       if (sidecarConflict) return
       const sc = await readSidecar(p.sidecar)
       if (sc.text === sidecarSeen) return
+      // State held in memory, while the side-car could not be read, is not
+      // replaced by the copy on disk unasked: once it can be read, the person
+      // chooses, as for any change on disk.
+      if (sidecarUnwritten) {
+        sidecarSeen = sc.text
+        if (sc.problem) sidecarProblem = problemText(sc.problem)
+        else {
+          sidecarProblem = null
+          sidecarConflict = true
+        }
+        sidecarNotice()
+        return
+      }
       takeSidecar(sc)
       await writeRendition()
       onState?.(state)
@@ -570,9 +591,10 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
     moveTo,
     picture,
     state: () => run(() => state),
-    // A change to the questions, notes or Review not written, because the
-    // side-car changed on disk and the person has not yet settled it.
-    heldSidecar: () => run(() => sidecarConflict),
+    // A change to the questions, notes or Review not written: the side-car
+    // changed on disk and the person has not yet settled it, or it cannot be
+    // read.
+    heldSidecar: () => run(() => sidecarConflict || (sidecarProblem != null && sidecarUnwritten)),
     // Settles once every write asked for so far is done.
     settled: () => run(() => {}),
     // Looks for changes on disk now, as the watcher does when a file changes.

@@ -402,6 +402,48 @@ describe('a board on disk', () => {
     b.close()
   })
 
+  it('holds the state changed while the side-car cannot be read, until the person settles it', async () => {
+    const drawing = join(folder, 'Unread.excalidraw')
+    await writeFile(drawing, drawingText({ elements: shape('a', 'rectangle', 'One') }))
+    await writeFile(join(folder, 'Unread.board.json'), '{ broken')
+    const notices = []
+    const b = openBoard(drawing, { onSidecar: (n) => notices.push(n) })
+    await b.load()
+    // Nothing changed yet: nothing held.
+    expect(await b.heldSidecar()).toBe(false)
+    await b.setState({ review: true })
+    expect(await b.heldSidecar()).toBe(true)
+    // Keep mine cannot write over a file that cannot be read: still held.
+    expect((await b.settleSidecar('keep')).review).toBe(true)
+    expect(await b.heldSidecar()).toBe(true)
+    expect(await readFile(join(folder, 'Unread.board.json'), 'utf8')).toBe('{ broken')
+    // Repaired on disk: not taken up unasked, but held as a change on disk for the person to settle.
+    await writeFile(join(folder, 'Unread.board.json'), JSON.stringify({ type: 'koinographa-board', version: 1, editing: true }))
+    await b.check()
+    expect(notices.at(-1)).toEqual({ conflict: true, problem: null })
+    expect((await b.state()).review).toBe(true)
+    await b.settleSidecar('keep')
+    expect(await b.heldSidecar()).toBe(false)
+    expect(JSON.parse(await readFile(join(folder, 'Unread.board.json'), 'utf8'))).toMatchObject({ review: true })
+    b.close()
+  })
+
+  it('becomes held when Keep mine finds the side-car on disk no longer readable', async () => {
+    const drawing = join(folder, 'Broke.excalidraw')
+    const b = openBoard(drawing)
+    await b.load()
+    await b.save({ elements: shape('a', 'rectangle', 'One') })
+    await writeFile(b.paths.sidecar, JSON.stringify({ type: 'koinographa-board', version: 1 }))
+    await b.setState({ review: true })
+    await writeFile(b.paths.sidecar, '{ broken')
+    await b.settleSidecar('keep')
+    expect(await b.heldSidecar()).toBe(true)
+    // Discard: the copy on disk stands, and nothing is held.
+    await b.settleSidecar('reload')
+    expect(await b.heldSidecar()).toBe(false)
+    b.close()
+  })
+
   it('keeps the fields and entries it does not know, and reports lists that are not lists', async () => {
     const drawing = join(folder, 'Round.excalidraw')
     await writeFile(drawing, drawingText({ elements: shape('a', 'rectangle', 'One') }))
