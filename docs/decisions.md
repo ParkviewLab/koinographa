@@ -120,6 +120,14 @@ Chosen 2026-12-06 in building phase 6: the licence notices follow the handbook's
 
 Chosen 2026-12-06 in building phase 6: the icon is `build/icon.png` (1024 by 1024), from which electron-builder derives the rest; the file is still to come and a build without it ships the default Electron icon. `build/**` is the brand bucket in `REUSE.toml`, `LicenseRef-AllRightsReserved`. Its text (`LICENSES/LicenseRef-AllRightsReserved.txt`, the handbook's) is to be added with the icon, since REUSE fails on a license text that no file uses. Ground: the handbook's `electron-tooling.md`. The window's icon on Linux while running from source is not set.
 
+## The manual and the documentation site
+
+Built 2026-12-06 in building phase 6, step 2, by the handbook's `docs-site.md`. The site is not yet enabled: Pages is switched on by the owner's word, after the release that first publishes it.
+
+Chosen 2026-12-06 in building phase 6: the manual is one document, `docs/manual.md`, written for the person who uses the app and checked against the code on the branch it was written on; it holds no screenshots. Help > Koinographa Manual opens it, as the manual shipped with the app (copied by `extraResources` to the app's resources as `manual.md`), in a window of its own made as the licences window is, so that no address is compiled into the application and the manual always matches the installed version. The page is made from the Markdown by `src/main/manual-page.js`, which reads the small subset the manual is written in, rather than by a Markdown library: no dependency is added, and the manual is the only text it reads.
+
+Chosen 2026-12-06 in building phase 6: the site is the handbook's template workflow (`pages-docs.yml`, `main` only, the build script of dev-tools at the template's pinned release), `site/intro.html`, and a download page, `site/downloads/index.html`, with tiles for the macOS `.dmg`, the Ubuntu `.deb` and the AppImage and none for Windows. The page has no image, since the app has no icon yet, and takes its file names from `artifactName` as garnet-scoping's does. The root index lists the northstar as Markdown until an HTML twin of it is made (`md-to-html.md`). No README line is added now; it follows the release that publishes the site.
+
 ## Tabs and windows
 
 Built 2026-12-06 in building phase 5, for requirement 16 of the proposal and the rulings given for the phase, by the method the tabs trial of 2026-11-22 to 2026-11-24 settled: a tab bar of the app's own, each board's page a live view that moves between windows without being reloaded, a dragged tab following the pointer in a small window and carrying nothing another app accepts, and under Ubuntu's Wayland the tabs staying within one window. The choices below were made in the building and not ruled.

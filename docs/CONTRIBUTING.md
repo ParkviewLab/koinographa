@@ -57,3 +57,9 @@ The version lives in `package.json` only; never hard-code it elsewhere, and neve
 ## AI contributors
 
 If the repo has a `docs/northstar.md`, read it first; and follow the behavioural contract in the handbook's `ai-collaboration.md` (notably: merging a feature pull request is the user's action, and tagging and releasing need an explicit, per-release go-ahead). The northstar leads: a change that alters intent amends it in the same PR, and an unintended disagreement between it and the code is a defect in the code.
+
+## The manual and the documentation site
+
+`docs/manual.md` is the manual, for the person who uses the app. It is shipped with the app and opened by Help > Koinographa Manual, so it says what the code does and nothing it does not; a change to the behaviour a person sees is made to the manual in the same pull request. It is written in the small Markdown subset `src/main/manual-page.js` reads (headings, paragraphs, bulleted lists, fenced code, code spans, bold, `http(s)` links; no tables, no relative links).
+
+The documentation site is built by `.github/workflows/pages-docs.yml` from the handbook's template, from `main` only, with `site/intro.html` and the download page `site/downloads/`. To try it, run dev-tools' `build-pages-site --out <empty folder> --tag v<version>` and open the result with `python3 -m http.server`. The README's line for the site is added after the release that first publishes it, in a pull request of its own.
