@@ -181,13 +181,13 @@ async function saveAs() {
   if (there === 'board' && appended && !(await boardReplaceAllowed(target))) return
   if (there === 'stray' && !(await strayAllowed(target))) return
   if (!(await settle())) return
-  const { warning } = await board.saveAs(target)
+  const { warning, base } = await board.saveAs(target)
   // A draft's side-car that could not be read was carried to the new place.
   if (draft) {
     await removePair(p.drawing)
     await noteRecent(p.drawing, { remove: true })
   }
-  await placed(target, warning)
+  await placed(target, warning, base)
 }
 
 async function boardReplaceAllowed(target) {
@@ -216,24 +216,25 @@ async function relocate(target) {
   }
   if (there === 'stray' && !(await strayAllowed(to.drawing))) return { error: null }
   if (!(await settle())) return { error: null }
-  let warning
+  let warning, base
   try {
-    ;({ warning } = await board.moveTo(to.drawing, { replaceStray: there === 'stray' }))
+    ;({ warning, base } = await board.moveTo(to.drawing, { replaceStray: there === 'stray' }))
   } catch (err) {
     await dialog.showMessageBox(win, { type: 'error', message: `The board could not be moved to ${to.dir}.`, detail: err.message })
     return { error: err.message }
   }
   await noteRecent(from, { remove: true })
-  await placed(to.drawing, warning)
+  await placed(to.drawing, warning, base)
   return {}
 }
 
-// After Save As, Rename or Move To: the board's new place is shown, and a
-// failure to make its derived files there is reported.
-async function placed(target, warning = null) {
+// After Save As, Rename or Move To: the board's new place is shown, with the
+// hash of its drawing there for the window's next save, and a failure to make
+// its derived files there is reported.
+async function placed(target, warning = null, base = null) {
   if (!isDraft(target)) app.addRecentDocument(target)
   await noteRecent(target)
-  send('board:placed', describe())
+  send('board:placed', { ...describe(), base })
   if (warning) send('board:status', { text: warning, error: true })
   await refresh()
 }

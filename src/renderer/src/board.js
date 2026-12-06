@@ -723,6 +723,8 @@ let nameEl = null
 let whereEl = null
 function showPlace(d) {
   place = d
+  // The drawing in its new place is the base of the next save.
+  if ('base' in d) base = d.base ?? null
   nameEl.textContent = d.name
   nameEl.title = d.draft ? 'Rename… in the File menu' : d.path
   whereEl.textContent = d.draft ? 'Not saved to a folder yet: Save in the File menu puts it in one.' : d.dir

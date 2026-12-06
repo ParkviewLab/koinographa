@@ -434,7 +434,9 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
   }
 
   // The board's new place. A failure to rebuild its derived files there is
-  // reported, not taken for a failure of the move.
+  // reported, not taken for a failure of the move. `base` is the hash of the
+  // drawing there, for the window's next save (a draft never written has
+  // one only from now).
   async function relocate(target) {
     const old = p.derived
     p = boardPaths(target)
@@ -443,9 +445,9 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
       if (old !== p.derived) await rm(old, { recursive: true, force: true })
       await rebuild()
     } catch (err) {
-      return { warning: `The board is in its new place, but its derived files could not be made there: ${err.message}` }
+      return { warning: `The board is in its new place, but its derived files could not be made there: ${err.message}`, base: diskHash }
     }
-    return {}
+    return { base: diskHash }
   }
 
   // Writes the board as a new pair at `target`. A side-car that cannot be read

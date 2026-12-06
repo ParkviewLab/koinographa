@@ -166,6 +166,19 @@ describe('save as, by name', () => {
     b.close()
   })
 
+  it('gives the window the base of a new board’s first drawing, so that its first edit saves', async () => {
+    const draft = await nextDraft()
+    const b = openBoard(draft)
+    expect((await b.load()).base).toBeNull()
+    const { base } = await b.saveAs(join(folder, 'First.excalidraw'))
+    expect(base).toEqual(expect.any(String))
+    // A save still from the unwritten draft's base is refused: the window takes up the new one.
+    expect(await b.save({ elements: rect('a', 'Drawn'), base: null })).toEqual({ conflict: true })
+    expect(await b.save({ elements: rect('a', 'Drawn'), base })).toMatchObject({ saved: true })
+    expect(await readFile(join(folder, 'First.excalidraw'), 'utf8')).toContain('Drawn')
+    b.close()
+  })
+
   it('never writes a board over its own files reached by another path', async () => {
     const b = await makeBoard('Own')
     const before = await readFile(join(folder, 'Own.excalidraw'), 'utf8')
