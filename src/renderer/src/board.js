@@ -3,9 +3,10 @@
 //
 // The board: an Excalidraw editor over the board's drawing, with the
 // questions asked on it, the agent's notes, and the person's signals (Editing
-// and Review). The person edits it here; edits made to the drawing outside
-// the app arrive from the main process and are merged in, element by
-// element. Every change is saved as it is made.
+// and Review). The person edits it here, and every change is saved as it is
+// made. A drawing changed outside the app is shown in place of the scene when
+// the scene has no unsaved edits; otherwise the person chooses (until phase 4
+// merges by element).
 
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -29,6 +30,9 @@ let api = null
 // The signature of the scene as last written or read: the scene has unsaved
 // edits while its own differs.
 let savedSig = null
+// The hash of the drawing on disk the scene was made from, sent with each
+// save: a save from another than the drawing on disk is refused.
+let base = null
 // Set when a scene is loaded or reloaded: the editor's first report of it,
 // unchanged by the person, is taken as saved, so that the editor's own
 // normalising of the elements is not written as an edit.
@@ -56,10 +60,11 @@ function saveNow({ force = false } = {}) {
   const files = currentFiles()
   const sig = sceneSignature(elements, files)
   if (sig === savedSig && !force) return Promise.resolve()
-  return kg.save({ elements, files }, { force }).then(
+  return kg.save({ elements, files, base }, { force }).then(
     (r) => {
       if (r?.conflict) return showConflict()
       savedSig = sig
+      base = r?.base ?? base
     },
     (err) => setStatus(`The board could not be saved: ${err.message}`, true),
   )
@@ -77,8 +82,10 @@ function scheduleSave() {
 let conflict = false
 let conflictEl = null
 
-// Shows the drawing read from disk in place of the scene, writing nothing.
-function showFromDisk(scene) {
+// Shows the drawing read from disk in place of the scene, writing nothing;
+// `from` is the hash of what was read.
+function showFromDisk(scene, from) {
+  base = from ?? null
   if (!scene) return
   if (scene.files && api) api.addFiles(Object.values(scene.files))
   let els = restoreElements(scene.elements ?? [], null)
@@ -96,10 +103,10 @@ async function onChangedOnDisk() {
   if (conflict) return
   if (unsaved()) return showConflict()
   try {
-    const { scene } = await kg.reload()
+    const { scene, base: from } = await kg.reload()
     // An edit made while the copy on disk was read is not overwritten.
     if (unsaved()) return showConflict()
-    showFromDisk(scene)
+    showFromDisk(scene, from)
     setStatus('The board was changed on disk, and has been reloaded.')
   } catch (err) {
     setStatus(`The board changed on disk, but could not be read again: ${err.message}`, true)
@@ -114,28 +121,37 @@ function showConflict() {
   for (const b of [reload, keep]) b.type = 'button'
   reload.title = 'Show the drawing as it is on disk; your unsaved changes are discarded'
   keep.title = 'Save your drawing over the copy on disk'
-  reload.addEventListener('click', async () => {
-    try {
-      const { scene } = await kg.reload()
-      conflict = false
-      conflictEl.hidden = true
-      showFromDisk(scene)
-    } catch (err) {
-      setStatus(`The drawing on disk could not be read: ${err.message}`, true)
-    }
-  })
-  keep.addEventListener('click', () => {
-    conflict = false
-    conflictEl.hidden = true
-    saveNow({ force: true })
-  })
+  reload.addEventListener('click', reloadFromDisk)
+  keep.addEventListener('click', keepMine)
   conflictEl.replaceChildren(el('span', null, `${place?.name ?? 'The board'}.excalidraw was changed on disk while you had changes not yet saved. Both are kept as they are until you choose.`), reload, keep)
   conflictEl.hidden = false
 }
 
+// Reload from disk: the scene's unsaved edits are dropped.
+async function reloadFromDisk() {
+  try {
+    const { scene, base: from } = await kg.reload()
+    conflict = false
+    conflictEl.hidden = true
+    showFromDisk(scene, from)
+  } catch (err) {
+    setStatus(`The drawing on disk could not be read: ${err.message}`, true)
+  }
+}
+
+// Keep mine: the scene is written over the drawing on disk.
+function keepMine() {
+  conflict = false
+  conflictEl.hidden = true
+  return saveNow({ force: true })
+}
+
 // ---- the side-car changed on disk, or cannot be read ----
 let sidecarEl = null
+// A change to the side-car on disk is held, for the person to settle.
+let sidecarHeld = false
 function showSidecar({ conflict: held, problem } = {}) {
+  sidecarHeld = held === true
   if (!sidecarEl) return
   if (problem) {
     sidecarEl.replaceChildren(el('span', null, problem))
@@ -151,10 +167,24 @@ function showSidecar({ conflict: held, problem } = {}) {
   for (const b of [reload, keep]) b.type = 'button'
   reload.title = 'Take the questions, notes and Review as they are on disk; your unsaved changes to them are discarded'
   keep.title = 'Save your questions, notes and Review over the copy on disk'
-  reload.addEventListener('click', () => kg.settleSidecar('reload').then(showState, (err) => setStatus(err.message, true)))
-  keep.addEventListener('click', () => kg.settleSidecar('keep').then(showState, (err) => setStatus(err.message, true)))
+  reload.addEventListener('click', () => settleSidecar('reload'))
+  keep.addEventListener('click', () => settleSidecar('keep'))
   sidecarEl.replaceChildren(el('span', null, `${place?.name ?? 'The board'}.board.json was changed on disk while you had changes to its questions, notes or Review not yet saved. Both are kept as they are until you choose.`), reload, keep)
   sidecarEl.hidden = false
+}
+
+// The person settles the side-car: a question the copy on disk does not hold
+// (one asked while the change was held) is taken off the drawing with it.
+async function settleSidecar(choice) {
+  const before = (boardState.questions ?? []).map((q) => q.id)
+  try {
+    const s = await kg.settleSidecar(choice)
+    showState(s)
+    const now = new Set((s.questions ?? []).map((q) => q.id))
+    dropQuestions(new Set(before.filter((id) => !now.has(id))))
+  } catch (err) {
+    setStatus(err.message, true)
+  }
 }
 
 // The scene version the person has not changed: set after every change made
@@ -607,6 +637,23 @@ function removeExchange(exchange, { byAgent = false } = {}) {
   return gone.size
 }
 
+// Takes the questions `qids` off the drawing: each one's balloon, arm and
+// answer, and the whole exchange when no question of it is left.
+function dropQuestions(qids) {
+  if (!qids.size) return
+  const left = new Set((boardState.questions ?? []).map((q) => q.exchange))
+  const exchanges = new Set(live().filter((e) => qids.has(tag(e)?.qid)).map((e) => tag(e).exchange))
+  const heads = new Set(live().filter((e) => qids.has(tag(e)?.qid)).map((e) => e.id))
+  const gone = new Set(heads)
+  for (const e of live()) {
+    const g = tag(e)
+    const bound = [g?.of, e.containerId, e.startBinding?.elementId, e.endBinding?.elementId]
+    if ((g?.exchange && exchanges.has(g.exchange) && !left.has(g.exchange)) || bound.some((id) => id && heads.has(id))) gone.add(e.id)
+  }
+  for (const e of live()) if (e.containerId && gone.has(e.containerId)) gone.add(e.id)
+  if (gone.size) replaceScene(elements.map((e) => (gone.has(e.id) ? bump(e, { isDeleted: true }) : e)))
+}
+
 // ---- the agent's notes, pinned to shapes ----
 let notesButton = null
 let notesPanel = null
@@ -773,11 +820,24 @@ export async function mountBoard(container) {
   kg.onStatus((s) => (typeof s === 'string' ? setStatus(s) : setStatus(s?.text ?? '', s?.error === true)))
   kg.onSidecar(showSidecar)
   kg.onRenamePrompt(promptRename)
-  // Before the board is moved, replaced or closed, its pending edits are saved.
-  kg.onFlush(() => saveNow().finally(() => kg.flushed()))
+  // Before the board is moved, replaced or closed, its pending edits are
+  // saved, and held ones settled as the person chose ('keep' or 'reload');
+  // the main process is told whether any are still not written.
+  kg.onFlush(async (msg) => {
+    const how = msg?.settle
+    try {
+      if (how === 'keep' && unsaved()) await keepMine()
+      else if (how === 'reload' && unsaved()) await reloadFromDisk()
+      if (how && sidecarHeld) await settleSidecar(how)
+      await saveNow()
+    } finally {
+      kg.flushed({ held: unsaved() })
+    }
+  })
 
   elements = info.scene?.elements ? restoreElements(info.scene.elements, null) : []
   initialFiles = info.scene?.files ?? {}
+  base = info.base ?? null
   // A drawing made elsewhere is shown in the board's look; it is written in
   // that look only when the person changes the board, so that opening a board
   // writes nothing.

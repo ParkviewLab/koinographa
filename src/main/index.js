@@ -9,9 +9,10 @@ import { app, BrowserWindow, ipcMain, dialog, Menu, shell, session } from 'elect
 import { join, basename } from 'node:path'
 import { VERSION } from './version.js'
 import { openBoard } from './board.js'
-import { pairOf, isDraft, cleanName, drawingFor, readDrawing, nextDraft, listDrafts, occupant, removePair, exists, saveAsTarget, DRAWING, SIDECAR } from './files.js'
+import { pairOf, isDraft, cleanName, drawingFor, readDrawing, nextDraft, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, DRAWING, SIDECAR } from './files.js'
 import { loadSettings, noteRecent } from './settings.js'
 import { createGate } from './gate.js'
+import { settleHeld } from './held.js'
 
 const isMac = process.platform === 'darwin'
 const FILTERS = [{ name: 'Boards (Excalidraw drawings)', extensions: ['excalidraw'] }]
@@ -28,21 +29,63 @@ const describe = () => {
   return { path: p.drawing, name: p.name, dir: p.dir, draft: isDraft(p.drawing) }
 }
 
-// The window's pending edits are saved, then every write asked for is done.
-// Called before the board is moved, replaced, or closed with the window.
+// A message box on the window, or on its own when there is none.
+const box = (options) => (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
+
+// The window's pending edits are saved (held ones settled as `settle` says:
+// 'keep', 'reload', or null), then every write asked for is done. Answers
+// whether the window still holds edits it could not write.
 let flushWaiters = []
-function flush() {
-  if (!board) return Promise.resolve()
-  const settled = () => board?.settled()
-  if (!win || win.isDestroyed()) return settled()
+function flush(settle = null) {
+  if (!board) return Promise.resolve({ drawing: false })
+  const settled = async (r) => (await board?.settled(), r)
+  if (!win || win.isDestroyed()) return settled({ drawing: false })
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, 2000)
-    flushWaiters.push(() => {
+    // A window that does not answer (its page has stopped) holds nothing that
+    // can still be written.
+    const timer = setTimeout(() => resolve({ drawing: false }), 10000)
+    flushWaiters.push((report) => {
       clearTimeout(timer)
-      resolve()
+      resolve({ drawing: report?.held === true })
     })
-    send('board:flush')
+    send('board:flush', { settle })
   }).then(settled)
+}
+
+// What is held back from the board's files after a flush: the window's
+// drawing, and the board's questions, notes and Review.
+async function pending(settle) {
+  const { drawing } = await flush(settle)
+  return { drawing, sidecar: board ? await board.heldSidecar() : false }
+}
+
+async function askHeld(held) {
+  const parts = [held.drawing && 'drawing', held.sidecar && 'questions, notes or Review'].filter(Boolean).join(' and ')
+  const r = await box({
+    type: 'warning',
+    buttons: ['Keep Mine', 'Discard', 'Cancel'],
+    defaultId: 0,
+    cancelId: 2,
+    message: `Changes to ${board.paths.name} are not saved.`,
+    detail: `The board's ${parts} changed on disk while you had changes not yet saved, or your changes could not be written. Keep Mine writes yours over the copy on disk; Discard drops yours and keeps the copy on disk; Cancel leaves both as they are.`,
+  })
+  return ['keep', 'discard', 'cancel'][r.response] ?? 'cancel'
+}
+
+// Before the board is closed, replaced, saved elsewhere, renamed or moved:
+// its pending edits are written, and any held back are settled by the person.
+// Answers whether the action may proceed.
+let settling = null
+function settle() {
+  settling ??= (async () => {
+    if (!board) return true
+    const r = await settleHeld({ pending, ask: askHeld, settleSidecar: (choice) => board.settleSidecar(choice) })
+    if (r.held) await box({ type: 'error', message: `Changes to ${board.paths.name} could not be written.`, detail: 'Nothing else was done; the board is still open, with your changes.' })
+    return r.go
+  })().finally(() => {
+    settling = null
+  })
+  return settling
 }
 
 // The window's title, the represented file on macOS, and the menu.
@@ -59,7 +102,7 @@ async function refresh() {
 // one there.
 async function showBoard(path) {
   if (board) {
-    await flush()
+    if (!(await settle())) return
     board.close()
   }
   gate.next()
@@ -113,8 +156,9 @@ async function strayAllowed(target) {
 // only makes sure every change is written; a new board is saved as.
 async function save() {
   if (isDraft(board.paths.drawing)) return saveAs()
-  await flush()
-  send('board:status', 'Saved.')
+  const held = await pending(null)
+  if (held.drawing || held.sidecar) send('board:status', { text: 'Not saved: the board changed on disk while you had changes, or they could not be written. Choose Reload from disk or Keep mine.', error: true })
+  else send('board:status', 'Saved.')
 }
 
 // Save As: the board written as a new pair, which the window then shows. A
@@ -130,13 +174,13 @@ async function saveAs() {
   })
   if (r.canceled || !r.filePath) return
   const { target, appended } = saveAsTarget(r.filePath)
-  if (target === p.drawing) return draft ? undefined : save()
+  if (target === p.drawing || (await sameFile(target, p.drawing))) return draft ? undefined : save()
   const there = await occupant(target)
   // A board there under the name chosen: the save dialog asked already whether
   // to replace it; under the name with the extension added, it did not.
   if (there === 'board' && appended && !(await boardReplaceAllowed(target))) return
   if (there === 'stray' && !(await strayAllowed(target))) return
-  await flush()
+  if (!(await settle())) return
   const { warning } = await board.saveAs(target)
   // A draft's side-car that could not be read was carried to the new place.
   if (draft) {
@@ -171,7 +215,7 @@ async function relocate(target) {
     return { error: message }
   }
   if (there === 'stray' && !(await strayAllowed(to.drawing))) return { error: null }
-  await flush()
+  if (!(await settle())) return { error: null }
   let warning
   try {
     ;({ warning } = await board.moveTo(to.drawing, { replaceStray: there === 'stray' }))
@@ -254,7 +298,7 @@ async function buildMenu() {
   )
 }
 
-// Quitting saves the window's pending edits first.
+// Quitting saves the window's pending edits first, and settles held ones.
 let quitting = false
 
 function createWindow() {
@@ -266,15 +310,19 @@ function createWindow() {
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true },
   })
   win = w
-  // The window's pending edits are saved before it closes.
+  // The window's pending edits are saved before it closes; held ones are
+  // settled by the person, who may cancel the closing.
   let closing = false
   w.on('close', (e) => {
     if (closing || quitting) return
     e.preventDefault()
-    flush().finally(() => {
-      closing = true
-      if (!w.isDestroyed()) w.close()
-    })
+    settle()
+      .catch(() => true)
+      .then((go) => {
+        if (!go) return
+        closing = true
+        if (!w.isDestroyed()) w.close()
+      })
   })
   // The title names the board, not the page.
   w.on('page-title-updated', (e) => e.preventDefault())
@@ -324,9 +372,9 @@ function registerIpc() {
   ipcMain.handle('board:picture', (e, token, qid, bytes) => (current(e, token) ? board.picture(qid, bytes) : null))
   ipcMain.handle('board:ready', (e, token) => (current(e, token) ? board.ready() : null))
   ipcMain.handle('board:rename', (e, token, name) => (current(e, token) ? command(() => rename(name)) : stale()))
-  ipcMain.handle('board:flushed', (e) => {
+  ipcMain.handle('board:flushed', (e, report) => {
     if (!own(e)) return
-    for (const done of flushWaiters.splice(0)) done()
+    for (const done of flushWaiters.splice(0)) done(report)
   })
 }
 // At start: the board open last, if it is still there, else a new one.
@@ -355,9 +403,10 @@ app.on('second-instance', () => {
 app.on('before-quit', (e) => {
   if (quitting || !first) return
   e.preventDefault()
-  flush()
-    .catch(() => {})
-    .finally(() => {
+  settle()
+    .catch(() => true)
+    .then((go) => {
+      if (!go) return
       quitting = true
       app.quit()
     })

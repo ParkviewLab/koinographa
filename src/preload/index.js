@@ -25,7 +25,8 @@ contextBridge.exposeInMainWorld('koinographa', {
     setState: (next) => write('board:set-state', next),
     settleSidecar: (choice) => write('board:settle-sidecar', choice),
     rename: (name) => write('board:rename', name),
-    flushed: () => ipcRenderer.invoke('board:flushed'),
+    // After a flush: whether the window still holds edits it could not write.
+    flushed: (report) => ipcRenderer.invoke('board:flushed', report),
     onExternal: on('board:external'),
     onState: on('board:state'),
     onSidecar: on('board:sidecar'),

@@ -10,11 +10,11 @@
 // opens. The window edits the board; this module saves it atomically, keeps
 // the derived files current, and passes on outside edits to the drawing.
 
-import { mkdir, readFile, rm, access, copyFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, access } from 'node:fs/promises'
 import { watch } from 'node:fs'
 import { join, basename } from 'node:path'
 import { createHash } from 'node:crypto'
-import { pairOf, derivedDir, readDrawing, readSidecar, sidecarText, writeAtomic, movePair, exists, removeLeftovers } from './files.js'
+import { pairOf, derivedDir, readDrawing, readSidecar, sidecarText, writeAtomic, movePair, exists, sameFile, removeLeftovers } from './files.js'
 
 // The board's ground, the editor's background colour.
 export const GROUND = '#0b1226'
@@ -44,42 +44,31 @@ const STATE_KEYS = new Set(['type', 'version', ...Object.keys(NO_STATE)])
 // The side-car's keys this version does not know, kept when it is written.
 export const extraKeys = (raw) => Object.fromEntries(Object.entries(raw ?? {}).filter(([k]) => !STATE_KEYS.has(k)))
 // Nothing read is shortened or dropped, since the side-car is written back
-// whole; entries without the ids they are known by are left out of the
-// board's state, and kept aside (unreadEntries) to be written back unchanged.
-const str = (v) => (typeof v === 'string' ? v : null)
+// whole. An entry is read only when every field this version knows holds what
+// it writes there; the fields it does not know are kept as they are. An entry
+// it cannot read is left out of the board's state and kept aside
+// (unreadEntries), to be written back unchanged.
+const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+const optText = (v) => v == null || typeof v === 'string'
+const readable = (x, ids, texts, statuses) => isObject(x) && ids.every((k) => typeof x[k] === 'string') && texts.every((k) => optText(x[k])) && (x.status === undefined || statuses.includes(x.status))
+// draft: asked but not yet sent (the person sends with Review); open: sent;
+// answered: the agent has answered it.
+const QUESTION_STATUS = ['draft', 'open', 'answered']
+const NOTE_STATUS = ['open', 'confirmed', 'corrected', 'dismissed']
 // A question the person asked on the board: its text, the exchange it belongs
-// to, what its arm points at, and the agent's answer once given.
+// to, what its arm points at, and the agent's answer once given. A picture's
+// path (garnet-scoping's `picture`) belongs to one machine and is not kept.
 function cleanQuestion(q) {
-  if (!q || typeof q.id !== 'string' || typeof q.exchange !== 'string') return null
-  // draft: asked but not yet sent (the person sends with Review); open: sent;
-  // answered: the agent has answered it.
-  const status = ['draft', 'open', 'answered'].includes(q.status) ? q.status : 'open'
-  return {
-    id: q.id,
-    exchange: q.exchange,
-    text: str(q.text) ?? '',
-    about: str(q.about),
-    follows: str(q.follows),
-    at: str(q.at),
-    status,
-    answer: status === 'answered' ? str(q.answer) : null,
-    answeredAt: status === 'answered' ? str(q.answeredAt) : null,
-  }
+  if (!readable(q, ['id', 'exchange'], ['text', 'about', 'follows', 'at', 'answer', 'answeredAt'], QUESTION_STATUS)) return null
+  const rest = { ...q }
+  delete rest.picture
+  return { ...rest, text: q.text ?? '', about: q.about ?? null, follows: q.follows ?? null, at: q.at ?? null, status: q.status ?? 'open', answer: q.answer ?? null, answeredAt: q.answeredAt ?? null }
 }
 // A note the agent pinned to a shape: the shape's id, its one line, and the
 // person's answer (confirmed, corrected with a line, or dismissed).
 function cleanNote(n) {
-  if (!n || typeof n.id !== 'string' || typeof n.shape !== 'string') return null
-  const status = ['open', 'confirmed', 'corrected', 'dismissed'].includes(n.status) ? n.status : 'open'
-  return {
-    id: n.id,
-    shape: n.shape,
-    text: str(n.text) ?? '',
-    at: str(n.at),
-    status,
-    reply: status === 'corrected' ? str(n.reply) : null,
-    answeredAt: status === 'open' ? null : str(n.answeredAt),
-  }
+  if (!readable(n, ['id', 'shape'], ['text', 'at', 'reply', 'answeredAt'], NOTE_STATUS)) return null
+  return { ...n, text: n.text ?? '', at: n.at ?? null, status: n.status ?? 'open', reply: n.reply ?? null, answeredAt: n.answeredAt ?? null }
 }
 // The agent's way of naming what a note is pinned to: "shape:<id>".
 export function noteTarget(on) {
@@ -299,11 +288,12 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
     lastFiles = data?.files && typeof data.files === 'object' ? data.files : {}
     lastElements = data?.elements ?? []
   }
+  const problemText = (problem) => `${basename(p.sidecar)} could not be read (${problem}); it is left as it is, and the questions, notes and Review are not saved until it is repaired or removed.`
   // The side-car as read from disk becomes the board's.
   function takeSidecar(sc) {
     sidecarSeen = sc.text
     sidecarConflict = false
-    sidecarProblem = sc.problem ? `${basename(p.sidecar)} could not be read (${sc.problem}); it is left as it is, and the questions, notes and Review are not saved until it is repaired or removed.` : null
+    sidecarProblem = sc.problem ? problemText(sc.problem) : null
     state = cleanState(sc.raw)
     sidecarExtra = extraKeys(sc.raw)
     sidecarUnread = unreadEntries(sc.raw)
@@ -326,21 +316,23 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
       } else takeDrawing(null, null)
       takeSidecar(await readSidecar(p.sidecar))
       await rebuild()
-      return { scene, state, problem: sidecarProblem }
+      return { scene, state, problem: sidecarProblem, base: diskHash }
     })
   }
 
   // The drawing read again from disk, for the window to show in place of its
   // own: after a change on disk, or when the person chooses the copy on disk.
+  // `base` is the hash of what was read: the window sends it back with each
+  // save once it shows this drawing, and keeps its own until then.
   function reload() {
     return run(async () => {
       const text = await readText(p.drawing)
-      if (text == null) return { scene: null }
+      if (text == null) return { scene: null, base: null }
       const { data } = await readDrawing(p.drawing)
       takeDrawing(text, data)
       await writeImages(lastFiles)
       await writeRendition()
-      return { scene: { elements: lastElements, files: lastFiles } }
+      return { scene: { elements: lastElements, files: lastFiles }, base: diskHash }
     })
   }
 
@@ -385,13 +377,24 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
   }
 
   // The person settles a side-car changed on disk: 'reload' takes the copy on
-  // disk, 'keep' writes theirs over it.
+  // disk, 'keep' writes the board's state over it. What the copy on disk holds
+  // that this version does not read (unknown keys, entries it cannot read) is
+  // the newer, and is kept; a copy on disk that cannot be read is not written
+  // over.
   function settleSidecar(choice) {
     return run(async () => {
-      if (choice === 'keep') {
+      const sc = await readSidecar(p.sidecar)
+      if (choice !== 'keep') takeSidecar(sc)
+      else if (sc.problem) {
+        // Kept in memory, as for a side-car that could not be read at open.
+        sidecarConflict = false
+        sidecarProblem = problemText(sc.problem)
+      } else {
+        sidecarExtra = extraKeys(sc.raw)
+        sidecarUnread = unreadEntries(sc.raw)
         sidecarConflict = false
         await writeSidecar({ force: true })
-      } else takeSidecar(await readSidecar(p.sidecar))
+      }
       await writeRendition()
       onState?.(state)
       sidecarNotice()
@@ -399,12 +402,18 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
     })
   }
 
+  // `scene.base` is the hash of the drawing the window's scene was made from
+  // (null for a drawing never written); a save from another base than the
+  // drawing on disk is refused. A drawing removed from disk is written again.
   function save(scene, { force = false } = {}) {
     return run(async () => {
       const disk = await readText(p.drawing)
-      if (!force && disk != null && hashOf(disk) !== diskHash) {
-        reported = hashOf(disk)
-        onExternal?.()
+      const base = scene && 'base' in scene ? (scene.base ?? null) : diskHash
+      if (!force && disk != null && hashOf(disk) !== base) {
+        if (hashOf(disk) !== diskHash && hashOf(disk) !== reported) {
+          reported = hashOf(disk)
+          onExternal?.()
+        }
         return { conflict: true }
       }
       const elements = scene?.elements ?? []
@@ -420,7 +429,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
       if (sidecarSeen == null) await writeSidecar()
       await writeImages(lastFiles)
       await writeRendition()
-      return { saved: true }
+      return { saved: true, base: diskHash }
     })
   }
 
@@ -440,19 +449,22 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
   }
 
   // Writes the board as a new pair at `target`. A side-car that cannot be read
-  // is carried as it is, never replaced.
+  // is carried as it is, never replaced. If the side-car cannot be written,
+  // the drawing written is taken back (the board replaced there, if any, is
+  // put back as it was), so that no drawing is left without its side-car.
   async function writePair(target) {
     const b = pairOf(target)
+    if ((await sameFile(b.drawing, p.drawing)) || (await sameFile(b.sidecar, p.sidecar))) throw new Error(`${b.drawing} is this board's own file.`)
     const text = lastText ?? drawingText()
     await mkdir(b.dir, { recursive: true })
+    const replaced = await readFile(b.drawing).catch(() => null)
     await writeAtomic(b.drawing, text)
     let side = null
     try {
-      if (sidecarProblem && (await exists(p.sidecar))) await copyFile(p.sidecar, b.sidecar)
+      if (sidecarProblem && (await exists(p.sidecar))) await writeAtomic(b.sidecar, await readFile(p.sidecar))
       else await writeAtomic(b.sidecar, (side = sidecarOut()))
     } catch (err) {
-      // Never half a pair: a drawing alone would open with an empty side-car.
-      await rm(b.drawing, { force: true }).catch(() => {})
+      await (replaced ? writeAtomic(b.drawing, replaced) : rm(b.drawing, { force: true })).catch(() => {})
       throw err
     }
     if (side != null) {
@@ -556,6 +568,9 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
     moveTo,
     picture,
     state: () => run(() => state),
+    // A change to the questions, notes or Review not written, because the
+    // side-car changed on disk and the person has not yet settled it.
+    heldSidecar: () => run(() => sidecarConflict),
     // Settles once every write asked for so far is done.
     settled: () => run(() => {}),
     // Looks for changes on disk now, as the watcher does when a file changes.

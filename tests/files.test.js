@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtemp, rm, readFile, writeFile, readdir, mkdir, symlink } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile, readdir, mkdir, symlink, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pairOf, drawingFor, isStraySidecar, movePair, moveFile, occupant, derivedDir, nextDraft, listDrafts, isDraft, cleanName, readSidecar, removePair, draftsDir, saveAsTarget, writeAtomic, removeLeftovers, sidecarText, exists } from '../src/main/files.js'
@@ -87,11 +87,18 @@ describe('a board’s two files', () => {
   it('are written through a hidden temporary file, and one left behind is removed when the board opens', async () => {
     await writeAtomic(join(folder, 'Plan.excalidraw'), '{}')
     expect(await ls(folder)).toEqual(['Plan.excalidraw'])
-    await writeFile(join(folder, '.Plan.excalidraw.123.tmp'), 'half')
-    await writeFile(join(folder, '.Plan.board.json.456.tmp'), 'half')
+    const dead = 2147483646
+    // Left by this process, by a process that has ended, and long ago by one still running: removed.
+    await writeFile(join(folder, `.Plan.excalidraw.${process.pid}.tmp`), 'half')
+    await writeFile(join(folder, `.Plan.board.json.${dead}.tmp`), 'half')
+    await writeFile(join(folder, `.Plan.board.json.${process.ppid}.tmp`), 'old')
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
+    await utimes(join(folder, `.Plan.board.json.${process.ppid}.tmp`), hourAgo, hourAgo)
+    // Being written now by another process that is running (the board tools' server, in phase 3): kept.
+    await writeFile(join(folder, `.Plan.excalidraw.${process.ppid}.tmp`), 'in the making')
     await writeFile(join(folder, '.Other.excalidraw.1.tmp'), 'not this board’s')
     await removeLeftovers(join(folder, 'Plan.excalidraw'))
-    expect(await ls(folder)).toEqual(['.Other.excalidraw.1.tmp', 'Plan.excalidraw'])
+    expect(await ls(folder)).toEqual(['.Other.excalidraw.1.tmp', `.Plan.excalidraw.${process.ppid}.tmp`, 'Plan.excalidraw'].sort())
   })
 })
 
@@ -156,6 +163,33 @@ describe('save as, by name', () => {
     expect(await readFile(pairOf(draft).sidecar, 'utf8')).toBe('{ broken')
     await b.setState({ review: true })
     expect(await readFile(join(folder, 'Kept.board.json'), 'utf8')).toBe('{ broken')
+    b.close()
+  })
+
+  it('never writes a board over its own files reached by another path', async () => {
+    const b = await makeBoard('Own')
+    const before = await readFile(join(folder, 'Own.excalidraw'), 'utf8')
+    await symlink(folder, join(dir, 'link'))
+    await expect(b.saveAs(join(dir, 'link', 'Own.excalidraw'))).rejects.toThrow(/own file/)
+    expect(await readFile(join(folder, 'Own.excalidraw'), 'utf8')).toBe(before)
+    expect(await exists(join(folder, 'Own.board.json'))).toBe(true)
+    b.close()
+  })
+
+  it('puts back a board it was replacing when the side-car cannot be written', async () => {
+    const old = await makeBoard('Old')
+    old.close()
+    const oldDrawing = await readFile(join(folder, 'Old.excalidraw'), 'utf8')
+    const oldSidecar = await readFile(join(folder, 'Old.board.json'), 'utf8')
+    // A board whose side-car cannot be read (a folder in its place) is carried as it is; reading it fails.
+    const draft = join(dir, 'other', 'New.excalidraw')
+    await mkdir(join(dir, 'other', 'New.board.json'), { recursive: true })
+    await writeFile(draft, drawingText({ elements: rect('a', 'New') }))
+    const b = openBoard(draft)
+    expect((await b.load()).problem).toMatch(/could not be read/)
+    await expect(b.saveAs(join(folder, 'Old.excalidraw'))).rejects.toThrow()
+    expect(await readFile(join(folder, 'Old.excalidraw'), 'utf8')).toBe(oldDrawing)
+    expect(await readFile(join(folder, 'Old.board.json'), 'utf8')).toBe(oldSidecar)
     b.close()
   })
 

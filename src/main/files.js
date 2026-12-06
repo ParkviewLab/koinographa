@@ -51,9 +51,9 @@ export async function exists(path) {
   )
 }
 
-// Two paths name the same file (a change of case only, on a file system that
-// ignores case).
-async function sameFile(a, b) {
+// Two paths name the same file (a change of case on a file system that ignores
+// case, or a path through a link).
+export async function sameFile(a, b) {
   try {
     const [x, y] = await Promise.all([stat(a), stat(b)])
     return x.dev === y.dev && x.ino === y.ino
@@ -97,12 +97,34 @@ export async function writeAtomic(path, data) {
   }
 }
 
-// Removes the temporary files a write of this board's files left behind (a
-// crash in the instant between writing and renaming).
-export async function removeLeftovers(path) {
+// A temporary file is left over when the process that wrote it is this one or
+// has ended, or when it is older than any write takes. Another process (the
+// board tools' server of phase 3) may be writing the board's files at the
+// same moment, and its temporary file is not touched.
+export const LEFTOVER_AGE_MS = 10 * 60 * 1000
+function running(pid) {
+  if (pid === process.pid) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return err.code === 'EPERM'
+  }
+}
+
+// Removes the temporary files that writes of this board's files left behind
+// (a crash in the instant between writing and renaming).
+export async function removeLeftovers(path, { now = Date.now() } = {}) {
   const { drawing, sidecar, dir } = pairOf(path)
-  const mine = new RegExp(`^\\.(${[basename(drawing), basename(sidecar)].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\.\\d+\\.tmp$`)
-  for (const n of await readdir(dir).catch(() => [])) if (mine.test(n)) await unlink(join(dir, n)).catch(() => {})
+  const mine = new RegExp(`^\\.(?:${[basename(drawing), basename(sidecar)].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\.(\\d+)\\.tmp$`)
+  for (const n of await readdir(dir).catch(() => [])) {
+    const m = mine.exec(n)
+    if (!m) continue
+    const file = join(dir, n)
+    const age = await stat(file).then((s) => now - s.mtimeMs, () => null)
+    if (age == null) continue
+    if (!running(Number(m[1])) || age > LEFTOVER_AGE_MS) await unlink(file).catch(() => {})
+  }
 }
 
 // Reads a drawing; throws, with the reason, if it is not an Excalidraw file.
@@ -139,7 +161,18 @@ export async function readSidecar(path) {
   }
   if (raw.type !== undefined && raw.type !== SIDECAR_TYPE) return { raw: null, problem: `its type is "${raw.type}", not "${SIDECAR_TYPE}"`, present: true, text }
   if (typeof raw.version === 'number' && raw.version > SIDECAR_VERSION) return { raw: null, problem: `it is version ${raw.version}, written by a later Koinographa than this one (version ${SIDECAR_VERSION})`, present: true, text }
+  const wrong = shapeProblem(raw)
+  if (wrong) return { raw: null, problem: wrong, present: true, text }
   return { raw, problem: null, present: true, text }
+}
+
+// A side-car whose own keys hold values of another kind than this version
+// writes is not read, so that what they hold is never written over.
+function shapeProblem(raw) {
+  for (const k of ['editing', 'review']) if (raw[k] !== undefined && typeof raw[k] !== 'boolean') return `its "${k}" is not true or false`
+  if (raw.reviewAt != null && typeof raw.reviewAt !== 'string') return 'its "reviewAt" is not a time'
+  for (const k of ['questions', 'notes']) if (raw[k] !== undefined && !Array.isArray(raw[k])) return `its "${k}" is not a list`
+  return null
 }
 
 // The folder of a board's derived files: named for the board, and made unique

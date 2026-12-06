@@ -276,20 +276,37 @@ describe('a board on disk', () => {
     const drawing = join(folder, 'Conflict.excalidraw')
     let told = 0
     const b = openBoard(drawing, { onExternal: () => told++ })
-    await b.load()
-    await b.save({ elements: shape('a', 'rectangle', 'Mine') })
+    const { base: none } = await b.load()
+    expect(none).toBeNull()
+    const first = await b.save({ elements: shape('a', 'rectangle', 'Mine'), base: none })
+    expect(first).toMatchObject({ saved: true, base: expect.any(String) })
     const theirs = drawingText({ elements: shape('b', 'ellipse', 'Theirs') })
     await writeFile(drawing, theirs)
-    expect(await b.save({ elements: shape('a', 'rectangle', 'Mine, edited') })).toEqual({ conflict: true })
+    expect(await b.save({ elements: shape('a', 'rectangle', 'Mine, edited'), base: first.base })).toEqual({ conflict: true })
     expect(told).toBe(1)
     expect(await readFile(drawing, 'utf8')).toBe(theirs)
     // Keep mine: saved over the copy on disk.
-    expect(await b.save({ elements: shape('a', 'rectangle', 'Mine, edited') }, { force: true })).toEqual({ saved: true })
+    expect(await b.save({ elements: shape('a', 'rectangle', 'Mine, edited'), base: first.base }, { force: true })).toMatchObject({ saved: true })
     expect(await readFile(drawing, 'utf8')).toContain('Mine, edited')
-    // Reload from disk instead, after another change: the copy on disk is taken, and saving goes on.
+    // Reload from disk instead, after another change: the copy on disk is taken, and saving goes on from it.
     await writeFile(drawing, theirs)
+    const { base } = await b.reload()
+    expect(await b.save({ elements: shape('b', 'ellipse', 'Theirs, edited'), base })).toMatchObject({ saved: true })
+    b.close()
+  })
+
+  it('refuses a save made from the drawing the window held, while a reload was being read', async () => {
+    const drawing = join(folder, 'InFlight.excalidraw')
+    const b = openBoard(drawing)
+    await b.load()
+    const { base: mine } = await b.save({ elements: shape('a', 'rectangle', 'Mine'), base: null })
+    const theirs = drawingText({ elements: shape('b', 'ellipse', 'Theirs') })
+    await writeFile(drawing, theirs)
+    // The main process reads the copy on disk for the window, which has not yet shown it.
     await b.reload()
-    expect(await b.save({ elements: shape('b', 'ellipse', 'Theirs, edited') })).toEqual({ saved: true })
+    // An edit the window saves meanwhile still comes from its own base: refused, and the copy on disk kept.
+    expect(await b.save({ elements: shape('a', 'rectangle', 'Mine, edited'), base: mine })).toEqual({ conflict: true })
+    expect(await readFile(drawing, 'utf8')).toBe(theirs)
     b.close()
   })
 
@@ -367,6 +384,64 @@ describe('a board on disk', () => {
     const written = JSON.parse(await readFile(join(folder, 'Entries.board.json'), 'utf8'))
     expect(written.questions).toEqual([expect.objectContaining({ id: 'q1' }), ...odd.questions])
     expect(written.notes).toEqual(odd.notes)
+    b.close()
+  })
+
+  it('reports a change held back from the side-car until the person settles it', async () => {
+    const drawing = join(folder, 'Report.excalidraw')
+    const b = openBoard(drawing)
+    await b.load()
+    await b.save({ elements: shape('a', 'rectangle', 'One') })
+    expect(await b.heldSidecar()).toBe(false)
+    await writeFile(b.paths.sidecar, JSON.stringify({ type: 'koinographa-board', version: 1, review: false }))
+    await b.setState({ questions: [{ id: 'q1', exchange: 'x1', text: 'Asked while held', status: 'draft' }] })
+    expect(await b.heldSidecar()).toBe(true)
+    // Discarded: the copy on disk is taken, and nothing is held.
+    expect((await b.settleSidecar('reload')).questions).toEqual([])
+    expect(await b.heldSidecar()).toBe(false)
+    b.close()
+  })
+
+  it('keeps the fields and entries it does not know, and reports lists that are not lists', async () => {
+    const drawing = join(folder, 'Round.excalidraw')
+    await writeFile(drawing, drawingText({ elements: shape('a', 'rectangle', 'One') }))
+    const odd = { id: 'q2', exchange: 'x2', text: 'Parked', status: 'parked' }
+    const known = { id: 'q1', exchange: 'x1', text: 'Why?', status: 'open', weight: 3, by: { agent: 'a1' } }
+    const note = { id: 'n1', shape: 'a', text: 'Assumed', status: 'open', colour: 'red' }
+    await writeFile(join(folder, 'Round.board.json'), JSON.stringify({ type: 'koinographa-board', version: 1, questions: [known, odd], notes: [note] }))
+    const b = openBoard(drawing)
+    const { state } = await b.load()
+    // An unknown status makes the entry unreadable: left out, and never rewritten as open.
+    expect(state.questions.map((q) => q.id)).toEqual(['q1'])
+    expect(state.questions[0]).toMatchObject({ weight: 3, by: { agent: 'a1' } })
+    await b.setState({ review: true })
+    const written = JSON.parse(await readFile(join(folder, 'Round.board.json'), 'utf8'))
+    expect(written.questions).toEqual([expect.objectContaining(known), odd])
+    expect(written.notes).toEqual([expect.objectContaining(note)])
+    b.close()
+    // A "questions" that is not a list is reported, and the side-car never written over.
+    const bad = JSON.stringify({ type: 'koinographa-board', version: 1, questions: { q1: 'Why?' } })
+    await writeFile(join(folder, 'Round.board.json'), bad)
+    const again = openBoard(drawing)
+    expect((await again.load()).problem).toMatch(/"questions" is not a list/)
+    await again.setState({ review: true })
+    expect(await readFile(join(folder, 'Round.board.json'), 'utf8')).toBe(bad)
+    again.close()
+  })
+
+  it('keeps the newer copy’s unknown keys and unread entries when the person keeps their own', async () => {
+    const drawing = join(folder, 'Newer.excalidraw')
+    await writeFile(drawing, drawingText({ elements: shape('a', 'rectangle', 'One') }))
+    await writeFile(join(folder, 'Newer.board.json'), JSON.stringify({ type: 'koinographa-board', version: 1, threads: 'old', questions: [{ text: 'old, no id' }] }))
+    const b = openBoard(drawing)
+    await b.load()
+    const newer = { type: 'koinographa-board', version: 1, threads: 'new', questions: [{ text: 'new, no id' }] }
+    await writeFile(join(folder, 'Newer.board.json'), JSON.stringify(newer))
+    await b.setState({ review: true })
+    expect(await b.heldSidecar()).toBe(true)
+    await b.settleSidecar('keep')
+    const written = JSON.parse(await readFile(join(folder, 'Newer.board.json'), 'utf8'))
+    expect(written).toMatchObject({ review: true, threads: 'new', questions: [{ text: 'new, no id' }] })
     b.close()
   })
 
