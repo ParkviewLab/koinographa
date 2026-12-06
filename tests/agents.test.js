@@ -14,7 +14,7 @@ import { drawingText, openBoard } from '../src/main/board.js'
 import { loadSettings, updateSettings, noteRecent, settingsFile } from '../src/main/settings.js'
 import { attach, detach, attachmentsOf, moveAttachments, boardsOf, findBoardByName, projectBoards, addFolder, newSessionBoard, forgetFound } from '../src/main/attachments.js'
 import { registerSession, readSession, runningSessions, sessionOfProcess, projectName, nameFromRemote } from '../src/main/sessions.js'
-import { writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, clearAppMarkerSync, appState } from '../src/main/requests.js'
+import { writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, clearAppMarkerSync, appState, takeShowAsks } from '../src/main/requests.js'
 import { applyAnswer, answerOnDisk, readBoard, carryOutRequests } from '../src/main/agentside.js'
 import { createTools } from '../src/plugin/tools.js'
 import { createWindowAsk } from '../src/main/windowask.js'
@@ -378,12 +378,51 @@ describe('the board tools', () => {
     const out = await t.call('board_change', { add: [{ kind: 'rectangle', text: 'Start' }] })
     expect(out).toMatch(/Made a new board for this session, proj session/)
     expect(out).toMatch(/Queued: Koinographa is not running/)
+    expect(out).toMatch(/Koinographa shows it when it next runs/)
     const [b] = await boardsOf({ session: 's1' })
     expect(isDraft(b.board)).toBe(true)
+    // The new board is asked to be shown, once.
+    expect(await takeShowAsks()).toEqual([b.board])
+    expect(await takeShowAsks()).toEqual([])
+    // A later change to it asks for nothing to be shown.
+    await t.call('board_change', { add: [{ kind: 'text', text: 'Later' }] })
+    expect(await takeShowAsks()).toEqual([])
     expect((await pendingRequests(b.board))[0].request.add).toEqual([{ kind: 'rectangle', text: 'Start' }])
-    expect(await t.call('board_read', {})).toMatch(/1 change from agents waits for Koinographa to open this board/)
+    expect(await t.call('board_read', {})).toMatch(/2 changes from agents wait for Koinographa to open this board/)
     // A client with no session makes no board.
     expect(await tools({ session: null, project: null, cwd: null }).call('board_change', { add: [{ kind: 'text', text: 'x' }] })).toMatch(/attached to this client/)
+  })
+
+  it('make the first change at once when Koinographa shows the new board in time', async () => {
+    await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
+    // Koinographa runs, showing another board.
+    await writeAppMarker(await makeBoard('Other'))
+    // Stands in for the app: shows the board asked for, then answers its request.
+    let stop = false
+    const app = (async () => {
+      while (!stop) {
+        const [asked] = await takeShowAsks()
+        if (asked) {
+          await writeAppMarker(asked)
+          for (;;) {
+            const [r] = await pendingRequests(asked)
+            if (r) {
+              await finishRequest(asked, r.id, { added: 1 })
+              return
+            }
+            await new Promise((res) => setTimeout(res, 20))
+          }
+        }
+        await new Promise((res) => setTimeout(res, 20))
+      }
+    })()
+    const out = await tools().call('board_change', { add: [{ kind: 'rectangle', text: 'Now' }] })
+    stop = true
+    await app
+    await clearAppMarker()
+    expect(out).toMatch(/Koinographa now shows it/)
+    expect(out).toMatch(/added 1/)
+    expect(out).not.toMatch(/Queued/)
   })
 
   it("check images' paths before sending", async () => {

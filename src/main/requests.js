@@ -154,6 +154,32 @@ export async function moveRequests(from, to) {
 
 // The app records the board it shows (or none); the server asks whether the
 // app is running and showing a given board.
+// A board an agent has just made for its session is shown at once (decision
+// 20): the board tools' server leaves a file naming it in
+// `~/.koinographa/show/`, and the app, running or next started, takes each
+// such file once and shows the newest board named. Only the board's making
+// asks for it, so the window moves on its own only then.
+export const showDir = () => join(home(), 'show')
+export async function askToShow(drawing) {
+  await mkdir(showDir(), { recursive: true })
+  await writeAtomic(join(showDir(), `${newRequestId()}.json`), JSON.stringify({ board: resolve(drawing) }) + '\n')
+}
+// The boards asked for, oldest first; each file is removed as it is read.
+export async function takeShowAsks() {
+  const dir = showDir()
+  const names = (await readdir(dir).catch(() => [])).filter((n) => n.endsWith('.json') && !n.startsWith('.')).sort()
+  const out = []
+  for (const n of names) {
+    const file = join(dir, n)
+    try {
+      const { board } = JSON.parse(await readFile(file, 'utf8'))
+      if (typeof board === 'string' && board) out.push(board)
+    } catch {}
+    await unlink(file).catch(() => {})
+  }
+  return out
+}
+
 export async function writeAppMarker(board) {
   await mkdir(home(), { recursive: true })
   await writeAtomic(appFile(), JSON.stringify({ pid: process.pid, board: board ? resolve(board) : null }) + '\n')

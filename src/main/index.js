@@ -17,7 +17,7 @@ import { createGate } from './gate.js'
 import { settleHeld } from './held.js'
 import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder, newSessionBoard } from './attachments.js'
 import { runningSessions, sessionsDir, sessionLabel } from './sessions.js'
-import { moveRequests, requestsDir, writeAppMarker, clearAppMarkerSync } from './requests.js'
+import { moveRequests, requestsDir, writeAppMarker, clearAppMarkerSync, showDir, takeShowAsks } from './requests.js'
 import { carryOutRequests } from './agentside.js'
 import { createWindowAsk } from './windowask.js'
 
@@ -332,6 +332,34 @@ function takeRequests() {
   return taking
 }
 
+// A board an agent has just made for its session is shown (decision 20). Of
+// several asked for together, the newest is shown; a board no longer there is
+// passed over. Answers whether one was shown.
+let showing = null
+function showAsked() {
+  if (showing) return showing
+  showing = command(async () => {
+    const asked = await takeShowAsks()
+    for (const p of asked.reverse()) {
+      if (!(await exists(p))) continue
+      if (board?.paths.drawing !== p) await openFile(p)
+      return true
+    }
+    return false
+  }).finally(() => {
+    showing = null
+  })
+  return showing
+}
+
+async function watchShowAsks() {
+  try {
+    await mkdir(showDir(), { recursive: true })
+    const w = watch(showDir(), () => showAsked().catch(() => {}))
+    w.on('error', () => {})
+  } catch {}
+}
+
 // ---- attachments, in the Board menu ----
 
 async function toggleSession(id) {
@@ -594,6 +622,8 @@ function registerIpc() {
 }
 // At start: the board open last, if it is still there, else a new one.
 async function launch() {
+  const asked = (await takeShowAsks()).reverse()
+  for (const p of asked) if (await exists(p)) return showBoard(p)
   const { recent } = await loadSettings()
   for (const p of recent) {
     try {
@@ -635,7 +665,11 @@ app.whenReady().then(() => {
   watchHome()
   // File events can be missed, so waiting requests are also looked for every
   // two seconds.
-  setInterval(() => takeRequests(), 2000)
+  setInterval(() => {
+    takeRequests()
+    showAsked().catch(() => {})
+  }, 2000)
+  watchShowAsks()
   app.on('activate', () => {
     if (!win) command(async () => (board ? (createWindow(), refresh()) : launch()))
   })

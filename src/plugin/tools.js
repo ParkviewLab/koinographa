@@ -18,7 +18,7 @@ import { stat } from 'node:fs/promises'
 import { pairOf, drawingFor, exists, SIDECAR } from '../main/files.js'
 import { boardsOf, projectBoards, newSessionBoard } from '../main/attachments.js'
 import { readBoard, answerOnDisk } from '../main/agentside.js'
-import { writeRequest, waitOutcome, appState, pendingRequests, MAX_IMAGE_BYTES } from '../main/requests.js'
+import { writeRequest, waitOutcome, appState, pendingRequests, askToShow, MAX_IMAGE_BYTES } from '../main/requests.js'
 
 const BOARD = {
   type: 'string',
@@ -131,6 +131,18 @@ export function createTools({ context, waitMs = 4000 }) {
 
   // Sends a request to the app and waits for its outcome when the app shows
   // the board; otherwise leaves it waiting.
+  // After a new session board is asked to be shown, waits up to three seconds
+  // for Koinographa to show it, so that the first change is made at once.
+  async function waitShown(board) {
+    for (let i = 0; i < 30; i++) {
+      const app = await appState()
+      if (!app.running) return false
+      if (app.board === resolve(board)) return true
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    return false
+  }
+
   async function send(board, request) {
     const app = await appState()
     const id = await writeRequest(board, request)
@@ -180,7 +192,9 @@ export function createTools({ context, waitMs = 4000 }) {
       if (!ctx.session) return noBoard(ctx)
       const board = await newSessionBoard({ session: ctx.session, project: ctx.project })
       t = { board }
-      made = `Made a new board for this session, ${pairOf(board).name}: a draft in Koinographa's folder (${board}), listed under Open Recent > Drafts in Koinographa, until the person saves it elsewhere.\n`
+      await askToShow(board)
+      const shown = await waitShown(board)
+      made = `Made a new board for this session, ${pairOf(board).name}: a draft in Koinographa's folder (${board}) until the person saves it elsewhere. ${shown ? 'Koinographa now shows it.' : 'Koinographa shows it when it next runs.'}\n`
     }
     const reported = problems.length ? ` Problems: ${problems.join('; ')}.` : ''
     if (!Object.keys(request).length) return `${header(t.board)}\n${made}Nothing to change.${reported}`
