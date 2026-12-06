@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('koinographa', {
     setState: (next) => write('board:set-state', next),
     settleSidecar: (choice) => write('board:settle-sidecar', choice),
     rename: (name) => write('board:rename', name),
+    // What the window did with an agent's changes to the drawing.
+    requestDone: (seq, result) => write('board:request-done', seq, result),
     // After a flush: whether the window still holds edits it could not write.
     flushed: (report) => ipcRenderer.invoke('board:flushed', report),
     onExternal: on('board:external'),
@@ -34,5 +36,8 @@ contextBridge.exposeInMainWorld('koinographa', {
     onPlaced: on('board:placed'),
     onStatus: on('board:status'),
     onRenamePrompt: on('board:rename-prompt'),
+    // A request for the board of another generation (this page shows
+    // another board now) is refused without being shown to the page.
+    onRequest: (fn) => ipcRenderer.on('board:request', (_e, p) => (p && p.generation === generation ? fn(p) : ipcRenderer.invoke('board:request-done', generation, p?.seq, { refused: true }))),
   },
 })

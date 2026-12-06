@@ -25,7 +25,7 @@ Koinographa serves two complementary intents: facets of one purpose, presented a
 
 ### 1. A space made in common
 
-The board serves an exchange, not only a picture. A question is anchored to a shape, the answer is joined to the question, and the exchange can continue as a chain; the person signals Review when the agent should look, and the agent's tools answer at once with what became of each request. Any agent may take part: the tools are served by an MCP server, carried for Claude Code by Koinographa's plugin and open to any other MCP client, and an agent finds the boards attached to its session, its project or its topic without being told where they are. When a board is shared by several sessions, or edited on two machines, every participant's work is kept.
+The board serves an exchange, not only a picture. A question is anchored to a shape, the answer is joined to the question, and the exchange can continue as a chain; the person signals Review when the agent should look, and the agent's tools answer at once with what became of each request. Any agent may take part: the tools are served by an MCP server, carried for Claude Code by Koinographa's plugin and open to any other MCP client, and an agent finds any board by its name, and the boards attached to its session, without being told where they are. When a board is shared by several sessions, or edited on two machines, every participant's work is kept.
 
 ### 2. A board is the person's document
 

@@ -344,6 +344,53 @@ export function applyRequest(req, { fit = true } = {}) {
   return done
 }
 
+// An image an agent places keeps its own proportions, scaled down to at most
+// IMAGE_MAX on its longer side unless a width is given (garnet-scoping's).
+const IMAGE_MAX = 480
+async function sizeImages(req) {
+  for (const a of Array.isArray(req?.add) ? req.add : []) {
+    if (a?.kind !== 'image' || !a.dataURL) continue
+    try {
+      const img = new Image()
+      img.src = a.dataURL
+      await img.decode()
+      const w = img.naturalWidth || IMAGE_MAX
+      const h = img.naturalHeight || IMAGE_MAX
+      const scale = Number.isFinite(a.width) ? a.width / w : Math.min(1, IMAGE_MAX / Math.max(w, h))
+      a.width = Math.round(w * scale)
+      a.height = Math.round(h * scale)
+    } catch {
+      a.error = 'the image could not be read'
+    }
+  }
+}
+
+// An agent's changes to the drawing, sent by the main process from the board
+// tools' request files: made here, and what was done answered. A request
+// sent again (its answer was late) is answered with what was done the first
+// time, not done twice. While the drawing on disk has changed under the
+// person's unsaved edits, the change waits, so that a Reload from disk cannot
+// drop it after the agent was told it was made.
+const takenRequests = new Map()
+async function takeRequest({ seq, id, request }) {
+  if (takenRequests.has(id)) return kg.requestDone(seq, takenRequests.get(id)).catch(() => {})
+  const waiting = { wait: "the person has unsaved changes to the board's drawing, which changed on disk under them; the change waits until they choose which to keep" }
+  // Looked at before the images are decoded, and again after.
+  if (conflict) return kg.requestDone(seq, waiting).catch(() => {})
+  let d
+  try {
+    await sizeImages(request)
+    if (conflict) return kg.requestDone(seq, waiting).catch(() => {})
+    d = applyRequest(request ?? {})
+    const did = [d.added && `added ${d.added}`, d.relabelled && `relabelled ${d.relabelled}`, d.removed && `removed ${d.removed}`].filter(Boolean).join(', ')
+    setStatus(`The agent ${did || 'changed nothing'}.${d.problems.length ? ` Problems: ${d.problems.join('; ')}.` : ''}`, d.problems.length > 0)
+  } catch (err) {
+    d = { added: 0, relabelled: 0, removed: 0, problems: [err.message] }
+  }
+  takenRequests.set(id, d)
+  kg.requestDone(seq, d).catch(() => {})
+}
+
 // ---- questions on the board ----
 const QC = { fill: '#e1f5ee', ink: '#085041', line: '#1d9e75' } // the person's
 const AC = { fill: '#faeeda', ink: '#633806', line: '#ba7517' } // the agent's
@@ -836,6 +883,7 @@ export async function mountBoard(container) {
   kg.onStatus((s) => (typeof s === 'string' ? setStatus(s) : setStatus(s?.text ?? '', s?.error === true)))
   kg.onSidecar(showSidecar)
   kg.onRenamePrompt(promptRename)
+  kg.onRequest(takeRequest)
   // Before the board is moved, replaced or closed, its pending edits are
   // saved, and held ones settled as the person chose ('keep' or 'reload');
   // the main process is told whether any are still not written.

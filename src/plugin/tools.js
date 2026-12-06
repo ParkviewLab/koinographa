@@ -1,0 +1,291 @@
+// SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The board tools: `board_read`, `board_change` and `board_answer`, the verbs
+// of garnet-scoping's board tools, acting on Koinographa's board files. Each
+// names the board it acts on (a path, or the name of any board this machine
+// knows; it may be left out when one board is attached to the session), and
+// answers at once with what became of the call.
+//
+// `board_read` reads the board's two files, with or without the app.
+// `board_answer` is carried out by the app when it shows the board, and is
+// otherwise written straight to the side-car. `board_change` is carried out
+// by the app's window, which draws the shapes: for a change the person asked
+// for, the app is asked to show the board; a change of the agent's own
+// choosing to a board the app is not showing waits until it is shown.
+
+import { resolve, isAbsolute } from 'node:path'
+import { stat } from 'node:fs/promises'
+import { pairOf, drawingFor, exists, sameFile, cleanName, SIDECAR } from '../main/files.js'
+import { boardsOf, knownBoards, boardsNamed, newSessionBoard } from '../main/attachments.js'
+import { readBoard, answerOnDisk } from '../main/agentside.js'
+import { writeRequest, waitOutcome, appState, pendingRequests, askToShow, MAX_IMAGE_BYTES } from '../main/requests.js'
+
+// The short name the person may use, said in each tool's description.
+const KOINO = 'The person may call a Koinographa board a "koino board".'
+
+const BOARD = {
+  type: 'string',
+  description: "The Koinographa board: the path of its drawing (Name.excalidraw), or the name of any Koinographa board this machine knows (its file name without the extension, in any case). May be left out when one board is attached to this session.",
+}
+
+export const TOOLS = [
+  {
+    name: 'board_read',
+    description:
+      "Reads a Koinographa board (a drawing file Name.excalidraw with its side-car Name.board.json) as text: every shape with its id, kind, text and position, the connections, images, the notes you pinned, the questions the person asked, and the person's signals (Editing, Review). Without a board: the one board attached to this session; when several are attached, a list of them; when none is, a list of the Koinographa boards this machine knows. " + KOINO,
+    inputSchema: { type: 'object', properties: { board: BOARD } },
+  },
+  {
+    name: 'board_change',
+    description:
+      "Changes a Koinographa board's drawing: add shapes, text, images and connections; relabel or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or that the change waits until the board is shown in Koinographa. For a change the person asked for, Koinographa opens the board and switches to it; say unasked for one that is your own initiative. Without a board, acts on the one board attached to this session. To make a new board, give newBoard, a name that says what the board is for. " + KOINO,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        board: BOARD,
+        newBoard: { type: 'string', description: "A name for a new Koinographa board, saying what it is for; numbered if another board has it. The board is made for this session as a draft in Koinographa, and the change is made on it. Give it in place of board." },
+        unasked: { type: 'boolean', description: 'True when the person did not ask for this change and it is your own initiative: Koinographa then leaves its window where it is, and a change to a board it is not showing waits until that board is shown. Leave it out for a change the person asked for: Koinographa then opens the board and switches to it.' },
+        add: { type: 'array', description: 'Items: { id?, kind: rectangle|ellipse|diamond|text|image|arrow|line, text?, x?, y?, path? (image: an absolute path to a png, jpg, gif, webp or svg), width?, from?, to? (arrow, line: shape ids) }', items: { type: 'object' } },
+        relabel: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } } } },
+        remove: { type: 'array', items: { type: 'string' } },
+        removeExchange: { type: 'array', description: 'Exchange ids (x…) of settled questions to remove from the board, with every balloon, answer and link in them; say in the conversation which and why.', items: { type: 'string' } },
+      },
+    },
+  },
+  {
+    name: 'board_answer',
+    description:
+      "Answers the person's signals on a Koinographa board: answers (to questions asked on the board, by id), reviewed (the board has been read; clears the Review request), notes (one-line notes pinned to shapes instead of stopping to ask). Without a board, acts on the one board attached to this session. " + KOINO,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        board: BOARD,
+        answers: { type: 'array', description: 'Answers to questions asked on the board, by question id (q…): a few lines each, placed as a note "Agent: …" joined to the question.', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } } } },
+        reviewed: { type: 'boolean' },
+        notes: { type: 'array', description: 'One-line notes to pin to a shape instead of stopping to ask: { on: "shape:<id>", text: "Assumed: …" }. Carry on without waiting; the answer comes as a signal.', items: { type: 'object', properties: { on: { type: 'string' }, text: { type: 'string' } } } },
+      },
+    },
+  },
+]
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+// Replies name the board in full, so that it is not taken for a board of
+// another app.
+const header = (board) => `Koinographa board: ${pairOf(board).name} (${board})`
+
+// What became of a request, in a line.
+export function describeOutcome(o) {
+  if (o.error) return `Refused: ${o.error}`
+  if (o.queued) return `Queued: ${o.note ?? 'the change waits in Koinographa.'} The request is kept and carried out when it can be.`
+  const parts = []
+  if (o.added) parts.push(`added ${o.added}`)
+  if (o.relabelled) parts.push(`relabelled ${o.relabelled}`)
+  if (o.removed) parts.push(`removed ${o.removed}`)
+  if (o.reviewed) parts.push('marked the review done')
+  if (o.answered) parts.push(`placed ${plural(o.answered, 'answer')} on the board`)
+  if (o.pinned) parts.push(`pinned ${plural(o.pinned, 'note')}`)
+  if (o.notesRefused) parts.push(`refused ${plural(o.notesRefused, 'note')}`)
+  const did = parts.length ? `Done: ${parts.join(', ')}.` : 'Nothing changed.'
+  return o.problems?.length ? `${did} Problems: ${o.problems.join('; ')}.` : did
+}
+
+const looksLikePath = (s) => /[/\\]/.test(s) || s.endsWith('.excalidraw') || s.endsWith(SIDECAR)
+
+// The known boards listed when none is named and none is attached.
+const LIST_MAX = 30
+
+// `ctx` is the session's `{ session, cwd }`, either of them null.
+export function createTools({ context, waitMs = 4000 }) {
+  // The board named by `arg`, or the session's one attached board: `{ board }`,
+  // or `{ none }` when no board is attached to the session, `{ several }` when
+  // more than one is, or `{ error }`. A name means the board Koinographa
+  // shows, when that board bears it; otherwise it is looked for among all the
+  // boards this machine knows, the session's own taking no precedence, and
+  // one that several bear is refused, never settled by a guess.
+  async function target(arg, ctx) {
+    if (typeof arg === 'string' && arg.trim()) {
+      const a = arg.trim()
+      if (looksLikePath(a)) {
+        if (!isAbsolute(a) && !ctx.cwd) return { error: `give the board's absolute path: ${a}.` }
+        const drawing = await drawingFor(resolve(ctx.cwd ?? '/', a))
+        if (!drawing || !(await exists(drawing))) return { error: `there is no board at ${a}.` }
+        return { board: drawing }
+      }
+      const { board: shown } = await appState()
+      if (shown && pairOf(shown).name.toLowerCase() === a.toLowerCase() && (await exists(shown))) return { board: shown }
+      const named = await boardsNamed(a)
+      if (named.length === 1) return { board: named[0] }
+      if (named.length > 1) return { error: `${named.length} Koinographa boards are named "${a}"; name one by its path, asking the person which if you cannot tell:\n${named.map((b) => `- ${b}`).join('\n')}` }
+      return { error: `no Koinographa board named "${a}" is known on this machine (to make a new board of that name, give newBoard in board_change).` }
+    }
+    const mine = await boardsOf(ctx)
+    if (!mine.length) return { none: true }
+    if (mine.length > 1) return { several: mine }
+    return { board: mine[0].board }
+  }
+
+  const whose = (ctx) => (ctx.session ? 'this session' : 'this client, which has no session')
+  const listing = (several) => `${several.length} Koinographa boards are attached to this session; name one with "board" (its path or its name):\n${several.map((b) => `- ${pairOf(b.board).name}: ${b.board}`).join('\n')}`
+  // With no board named and none attached: the boards this machine knows.
+  async function knownListing(ctx) {
+    const known = await knownBoards()
+    const head = `No Koinographa board is attached to ${whose(ctx)}. Name one with "board" (its path or its name), or make a new one with board_change and newBoard.`
+    if (!known.length) return `${head}\nThis machine knows no Koinographa board yet.`
+    const shown = known.slice(0, LIST_MAX)
+    const more = known.length > shown.length ? `\n…and ${known.length - shown.length} more, not listed.` : ''
+    return `${head}\nThe Koinographa boards this machine knows, most recently used first${more ? ` (the first ${LIST_MAX} of ${known.length})` : ''}:\n${shown.map((b) => `- ${pairOf(b).name}: ${b}`).join('\n')}${more}`
+  }
+
+  async function read(args, ctx) {
+    const t = await target(args.board, ctx)
+    if (t.error) return `Refused: ${t.error}`
+    if (t.none) return knownListing(ctx)
+    if (t.several) return listing(t.several)
+    try {
+      const waiting = (await pendingRequests(t.board)).length
+      const note = waiting ? `${plural(waiting, 'change')} from agents ${waiting === 1 ? 'waits' : 'wait'} for Koinographa to open this board, and ${waiting === 1 ? 'is' : 'are'} not shown below.\n\n` : ''
+      return `${header(t.board)}\n\n${note}${await readBoard(t.board)}`
+    } catch (err) {
+      return `${header(t.board)}\n\nRefused: the board could not be read: ${err.message}`
+    }
+  }
+
+  // Whether the app shows `board`, by whatever path it is reached.
+  const shows = async (app, board) => Boolean(app.board) && (app.board === resolve(board) || (await sameFile(app.board, board)))
+
+  // After a board is asked to be shown, waits up to three seconds for
+  // Koinographa to show it, so that the change is made at once.
+  async function waitShown(board) {
+    for (let i = 0; i < 30; i++) {
+      const app = await appState()
+      if (!app.running) return false
+      if (await shows(app, board)) return true
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    return false
+  }
+
+  // Sends a request to the app and waits for its outcome when the app shows
+  // the board; otherwise leaves it waiting. Answers `{ text, unshown }`:
+  // `unshown` when the request was left because the board was not shown.
+  async function send(board, request) {
+    const app = await appState()
+    const id = await writeRequest(board, request)
+    if (!(await shows(app, board))) {
+      const why = app.running ? 'Koinographa is showing another board' : 'Koinographa is not running'
+      return { unshown: true, text: `Queued: ${why}, so the change waits and is made when this board is next opened in Koinographa. Until then board_read shows the board without it.` }
+    }
+    const o = await waitOutcome(board, id, waitMs)
+    return { unshown: false, text: o ? describeOutcome(o) : 'Sent: Koinographa has not answered within four seconds. The request is kept and is carried out when the app reads it.' }
+  }
+
+  // Images are checked before they are sent, so that a wrong path is reported
+  // at once; the app reads them when it makes the change.
+  async function checkImages(add, problems) {
+    const out = []
+    for (const a of add) {
+      if (a?.kind !== 'image') {
+        out.push(a)
+        continue
+      }
+      const path = typeof a.path === 'string' ? a.path : ''
+      let problem = null
+      if (!isAbsolute(path)) problem = 'give the image\'s absolute path'
+      else if (!/\.(png|jpe?g|gif|webp|svg)$/i.test(path)) problem = 'not an image this board takes (png, jpg, gif, webp or svg)'
+      else {
+        const s = await stat(path).catch(() => null)
+        if (!s?.isFile()) problem = 'no such file'
+        else if (s.size > MAX_IMAGE_BYTES) problem = 'larger than 20 MB'
+      }
+      if (problem) problems.push(`image ${path || '(no path)'}: ${problem}`)
+      else out.push(a)
+    }
+    return out
+  }
+
+  async function change(args, ctx) {
+    const problems = []
+    const request = {}
+    if (Array.isArray(args.add) && args.add.length) request.add = await checkImages(args.add, problems)
+    for (const k of ['relabel', 'remove', 'removeExchange']) if (Array.isArray(args[k]) && args[k].length) request[k] = args[k]
+    if (request.add && !request.add.length) delete request.add
+    // For a change the person asked for, a board Koinographa is not showing
+    // is asked to be shown, and the server waits for that, so that the change
+    // is made at once. A change the agent chose to make says so (`unasked`),
+    // and moves nothing: with one window a board cannot be opened without
+    // switching to it, so such a change waits until the board is shown.
+    const asked = args.unasked !== true
+    let t
+    let made = false
+    if (args.newBoard !== undefined) {
+      // A new board on request, beside whatever boards the session has.
+      if (typeof args.board === 'string' && args.board.trim()) return 'Refused: give board (a board there is) or newBoard (a name for a new one), not both.'
+      const name = cleanName(args.newBoard)
+      if (!name) return 'Refused: newBoard is the name for a new board: a file name, without a folder.'
+      if (!ctx.session) return 'Refused: a new board is made for a session, and this client has none.'
+      if (problems.length && !Object.keys(request).length) return `Refused: nothing asked for the new board could be added, so no board was made. Problems: ${problems.join('; ')}.`
+      t = { board: await newSessionBoard({ session: ctx.session, name }) }
+      made = true
+    } else {
+      t = await target(args.board, ctx)
+      if (t.error) return `Refused: ${t.error}`
+      if (t.several) return listing(t.several)
+      if (t.none) return `Refused: no Koinographa board is named and none is attached to ${whose(ctx)}, so nothing was changed. Name a board there is with "board" (its path or its name; board_read without a board lists them), or make a new one with "newBoard", a name that says what the board is for.`
+    }
+    // A board there is, is asked for only when there is a change to make on
+    // it; a board just made is asked for whatever it holds.
+    const has = Object.keys(request).length > 0
+    let showAsked = false
+    if (asked && (made || has) && !(await shows(await appState(), t.board))) {
+      await askToShow(t.board)
+      await waitShown(t.board)
+      showAsked = true
+    }
+    const reported = problems.length ? ` Problems: ${problems.join('; ')}.` : ''
+    const sent = has ? await send(t.board, request) : { unshown: false, text: 'Nothing to change.' }
+    let result = sent.text
+    // Whether the board is shown is said after the change, from the app's
+    // state then. A change left because the board was not shown, just before
+    // the app opened it, is carried out on opening, and is not called queued
+    // beside "shows it". Of several boards asked for together the app shows
+    // the newest, and the reply to the others says so.
+    let shown = ''
+    if (showAsked) {
+      const app = await appState()
+      const now = await shows(app, t.board)
+      if (now && sent.unshown) result = 'Sent: Koinographa opened the board just after the change was left for it, and carries it out on opening.'
+      shown = now ? 'Koinographa shows it.' : app.running ? 'Koinographa was asked to show it, and has not yet; a board asked for after it may be shown in its place.' : 'Koinographa shows it when it next starts, unless another board is asked for after it.'
+    }
+    const madeLine = made ? `Made a new board for this session, ${pairOf(t.board).name}: a draft in Koinographa's folder (${t.board}) until the person saves it elsewhere.${shown ? ` ${shown}` : ''}\n` : shown ? `${shown}\n` : ''
+    return `${header(t.board)}\n${madeLine}${result}${reported}`
+  }
+
+  async function answer(args, ctx) {
+    const request = {}
+    if (Array.isArray(args.answers) && args.answers.length) request.answers = args.answers
+    if (args.reviewed === true) request.reviewed = true
+    if (Array.isArray(args.notes) && args.notes.length) request.notes = args.notes
+    const t = await target(args.board, ctx)
+    if (t.error) return `Refused: ${t.error}`
+    if (t.none) return `Refused: no Koinographa board is named and none is attached to ${whose(ctx)}. Name the board to answer on with "board" (its path or its name).`
+    if (t.several) return listing(t.several)
+    if (!Object.keys(request).length) return `${header(t.board)}\nNothing to answer.`
+    const app = await appState()
+    if (await shows(app, t.board)) return `${header(t.board)}\n${(await send(t.board, request)).text}`
+    return `${header(t.board)}\n${describeOutcome(await answerOnDisk(t.board, request))}`
+  }
+
+  const handlers = { board_read: read, board_change: change, board_answer: answer }
+  return {
+    list: () => TOOLS,
+    // Answers the tool's text, or throws for an unknown tool.
+    async call(name, args = {}) {
+      const fn = handlers[name]
+      if (!fn) throw new Error(`Unknown tool: ${name}`)
+      const ctx = { session: null, cwd: null, ...((await context()) ?? {}) }
+      return fn(args ?? {}, ctx)
+    },
+  }
+}
+

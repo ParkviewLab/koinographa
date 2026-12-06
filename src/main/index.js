@@ -7,12 +7,19 @@
 
 import { app, BrowserWindow, ipcMain, dialog, Menu, shell, session } from 'electron'
 import { join, basename } from 'node:path'
+import { watch } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
 import { VERSION } from './version.js'
 import { openBoard } from './board.js'
-import { pairOf, isDraft, cleanName, drawingFor, readDrawing, nextDraft, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, DRAWING, SIDECAR } from './files.js'
-import { loadSettings, noteRecent } from './settings.js'
+import { pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, DRAWING, SIDECAR } from './files.js'
+import { loadSettings, noteRecent as recordRecent } from './settings.js'
 import { createGate } from './gate.js'
 import { settleHeld } from './held.js'
+import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder, newSessionBoard, newDraftPath } from './attachments.js'
+import { runningSessions, sessionsDir, sessionLabel } from './sessions.js'
+import { moveRequests, requestsDir, writeAppMarker, clearAppMarkerSync, showDir, takeShowAsks } from './requests.js'
+import { carryOutRequests } from './agentside.js'
+import { createWindowAsk } from './windowask.js'
 
 const isMac = process.platform === 'darwin'
 const FILTERS = [{ name: 'Boards (Excalidraw drawings)', extensions: ['excalidraw'] }]
@@ -28,6 +35,10 @@ const describe = () => {
   const p = board.paths
   return { path: p.drawing, name: p.name, dir: p.dir, draft: isDraft(p.drawing) }
 }
+
+// The recent list is kept in the settings; settings that cannot be read are
+// left as they are, and the person told, without stopping what was asked.
+const noteRecent = (path, opts) => recordRecent(path, opts).catch((err) => send('board:status', { text: err.message, error: true }))
 
 // A message box on the window, or on its own when there is none.
 const box = (options) => (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
@@ -121,9 +132,11 @@ async function showBoard(path) {
     board.close()
   }
   gate.next()
+  windowReady = false
   board = openBoard(path, { onExternal: () => send('board:external'), onState: (s) => send('board:state', s), onSidecar: (n) => send('board:sidecar', n) })
   if (!isDraft(path)) app.addRecentDocument(path)
   await noteRecent(path)
+  await shown()
   if (win && !win.isDestroyed()) win.reload()
   else createWindow()
   await refresh()
@@ -145,7 +158,7 @@ async function openFile(path) {
   await showBoard(drawing)
 }
 
-const newBoard = async () => showBoard(await nextDraft())
+const newBoard = async () => showBoard(await newDraftPath())
 
 async function openDialog() {
   const r = await dialog.showOpenDialog(win, { title: 'Open Board', filters: FILTERS, properties: ['openFile'] })
@@ -177,7 +190,8 @@ async function save() {
 }
 
 // Save As: the board written as a new pair, which the window then shows. A
-// draft, saved, leaves Koinographa's folder.
+// draft, saved, leaves Koinographa's folder. Any name may be chosen: boards
+// in different folders may bear one name, as files may.
 async function saveAs() {
   const p = board.paths
   const draft = isDraft(p.drawing)
@@ -201,6 +215,8 @@ async function saveAs() {
   if (draft) {
     await removePair(p.drawing)
     await noteRecent(p.drawing, { remove: true })
+    // A draft saved elsewhere takes its attachments and waiting requests.
+    await follow(p.drawing, target)
   }
   await placed(target, warning, base)
 }
@@ -239,6 +255,7 @@ async function relocate(target) {
     return { error: err.message }
   }
   await noteRecent(from, { remove: true })
+  await follow(from, to.drawing)
   await placed(to.drawing, warning, base)
   return {}
 }
@@ -251,7 +268,197 @@ async function placed(target, warning = null, base = null) {
   await noteRecent(target)
   send('board:placed', { ...describe(), base })
   if (warning) send('board:status', { text: warning, error: true })
+  await shown()
   await refresh()
+}
+
+// A board's attachments and the requests waiting for it follow it to its new
+// place. A failure is reported, not taken for a failure of the move.
+async function follow(from, to) {
+  try {
+    await moveAttachments(from, to)
+    await moveRequests(from, to)
+  } catch (err) {
+    send('board:status', { text: `The board moved, but its attachments or waiting requests could not follow it: ${err.message}`, error: true })
+  }
+}
+
+// ---- the agents' side ----
+
+// The window's editor is mounted for the board shown: requests can be carried out.
+let windowReady = false
+let requestWatcher = null
+
+// The board shown is recorded for the board tools' server, and its requests
+// are watched.
+async function shown() {
+  if (!board) return
+  await writeAppMarker(board.paths.drawing).catch(() => {})
+  requestWatcher?.close()
+  requestWatcher = null
+  const dir = requestsDir(board.paths.drawing)
+  try {
+    await mkdir(dir, { recursive: true })
+    requestWatcher = watch(dir, () => takeRequests())
+    requestWatcher.on('error', () => {})
+  } catch {}
+  takeRequests()
+}
+
+// The window carries out a request's changes to the drawing (windowask.js).
+const windowAsk = createWindowAsk({ send: (message) => send('board:request', message) })
+
+// Carries out the requests waiting for the board shown, oldest first.
+// Requests wait while the window's editor is not yet mounted.
+let taking = null
+let takeAgain = false
+const waitingTold = new Set()
+function takeRequests() {
+  if (taking) {
+    takeAgain = true
+    return taking
+  }
+  taking = (async () => {
+    do {
+      takeAgain = false
+      if (!board || !windowReady || !win || win.isDestroyed()) break
+      const shownBoard = board
+      const generation = gate.current()
+      const current = () => board === shownBoard && windowReady && gate.current() === generation
+      await carryOutRequests({ board: shownBoard, askWindow: windowAsk.ask(shownBoard.paths.drawing, generation), current, told: waitingTold }).catch(() => {})
+    } while (takeAgain)
+  })().finally(() => {
+    taking = null
+  })
+  return taking
+}
+
+// A board that an agent changes or makes at the person's asking is shown. Of
+// several asked for together, the newest is shown; a board no longer there is
+// passed over, and the board already shown, by whatever path, is left as it
+// is. Answers whether one was shown.
+// An ask arriving while one is being taken is taken in another pass.
+let showing = null
+let showAgain = false
+function showAsked() {
+  if (showing) {
+    showAgain = true
+    return showing
+  }
+  showing = command(async () => {
+    do {
+      showAgain = false
+      const asked = await takeShowAsks()
+      for (const p of asked.reverse()) {
+        if (!(await exists(p))) continue
+        if (board?.paths.drawing !== p && !(board && (await sameFile(board.paths.drawing, p)))) await openFile(p)
+        break
+      }
+    } while (showAgain)
+  }).finally(() => {
+    showing = null
+  })
+  return showing
+}
+
+async function watchShowAsks() {
+  try {
+    await mkdir(showDir(), { recursive: true })
+    const w = watch(showDir(), () => showAsked().catch(() => {}))
+    w.on('error', () => {})
+  } catch {}
+}
+
+// ---- attachments, in the Board menu ----
+
+async function toggleSession(id) {
+  const p = board.paths.drawing
+  if ((await attachmentsOf(p)).some((a) => a.session === id)) await detach({ board: p, session: id })
+  else await attach({ board: p, session: id })
+  await refresh()
+}
+
+// An ordinary numbered draft ("Untitled 2"), attached to the session.
+async function newBoardFor(r) {
+  await showBoard(await newSessionBoard({ session: r.id }))
+}
+
+async function addFolderDialog() {
+  const r = await dialog.showOpenDialog(win, { title: 'Add a Folder Where Boards Are Kept', buttonLabel: 'Add', properties: ['openDirectory'] })
+  if (!r.canceled && r.filePaths[0]) await addFolder(r.filePaths[0])
+  await refresh()
+}
+
+async function boardMenu(current) {
+  const s = await loadSettings()
+  const sessions = await runningSessions().catch(() => [])
+  const attached = current ? s.attachments.filter((a) => a.board === current) : []
+  const none = (label) => [{ label, enabled: false }]
+  const labelOf = (id) => {
+    const r = sessions.find((x) => x.id === id)
+    return r ? sessionLabel(r) : `${id.slice(0, 8)} (not running)`
+  }
+  return {
+    label: 'Board',
+    submenu: [
+      {
+        label: 'Attach to Session',
+        enabled: Boolean(current),
+        submenu: sessions.length ? sessions.map((r) => ({ label: sessionLabel(r), type: 'checkbox', checked: attached.some((a) => a.session === r.id), click: () => command(() => toggleSession(r.id)) })) : none('No session is running'),
+      },
+      {
+        label: 'Detach',
+        enabled: attached.length > 0,
+        submenu: attached.length ? attached.map((a) => ({ label: `From Session ${labelOf(a.session)}`, click: () => command(() => toggleSession(a.session)) })) : none('Not attached'),
+      },
+      { type: 'separator' },
+      { label: 'New Board for Session', submenu: sessions.length ? sessions.map((r) => ({ label: sessionLabel(r), click: () => command(() => newBoardFor(r)) })) : none('No session is running') },
+      { type: 'separator' },
+      {
+        label: 'Folders Where Boards Are Kept',
+        submenu: [
+          ...(s.folders.length ? s.folders.map((f) => ({ label: f, enabled: false })) : none('None yet')),
+          { type: 'separator' },
+          { label: 'Add Folder…', click: () => command(addFolderDialog) },
+          { label: 'Remove Folder', enabled: s.folders.length > 0, submenu: s.folders.length ? s.folders.map((f) => ({ label: f, click: () => command(async () => (await removeFolder(f), refresh())) })) : none('None') },
+        ],
+      },
+    ],
+  }
+}
+
+// The menu follows the sessions as they start and end, and the drafts an
+// agent makes. It is rebuilt only when the list of running sessions or of
+// drafts has changed, not at every write in those folders (a session's
+// record at the end of each turn, a draft's autosave), so that a menu the
+// person has open is not closed under them.
+const homeWatchers = []
+let menuSignature = null
+async function menuInputs() {
+  const sessions = await runningSessions().catch(() => [])
+  return JSON.stringify([sessions.map((r) => [r.id, sessionLabel(r)]), await listDrafts()])
+}
+async function watchHome() {
+  menuSignature = await menuInputs()
+  let timer = null
+  const later = (_event, name) => {
+    if (name && (name.startsWith('.') || !/\.(json|excalidraw)$/.test(name))) return
+    clearTimeout(timer)
+    timer = setTimeout(async () => {
+      const sig = await menuInputs()
+      if (sig === menuSignature) return
+      menuSignature = sig
+      buildMenu().catch(() => {})
+    }, 500)
+  }
+  for (const d of [sessionsDir(), draftsDir()]) {
+    try {
+      await mkdir(d, { recursive: true })
+      const w = watch(d, later)
+      w.on('error', () => {})
+      homeWatchers.push(w)
+    } catch {}
+  }
 }
 
 async function rename(name) {
@@ -286,6 +493,7 @@ async function buildMenu() {
   }
   if (!items.length) items.push({ label: 'None', enabled: false })
   const draft = current ? isDraft(current) : true
+  const boardItems = await boardMenu(current)
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       ...(isMac ? [{ role: 'appMenu' }] : []),
@@ -307,6 +515,7 @@ async function buildMenu() {
         ],
       },
       { role: 'editMenu' },
+      boardItems,
       { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }, { type: 'separator' }, { role: 'toggleDevTools' }] },
       { role: 'windowMenu' },
       ...(isMac ? [] : [{ role: 'help', submenu: [{ label: 'About Koinographa', click: () => app.showAboutPanel() }] }]),
@@ -341,7 +550,13 @@ function createWindow() {
   // The title names the board, not the page.
   w.on('page-title-updated', (e) => e.preventDefault())
   w.on('closed', () => {
-    if (win === w) win = null
+    if (win === w) {
+      win = null
+      windowReady = false
+      // No window carries out requests now: answers go to the side-car. Not
+      // while quitting, when the marker is removed instead.
+      if (!quitting) writeAppMarker(null).catch(() => {})
+    }
   })
   // A link opens in the system's browser; the window never leaves the app's page.
   const openLink = (url) => /^https?:/i.test(url) && shell.openExternal(url)
@@ -384,7 +599,18 @@ function registerIpc() {
   ipcMain.handle('board:set-state', (e, token, next) => (current(e, token) ? board.setState(next ?? {}) : stale()))
   ipcMain.handle('board:settle-sidecar', (e, token, choice) => (current(e, token) ? board.settleSidecar(choice === 'keep' ? 'keep' : 'reload') : stale()))
   ipcMain.handle('board:picture', (e, token, qid, bytes) => (current(e, token) ? board.picture(qid, bytes) : null))
-  ipcMain.handle('board:ready', (e, token) => (current(e, token) ? board.ready() : null))
+  ipcMain.handle('board:ready', (e, token) => {
+    if (!current(e, token)) return null
+    board.ready()
+    windowReady = true
+    writeAppMarker(board.paths.drawing).catch(() => {})
+    takeRequests()
+    return null
+  })
+  ipcMain.handle('board:request-done', (e, token, seq, result) => {
+    if (!own(e)) return
+    windowAsk.reply(seq, gate.admits(token) ? (result ?? {}) : { refused: true })
+  })
   ipcMain.handle('board:rename', (e, token, name) => (current(e, token) ? command(() => rename(name)) : stale()))
   ipcMain.handle('board:flushed', (e, report) => {
     if (!own(e)) return
@@ -393,6 +619,8 @@ function registerIpc() {
 }
 // At start: the board open last, if it is still there, else a new one.
 async function launch() {
+  const asked = (await takeShowAsks()).reverse()
+  for (const p of asked) if (await exists(p)) return showBoard(p)
   const { recent } = await loadSettings()
   for (const p of recent) {
     try {
@@ -431,9 +659,24 @@ app.whenReady().then(() => {
   refuseNetwork()
   registerIpc()
   command(launch)
+  watchHome()
+  // File events can be missed, so waiting requests are also looked for every
+  // two seconds.
+  setInterval(() => {
+    takeRequests()
+    showAsked().catch(() => {})
+  }, 2000)
+  watchShowAsks()
   app.on('activate', () => {
     if (!win) command(async () => (board ? (createWindow(), refresh()) : launch()))
   })
+})
+
+// The board tools' server learns that the app has ended.
+app.on('will-quit', () => {
+  requestWatcher?.close()
+  for (const w of homeWatchers) w.close()
+  clearAppMarkerSync()
 })
 
 app.on('window-all-closed', () => {

@@ -4,7 +4,7 @@ Koinographa is a board shared by a person and AI agents: drawings with questions
 
 ## Status
 
-In development; no release yet. The app opens, edits and saves boards in one window: the drawing, questions asked of its shapes with the answers joined to them and follow-up questions in chains, the agent's notes, Editing and Review, and images. The agents' side is not built yet: the board tools, Koinographa's Claude Code plugin and its watcher, and boards attached to sessions. Until it is, nothing answers a Review or a question.
+In development; no release yet. The app opens, edits and saves boards in one window: the drawing, questions asked of its shapes with the answers joined to them and follow-up questions in chains, the agent's notes, Editing and Review, and images. The agents' side is built: the board tools as an MCP server, Koinographa's Claude Code plugin with its watcher and start-up rules, boards attached to sessions, and boards named by name from any session. It has been tested headless only, not yet in a running Claude Code session.
 
 ## Boards
 
@@ -14,11 +14,36 @@ Nothing else is written beside a board, apart from a hidden temporary file that 
 
 - **`boards/`** holds what is derived from each board (the text the agent reads, a copy of each image, a picture of the area each question points at), rebuilt whenever the board opens.
 - **`drafts/`** holds new boards until they are first saved to a folder.
-- **`settings.json`** holds this machine's list of recent boards.
+- **`settings.json`** holds this machine's list of recent boards, the boards' attachments to sessions, and the folders where boards are kept.
+- **`sessions/`** holds the Claude Code sessions on this machine, as Koinographa's plugin records them.
+- **`requests/`** holds agents' changes waiting for a board to be opened, and **`app.json`** names the board the app shows.
 
 `KOINOGRAPHA_HOME` points the app at another folder.
 
-The File menu makes a new board, opens one (or a recent one, or a draft), saves, saves as, renames and moves. A board is saved as it changes; Save puts a new board in a folder, and Rename and Move To take both files or neither. A board changed on disk by something else is reloaded when the window holds no unsaved edits; otherwise the window asks whether to reload it or keep its own. Changes held back because a board's file changed on disk are never let go unasked: before the board is closed, replaced, saved elsewhere, renamed or moved, the person keeps them, discards them, or cancels. The board code was taken from [garnet-scoping](https://github.com/ParkviewLab/garnet-scoping) at commit `44879d2` and reshaped; [`docs/decisions.md`](docs/decisions.md) records the choices made.
+The File menu makes a new board, opens one (or a recent one, or a draft), saves, saves as, renames and moves. A board is saved as it changes; Save puts a new board in a folder, and Rename and Move To take both files or neither. A board changed on disk by something else is reloaded when the window holds no unsaved edits; otherwise the window asks whether to reload it or keep its own. Changes held back because a board's file changed on disk are never let go unasked: before the board is closed, replaced, saved elsewhere, renamed or moved, the person keeps them, discards them, or cancels. The board code and the agents' side were taken from [garnet-scoping](https://github.com/ParkviewLab/garnet-scoping) at commit `44879d2` and reshaped; [`docs/decisions.md`](docs/decisions.md) records the choices made.
+
+## Agents
+
+An agent reads and changes a board with three tools, `board_read`, `board_change` and `board_answer`, the verbs of garnet-scoping's board tools, served by Koinographa's own MCP server over stdio (`src/plugin/server.js`). Each tool names the board it acts on, by the path of its drawing or by its name, and may leave it out when one board is attached to its session. `board_read` reads the board's two files, whether or not the app is running. `board_answer` answers the person's questions, clears a Review, and pins notes to shapes; when the app shows the board it carries the answer out, and otherwise the answer is written to the side-car at once. `board_change` adds, relabels and removes shapes, text, connections and images; the app's window draws them, so the board must be shown: for a change the person asked for, Koinographa opens the board and switches to it, and a change the agent chose to make (`unasked`) to a board not shown waits until the board is shown, and the tool says so. An answer reads "Agent: …" on the board. To agents a board is a "Koinographa board" in full, since other apps have boards too; the tools' replies and the rules given to agents use that name, and both say that the person may type "koino board" for the same thing.
+
+A board is attached to a session in this machine's settings: by the person, in the Board menu, which attaches the open board to a running session, detaches it, makes a new board for a session (a numbered draft, "Untitled 2"), and lists the folders where this machine keeps boards; or by an agent, to whose session a board it makes is attached. A session's watcher watches the boards attached to it, and no others. Any session, and any other MCP client, may name any board this machine knows by its name (its file name without `.excalidraw`, in any case): the boards attached to any session, the boards opened recently, those in the folders where boards are kept and in the folders of recent boards, and the drafts. A name means the board Koinographa shows, when that board bears it, and otherwise the one known board of that name; a name two boards bear, neither of them shown, is refused, with both paths, and the agent asks the person which. With no board named, a tool acts on the one board attached to its session; `board_read` lists the attached boards when there are several, and the boards this machine knows when none is attached. An agent makes a board by giving `board_change` a name for it (`newBoard`); the tool makes a draft of that name, attached to the session. The window switches on its own only for a change the person asked for, to the board changed or made (at once, or when Koinographa next starts). No promise is made about names on disk, where any tool can rename a file: Koinographa only numbers a draft it makes against every board this machine knows, so as not to make a clash itself.
+
+### The Claude Code plugin
+
+Koinographa's plugin (`plugin/koinographa/`, built into `out/plugin/` by `npm run build`) carries the MCP server; a watcher that Claude Code runs as an `asyncRewake` hook at the end of every turn and on resume, which wakes the session when the person asks for a Review or answers a note on one of its boards, and which never runs twice for one session; and a session-start hook that puts Koinographa's rules (`plugin/koinographa/rules.md`) and the session's boards into each session at its start and after each compaction. Nothing is written into `~/.claude/CLAUDE.md`.
+
+Until the first release the plugin is turned on for the koinographa folder only, in local scope, so that no other session sees unfinished tools. Build it in a worktree (`npm ci && npm run build`, in, say, `koinographa-develop`), then, from the folder whose sessions are to have it:
+
+```bash
+claude plugin marketplace add ~/dev/github/ParkviewLab/koinographa/koinographa-develop/out/plugin
+claude plugin install koinographa@koinographa-dev --scope local
+```
+
+The install records the plugin as enabled in the `.claude/settings.local.json` of the repository the command is run in (its top folder, as `git rev-parse --show-toplevel` gives it), which is not committed; so run it in a worktree, whose sessions then have the plugin. Run in the container folder, which is not a repository, it binds to whichever repository holds the container (on a workstation whose `~/dev` is a repository, every session under `~/dev`), which is not wanted. The marketplace is a local folder and names the plugin by a relative path, so Claude Code loads the plugin in place from `out/plugin/koinographa/` rather than from a copy ("In-place and copied plugins" in Claude Code's documentation): no update step is needed after a rebuild, and a rebuild changes the plugin under the sessions already running. The hooks run the new build at their next run; a session's MCP server keeps the code it started with until the session restarts; and while a build runs, `dist/` is emptied and written again, so a hook or a server started at that moment fails. Rebuild that worktree when no session depends on it, or install from a worktree kept for the purpose. These commands have not been run in building the plugin; whether a session outside the folder lists no Koinographa tools is the build plan's check for phase 3.
+
+### Other MCP clients
+
+The server needs neither Electron nor Claude Code. After `npm run build`, any MCP client can start it over stdio with `node out/plugin/koinographa/dist/server.mjs` (Node.js 22 or newer). Such a client names boards by path or by name; `KOINOGRAPHA_SESSION` gives it a session's attached boards, and `KOINOGRAPHA_HOME` another folder than `~/.koinographa`.
 
 ## Run from source
 
@@ -28,7 +53,8 @@ Koinographa is an Electron application, built with electron-vite and packaged wi
 npm ci                 # install the dependencies
 node node_modules/electron/install.js   # unpack Electron's runtime (Electron 43 has no install script)
 npm run dev            # start the app with live reload
-npm run build          # bundle the app into out/
+npm run build          # bundle the app, and the plugin, into out/
+npm run build:plugin   # bundle the plugin alone into out/plugin/
 npm run build:dist     # bundle, then package installers into dist/
 npm run lint           # ESLint
 npm test               # Vitest

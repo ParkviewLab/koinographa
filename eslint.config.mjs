@@ -16,7 +16,7 @@ export default [
     },
   },
   {
-    files: ['src/main/**', 'src/preload/**', 'tests/**', 'electron.vite.config.js', 'eslint.config.mjs'],
+    files: ['src/main/**', 'src/plugin/**', 'src/preload/**', 'tests/**', 'electron.vite.config.js', 'plugin.vite.config.js', 'eslint.config.mjs'],
     languageOptions: { globals: { ...globals.node } },
   },
   {

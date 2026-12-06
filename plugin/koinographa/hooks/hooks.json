@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "matcher": "startup|resume|clear|compact", "hooks": [{ "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/hooks.mjs\" session-start \"${CLAUDE_PLUGIN_ROOT}/rules.md\"" }] },
+      { "matcher": "resume", "hooks": [{ "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/hooks.mjs\" rewake", "asyncRewake": true, "timeout": 86400 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/node.sh\" \"${CLAUDE_PLUGIN_ROOT}/dist/hooks.mjs\" rewake", "asyncRewake": true, "timeout": 86400 }] }
+    ]
+  }
+}

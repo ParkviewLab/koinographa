@@ -19,13 +19,15 @@
   },
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "build": "electron-vite build && npm run build:plugin",
+    "build:plugin": "vite build -c plugin.vite.config.js",
     "lint": "eslint .",
     "test": "vitest run",
     "build:dist": "electron-vite build && electron-builder"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "electron": "^43.1.1",
     "electron-builder": "^26.16.1",
     "electron-vite": "^5.0.0",

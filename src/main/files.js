@@ -40,7 +40,10 @@ export const isDraft = (path) => pairOf(path).dir === resolve(draftsDir())
 // A board's name as the person types it: a file name without its extension.
 export function cleanName(name) {
   const n = String(name ?? '').trim()
-  if (!n || n.length > 200 || n.startsWith('.') || /[/\\:\0]/.test(n)) return null
+  // Counted in bytes, as the file system counts, and with no control
+  // characters, which would break a list of boards given a line each.
+  const control = [...n].some((c) => c.charCodeAt(0) < 32)
+  if (!n || Buffer.byteLength(n) > 200 || n.startsWith('.') || /[/\\:]/.test(n) || control) return null
   return n.endsWith(DRAWING) ? cleanName(n.slice(0, -DRAWING.length)) : n
 }
 
@@ -84,8 +87,10 @@ export async function isStraySidecar(path) {
 export const sidecarText = (state = {}, extra = {}) => JSON.stringify({ ...extra, type: SIDECAR_TYPE, version: SIDECAR_VERSION, ...state }, null, 2) + '\n'
 
 // A file is written whole or not at all: to a hidden temporary file beside
-// it, then renamed over it.
-const tempName = (path) => join(dirname(path), `.${basename(path)}.${process.pid}.tmp`)
+// it, then renamed over it. The name carries the process's id, and a count,
+// so that two writes of one file in one process never share it.
+let writes = 0
+const tempName = (path) => join(dirname(path), `.${basename(path)}.${process.pid}${writes++ ? `.${writes}` : ''}.tmp`)
 export async function writeAtomic(path, data) {
   const tmp = tempName(path)
   try {
@@ -116,7 +121,7 @@ function running(pid) {
 // (a crash in the instant between writing and renaming).
 export async function removeLeftovers(path, { now = Date.now() } = {}) {
   const { drawing, sidecar, dir } = pairOf(path)
-  const mine = new RegExp(`^\\.(?:${[basename(drawing), basename(sidecar)].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\.(\\d+)\\.tmp$`)
+  const mine = new RegExp(`^\\.(?:${[basename(drawing), basename(sidecar)].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\.(\\d+)(?:\\.\\d+)?\\.tmp$`)
   for (const n of await readdir(dir).catch(() => [])) {
     const m = mine.exec(n)
     if (!m) continue
@@ -188,11 +193,12 @@ export function derivedDir(path) {
   return join(home(), 'boards', `${name.replace(/[^A-Za-z0-9 _.-]/g, '_').slice(0, 60)}-${key}`)
 }
 
-// A name for a new draft that no draft has.
-export async function nextDraft() {
+// A name for a new draft that no draft has: `base`, then `base 2` and on.
+export async function nextDraft(base = 'Untitled') {
   const dir = draftsDir()
+  const stem = cleanName(base) ?? 'Untitled'
   for (let i = 1; ; i++) {
-    const drawing = join(dir, `${i === 1 ? 'Untitled' : `Untitled ${i}`}${DRAWING}`)
+    const drawing = join(dir, `${i === 1 ? stem : `${stem} ${i}`}${DRAWING}`)
     const { sidecar } = pairOf(drawing)
     if (!(await exists(drawing)) && !(await exists(sidecar))) return drawing
   }
