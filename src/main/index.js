@@ -167,7 +167,14 @@ function createWindow({ bounds = null, inactive = false } = {}) {
     // From now on no board is opened or moved into the window.
     reg.setClosing(id, true)
     command(async () => {
-      if (!(await settleForClose(() => reg.tabsOf(id)))) return reg.setClosing(id, false)
+      // Whatever goes wrong in settling, the window can be closed again.
+      let go = false
+      try {
+        go = await settleForClose(() => reg.tabsOf(id))
+      } finally {
+        if (!go) reg.setClosing(id, false)
+      }
+      if (!go) return
       w.closing = true
       if (!win.isDestroyed()) win.close()
     })
@@ -316,13 +323,18 @@ async function settleForClose(tabs, opts) {
       await slotOf(id)?.pause()
     }
   }
-  await pause()
-  const go = await settleEvery(tabs, async (id) => (await pause(), settle(id, opts)))
-  const listed = new Set(tabs())
-  // A tab dragged out of a closing window meanwhile goes on working.
-  for (const id of paused) if (!go || !listed.has(id)) slotOf(id)?.resume()
+  let go = false
+  try {
+    await pause()
+    go = await settleEvery(tabs, async (id) => (await pause(), settle(id, opts)))
+  } finally {
+    // The boards that stay open take requests again, also when settling
+    // failed; so does a tab dragged out of a closing window meanwhile.
+    const listed = new Set(tabs())
+    for (const id of paused) if (!go || !listed.has(id)) slotOf(id)?.resume()
+  }
   if (!go) return false
-  for (const id of listed) await slotOf(id)?.pending(null).catch(() => {})
+  for (const id of tabs()) await slotOf(id)?.pending(null).catch(() => {})
   return true
 }
 
@@ -1085,10 +1097,14 @@ app.on('before-quit', (e) => {
   // From now on no agent's ask is taken, and no board takes a request.
   ending = true
   command(async () => {
-    if (!(await settleForClose(() => reg.all().map((t) => t.id), { quitting: true }))) {
-      ending = false
-      return
+    // Whatever goes wrong in settling, the app can be quit again.
+    let go = false
+    try {
+      go = await settleForClose(() => reg.all().map((t) => t.id), { quitting: true })
+    } finally {
+      if (!go) ending = false
     }
+    if (!go) return
     quitting = true
     app.quit()
   })
