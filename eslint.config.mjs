@@ -9,6 +9,11 @@ export default [
   {
     files: ['**/*.{js,mjs}'],
     languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
+    rules: {
+      // Deliberate best-effort catches (a file that may be missing, a watcher
+      // that may not start) use empty catch blocks, as in garnet-scoping.
+      'no-empty': ['error', { allowEmptyCatch: true }],
+    },
   },
   {
     files: ['src/main/**', 'src/preload/**', 'tests/**', 'electron.vite.config.js', 'eslint.config.mjs'],

@@ -1,5 +1,38 @@
 // SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
 // SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The bridge between the window and the main process: the board's files, and
+// the File menu's requests that need the window. Every write carries the
+// generation the page was given when it opened the board, so that a write
+// from a page since replaced is refused.
+import { contextBridge, ipcRenderer } from 'electron'
 
-// The bridge between the window and the main process is declared here, through
-// contextBridge, as the app gains functions to expose. None exists yet.
+const on = (channel) => (fn) => ipcRenderer.on(channel, (_e, payload) => fn(payload))
+let generation = null
+const write = (channel, ...args) => ipcRenderer.invoke(channel, generation, ...args)
+
+contextBridge.exposeInMainWorld('koinographa', {
+  board: {
+    open: async () => {
+      const info = await ipcRenderer.invoke('board:open')
+      generation = info?.generation ?? null
+      return info
+    },
+    save: (scene, opts) => write('board:save', scene, opts),
+    reload: () => write('board:reload'),
+    ready: () => write('board:ready'),
+    picture: (qid, bytes) => write('board:picture', qid, bytes),
+    setState: (next) => write('board:set-state', next),
+    settleSidecar: (choice) => write('board:settle-sidecar', choice),
+    rename: (name) => write('board:rename', name),
+    // After a flush: whether the window still holds edits it could not write.
+    flushed: (report) => ipcRenderer.invoke('board:flushed', report),
+    onExternal: on('board:external'),
+    onState: on('board:state'),
+    onSidecar: on('board:sidecar'),
+    onFlush: on('board:flush'),
+    onPlaced: on('board:placed'),
+    onStatus: on('board:status'),
+    onRenamePrompt: on('board:rename-prompt'),
+  },
+})
