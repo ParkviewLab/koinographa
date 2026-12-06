@@ -129,8 +129,8 @@ export async function boardsOf({ session = null, project = null } = {}) {
 
 // Makes a new board for a session, as a draft in Koinographa's folder until
 // the person saves it elsewhere, and attaches it to the session. Its name is
-// the session's project's, with "session" after it.
-export async function newSessionBoard({ session, project = null }) {
+// the one given, or the session's project's with "session" after it.
+export async function newSessionBoard({ session, project = null, name = null }) {
   // The board is made only when its attachment can be recorded.
   await checkSettings()
   await mkdir(draftsDir(), { recursive: true })
@@ -138,7 +138,7 @@ export async function newSessionBoard({ session, project = null }) {
   // never take the same one.
   let drawing
   for (;;) {
-    drawing = await nextDraft(`${project ?? 'Agent'} session`)
+    drawing = await nextDraft(name ?? `${project ?? 'Agent'} session`)
     try {
       await (await open(drawing, 'wx')).close()
       break

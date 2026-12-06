@@ -15,7 +15,7 @@
 
 import { resolve, isAbsolute } from 'node:path'
 import { stat } from 'node:fs/promises'
-import { pairOf, drawingFor, exists, SIDECAR } from '../main/files.js'
+import { pairOf, drawingFor, exists, cleanName, SIDECAR } from '../main/files.js'
 import { boardsOf, projectBoards, newSessionBoard } from '../main/attachments.js'
 import { readBoard, answerOnDisk } from '../main/agentside.js'
 import { writeRequest, waitOutcome, appState, pendingRequests, askToShow, MAX_IMAGE_BYTES } from '../main/requests.js'
@@ -35,11 +35,12 @@ export const TOOLS = [
   {
     name: 'board_change',
     description:
-      "Changes a Koinographa board's drawing: add shapes, text, images and connections; relabel or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or that the change waits until the board is opened in Koinographa. On a session with no board, makes a new board for the session.",
+      "Changes a Koinographa board's drawing: add shapes, text, images and connections; relabel or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or that the change waits until the board is opened in Koinographa. On a session with no board, makes a new board for the session; with newBoard, makes a new board of that name for the session, when the person asks for a new board.",
     inputSchema: {
       type: 'object',
       properties: {
         board: BOARD,
+        newBoard: { type: 'string', description: "A name for a new board, made for this session as a draft in Koinographa, on which the change is then made. Give it when the person asks for a new board, in place of board." },
         add: { type: 'array', description: 'Items: { id?, kind: rectangle|ellipse|diamond|text|image|arrow|line, text?, x?, y?, path? (image: an absolute path to a png, jpg, gif, webp or svg), width?, from?, to? (arrow, line: shape ids) }', items: { type: 'object' } },
         relabel: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } } } },
         remove: { type: 'array', items: { type: 'string' } },
@@ -103,7 +104,7 @@ export function createTools({ context, waitMs = 4000 }) {
       if (named) return { board: named.board }
       const found = await projectBoards(a)
       if (found.length) return { board: found[0].board }
-      return { error: `no board named "${a}" is attached to this session or found in the folders where this machine keeps boards${mine.length ? `; this session's boards: ${mine.map((b) => b.board).join(', ')}` : ''}` }
+      return { error: `no board named "${a}" is attached to this session or found in the folders where this machine keeps boards (to make a new board of that name, give newBoard in board_change)${mine.length ? `; this session's boards: ${mine.map((b) => b.board).join(', ')}` : ''}` }
     }
     const mine = await boardsOf(ctx)
     if (!mine.length) return { none: true }
@@ -184,27 +185,42 @@ export function createTools({ context, waitMs = 4000 }) {
     if (Array.isArray(args.add) && args.add.length) request.add = await checkImages(args.add, problems)
     for (const k of ['relabel', 'remove', 'removeExchange']) if (Array.isArray(args[k]) && args[k].length) request[k] = args[k]
     if (request.add && !request.add.length) delete request.add
-    let t = await target(args.board, ctx)
-    if (t.error) return `Refused: ${t.error}.`
-    if (t.several) return listing(t.several)
+    const madeLine = (board) => `Made a new board for this session, ${pairOf(board).name}: a draft in Koinographa's folder (${board}) until the person saves it elsewhere.`
+    let t
     let made = ''
-    if (t.none) {
-      if (!ctx.session) return noBoard(ctx)
-      const board = await newSessionBoard({ session: ctx.session, project: ctx.project })
-      t = { board }
-      await askToShow(board)
-      await waitShown(board)
-      made = `Made a new board for this session, ${pairOf(board).name}: a draft in Koinographa's folder (${board}) until the person saves it elsewhere.`
+    // Whether Koinographa was asked to show the board: only a session's first.
+    let asked = false
+    if (args.newBoard !== undefined) {
+      // A new board on request, beside whatever boards the session has.
+      if (typeof args.board === 'string' && args.board.trim()) return 'Refused: give board (a board there is) or newBoard (a name for a new one), not both.'
+      const name = cleanName(args.newBoard)
+      if (!name) return 'Refused: newBoard is the name for a new board: a file name, without a folder.'
+      if (!ctx.session) return 'Refused: a new board is made for a session, and this client has none.'
+      t = { board: await newSessionBoard({ session: ctx.session, project: ctx.project, name }) }
+      made = madeLine(t.board)
+    } else {
+      t = await target(args.board, ctx)
+      if (t.error) return `Refused: ${t.error}.`
+      if (t.several) return listing(t.several)
+      if (t.none) {
+        if (!ctx.session) return noBoard(ctx)
+        const board = await newSessionBoard({ session: ctx.session, project: ctx.project })
+        t = { board }
+        await askToShow(board)
+        await waitShown(board)
+        made = madeLine(board)
+        asked = true
+      }
     }
     const reported = problems.length ? ` Problems: ${problems.join('; ')}.` : ''
     const result = Object.keys(request).length ? await send(t.board, request) : 'Nothing to change.'
     // Whether the new board is shown is said after the change, from the app's
     // state then, so that the two never disagree.
-    if (made) {
+    if (asked) {
       const app = await appState()
       made += app.board === resolve(t.board) ? ' Koinographa shows it.' : app.running ? ' Koinographa was asked to show it, and has not yet.' : ' Koinographa shows it when it next starts.'
-      made += '\n'
     }
+    if (made) made += '\n'
     return `${header(t.board)}\n${made}${result}${reported}`
   }
 

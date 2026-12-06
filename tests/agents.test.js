@@ -435,6 +435,31 @@ describe('the board tools', () => {
     expect(out).not.toMatch(/when it next starts/)
   }, 10000)
 
+  it('make a new board of a given name on request, beside the boards a session has', async () => {
+    const one = await makeBoard('One')
+    await attach({ board: one, session: 's1' })
+    const t = tools()
+    const out = await t.call('board_change', { newBoard: 'Sketch', add: [{ kind: 'ellipse', text: 'Switch' }] })
+    expect(out).toMatch(/Made a new board for this session, Sketch: a draft/)
+    expect(out).toMatch(/Queued: Koinographa is not running/)
+    const made = join(draftsDir(), 'Sketch.excalidraw')
+    const mine = (await boardsOf({ session: 's1' })).map((b) => b.board)
+    expect(mine).toContain(one)
+    expect(mine).toContain(made)
+    expect((await pendingRequests(made))[0].request.add).toEqual([{ kind: 'ellipse', text: 'Switch' }])
+    // Only a session's first board is asked to be shown.
+    expect(await takeShowAsks()).toEqual([])
+    expect(out).not.toMatch(/Koinographa shows it|asked to show/)
+    // A name already taken gets a number, as other drafts do.
+    expect(await t.call('board_change', { newBoard: 'Sketch.excalidraw' })).toMatch(/Made a new board for this session, Sketch 2: /)
+    // What is refused, and the hint where a board named is not found.
+    expect(await t.call('board_change', { board: 'One', newBoard: 'Two' })).toMatch(/^Refused: give board .* or newBoard/)
+    expect(await t.call('board_change', { newBoard: 'a/b' })).toMatch(/^Refused: newBoard is the name/)
+    expect(await t.call('board_change', { newBoard: '  ' })).toMatch(/^Refused: newBoard is the name/)
+    expect(await tools({ session: null, project: null, cwd: null }).call('board_change', { newBoard: 'Free' })).toMatch(/^Refused: a new board is made for a session/)
+    expect(await t.call('board_change', { board: 'Nameless', add: [{ kind: 'text', text: 'x' }] })).toMatch(/give newBoard in board_change/)
+  })
+
   it("check images' paths before sending", async () => {
     const one = await makeBoard('One')
     const pic = join(folder, 'pic.png')
