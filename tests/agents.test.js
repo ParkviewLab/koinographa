@@ -447,9 +447,10 @@ describe('the board tools', () => {
     expect(mine).toContain(one)
     expect(mine).toContain(made)
     expect((await pendingRequests(made))[0].request.add).toEqual([{ kind: 'ellipse', text: 'Switch' }])
-    // Only a session's first board is asked to be shown.
+    // It is asked to be shown, once, as a session's first board is.
+    expect(out).toMatch(/Koinographa shows it when it next starts/)
+    expect(await takeShowAsks()).toEqual([made])
     expect(await takeShowAsks()).toEqual([])
-    expect(out).not.toMatch(/Koinographa shows it|asked to show/)
     // A name already taken gets a number, as other drafts do.
     expect(await t.call('board_change', { newBoard: 'Sketch.excalidraw' })).toMatch(/Made a new board for this session, Sketch 2: /)
     // What is refused, and the hint where a board named is not found.

@@ -40,7 +40,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         board: BOARD,
-        newBoard: { type: 'string', description: "A name for a new board, made for this session as a draft in Koinographa, on which the change is then made. Give it when the person asks for a new board, in place of board." },
+        newBoard: { type: 'string', description: "A name for a new board, made for this session as a draft in Koinographa and shown there, on which the change is then made. Give it when the person asks for a new board, in place of board." },
         add: { type: 'array', description: 'Items: { id?, kind: rectangle|ellipse|diamond|text|image|arrow|line, text?, x?, y?, path? (image: an absolute path to a png, jpg, gif, webp or svg), width?, from?, to? (arrow, line: shape ids) }', items: { type: 'object' } },
         relabel: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } } } },
         remove: { type: 'array', items: { type: 'string' } },
@@ -185,43 +185,46 @@ export function createTools({ context, waitMs = 4000 }) {
     if (Array.isArray(args.add) && args.add.length) request.add = await checkImages(args.add, problems)
     for (const k of ['relabel', 'remove', 'removeExchange']) if (Array.isArray(args[k]) && args[k].length) request[k] = args[k]
     if (request.add && !request.add.length) delete request.add
-    const madeLine = (board) => `Made a new board for this session, ${pairOf(board).name}: a draft in Koinographa's folder (${board}) until the person saves it elsewhere.`
+    // A board an agent makes is asked to be shown, and the server waits for
+    // that, so that the change is made at once; the window moves on its own
+    // only then.
+    const makeBoard = async (name) => {
+      const board = await newSessionBoard({ session: ctx.session, project: ctx.project, name })
+      await askToShow(board)
+      await waitShown(board)
+      return board
+    }
     let t
-    let made = ''
-    // Whether Koinographa was asked to show the board: only a session's first.
-    let asked = false
+    let made = false
     if (args.newBoard !== undefined) {
       // A new board on request, beside whatever boards the session has.
       if (typeof args.board === 'string' && args.board.trim()) return 'Refused: give board (a board there is) or newBoard (a name for a new one), not both.'
       const name = cleanName(args.newBoard)
       if (!name) return 'Refused: newBoard is the name for a new board: a file name, without a folder.'
       if (!ctx.session) return 'Refused: a new board is made for a session, and this client has none.'
-      t = { board: await newSessionBoard({ session: ctx.session, project: ctx.project, name }) }
-      made = madeLine(t.board)
+      t = { board: await makeBoard(name) }
+      made = true
     } else {
       t = await target(args.board, ctx)
       if (t.error) return `Refused: ${t.error}.`
       if (t.several) return listing(t.several)
       if (t.none) {
         if (!ctx.session) return noBoard(ctx)
-        const board = await newSessionBoard({ session: ctx.session, project: ctx.project })
-        t = { board }
-        await askToShow(board)
-        await waitShown(board)
-        made = madeLine(board)
-        asked = true
+        t = { board: await makeBoard(null) }
+        made = true
       }
     }
     const reported = problems.length ? ` Problems: ${problems.join('; ')}.` : ''
     const result = Object.keys(request).length ? await send(t.board, request) : 'Nothing to change.'
     // Whether the new board is shown is said after the change, from the app's
     // state then, so that the two never disagree.
-    if (asked) {
+    let madeLine = ''
+    if (made) {
       const app = await appState()
-      made += app.board === resolve(t.board) ? ' Koinographa shows it.' : app.running ? ' Koinographa was asked to show it, and has not yet.' : ' Koinographa shows it when it next starts.'
+      const shown = app.board === resolve(t.board) ? 'Koinographa shows it.' : app.running ? 'Koinographa was asked to show it, and has not yet.' : 'Koinographa shows it when it next starts.'
+      madeLine = `Made a new board for this session, ${pairOf(t.board).name}: a draft in Koinographa's folder (${t.board}) until the person saves it elsewhere. ${shown}\n`
     }
-    if (made) made += '\n'
-    return `${header(t.board)}\n${made}${result}${reported}`
+    return `${header(t.board)}\n${madeLine}${result}${reported}`
   }
 
   async function answer(args, ctx) {
