@@ -487,9 +487,12 @@ describe('the board tools', () => {
     expect(await takeShowAsks()).toEqual([])
     // A later change the person asked for asks for the board to be shown again.
     const again = await t.call('board_change', { board: made, add: [{ kind: 'text', text: 'Asked' }] })
-    expect(again).toMatch(/Koinographa shows it when it next starts\.\nQueued: Koinographa is not running/)
+    expect(again).toMatch(/Koinographa shows it when it next starts, unless another board is asked for after it\.\nQueued: Koinographa is not running/)
     expect(await takeShowAsks()).toEqual([made])
     expect(await t.call('board_read', { board: made })).toMatch(/3 changes from agents wait for Koinographa to open this board/)
+    // A board there is, is not asked for when there is nothing to change on it.
+    expect(await t.call('board_change', { board: made })).toMatch(/\)\nNothing to change\.$/)
+    expect(await takeShowAsks()).toEqual([])
     // A board the agent makes of its own choosing is not asked to be shown.
     const ownBoard = await t.call('board_change', { newBoard: 'Own', unasked: true })
     expect(ownBoard).toMatch(/Made a new board for this session, Own: .* elsewhere\.\nNothing to change\.$/)
@@ -522,9 +525,44 @@ describe('the board tools', () => {
     expect(await t.call('board_read', { board: 'Plan' })).toMatch(/^Refused: 2 Koinographa boards are named "Plan"/)
     await writeAppMarker(b)
     const out = await t.call('board_read', { board: 'Plan' })
-    await clearAppMarker()
     expect(out).toMatch(/^Koinographa board: plan \(/)
     expect(out).toContain(b)
+    // A change by that name goes to the board shown, and asks for nothing.
+    const changed = await t.call('board_change', { board: 'PLAN', add: [{ kind: 'text', text: 'here' }] })
+    expect(changed).toMatch(/^Koinographa board: plan \(/)
+    expect((await pendingRequests(b)).length).toBe(1)
+    expect(await takeShowAsks()).toEqual([])
+    // Once the board shown is gone, its name falls back to the boards known.
+    await rm(b)
+    const gone = await t.call('board_read', { board: 'Plan' })
+    await clearAppMarker()
+    expect(gone).toMatch(/^Koinographa board: Plan \(/)
+  })
+
+  it('show a board there is for a change the person asked for, and make the change at once', async () => {
+    await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
+    const there = await makeBoard('There')
+    await writeAppMarker(await makeBoard('Other'))
+    // Stands in for the app: shows the board asked for, then answers its request.
+    const app = (async () => {
+      for (;;) {
+        const [asked] = await takeShowAsks()
+        if (asked) {
+          await writeAppMarker(asked)
+          for (;;) {
+            const [r] = await pendingRequests(asked)
+            if (r) return finishRequest(asked, r.id, { added: 1 })
+            await new Promise((res) => setTimeout(res, 20))
+          }
+        }
+        await new Promise((res) => setTimeout(res, 20))
+      }
+    })()
+    const out = await tools().call('board_change', { board: there, add: [{ kind: 'rectangle', text: 'Now' }] })
+    await app
+    await clearAppMarker()
+    expect(out).toMatch(/^Koinographa board: There \(.*\)\nKoinographa shows it\.\nDone: added 1/)
+    expect(out).not.toMatch(/Queued/)
   })
 
   it('make a board on request in a session with none, and say truly when Koinographa runs but has not shown it', async () => {

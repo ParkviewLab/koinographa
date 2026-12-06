@@ -17,6 +17,7 @@
 // This module imports nothing from Electron.
 
 import { readdir, mkdir, open, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { pairOf, exists, DRAWING, isDraft, writeAtomic, sidecarText, draftsDir, listDrafts, cleanName } from './files.js'
 import { loadSettings, updateSettings, checkSettings, cleanId } from './settings.js'
@@ -60,31 +61,29 @@ export async function removeFolder(folder) {
   await updateSettings((s) => ({ ...s, folders: s.folders.filter((x) => x !== f) }))
 }
 
-// The folders searched for boards, in order: those the person named, then
-// those of the boards opened recently.
-export async function searchFolders(settings = null) {
-  const s = settings ?? (await loadSettings())
-  const recent = s.recent.filter((p) => !isDraft(p)).map((p) => dirname(p))
-  return [...new Set([...s.folders, ...recent])]
-}
+// The folders of the boards opened recently, the drafts' left out.
+const recentFolders = (s) => [...new Set(s.recent.filter((p) => !isDraft(p)).map((p) => dirname(p)))]
 
-// The boards' drawings in `folders` and the folders below them, to a few
-// levels, leaving out hidden folders and node_modules, and stopping after a
-// set number of folders.
+// The boards' drawings in `folders` and the folders below them, `depth`
+// levels down, leaving out hidden folders, node_modules and the home
+// folder's Library, and stopping after a set number of folders. The folders
+// the person named are searched to a few levels; the folder of a board
+// opened recently is searched itself and no deeper, so that a board kept in
+// the home folder does not have the whole of it walked at every call.
 const DEPTH = 4
 const MAX_DIRS = 4000
-export async function boardsIn(folders) {
+export async function boardsIn(folders, { depth: max = DEPTH } = {}) {
   const out = []
-  let budget = MAX_DIRS
+  const library = join(homedir(), 'Library')
   const queue = folders.map((f) => [resolve(f), 0])
   const seen = new Set()
-  while (queue.length && budget-- > 0) {
-    const [dir, depth] = queue.shift()
-    if (seen.has(dir)) continue
+  for (let n = 0; n < queue.length && seen.size < MAX_DIRS; n++) {
+    const [dir, depth] = queue[n]
+    if (seen.has(dir) || dir === library) continue
     seen.add(dir)
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
     for (const e of entries) if (e.isFile() && !e.name.startsWith('.') && e.name.endsWith(DRAWING)) out.push(join(dir, e.name))
-    if (depth >= DEPTH) continue
+    if (depth >= max || seen.size + (queue.length - n - 1) >= MAX_DIRS) continue
     for (const e of entries) if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules') queue.push([join(dir, e.name), depth + 1])
   }
   return out
@@ -97,7 +96,7 @@ export async function boardsIn(folders) {
 // board just made or moved is never missed.
 export async function knownBoards(settings = null) {
   const s = settings ?? (await loadSettings())
-  const candidates = [...s.recent, ...s.attachments.map((a) => a.board), ...(await listDrafts()), ...(await boardsIn(await searchFolders(s)))]
+  const candidates = [...s.recent, ...s.attachments.map((a) => a.board), ...(await listDrafts()), ...(await boardsIn(s.folders)), ...(await boardsIn(recentFolders(s), { depth: 0 }))]
   const ids = new Set()
   const found = []
   for (const p of candidates) {

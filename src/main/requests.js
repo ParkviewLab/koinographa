@@ -152,11 +152,12 @@ export async function moveRequests(from, to) {
   }
 }
 
-// A board an agent has just made for its session is shown at once (decision
-// 20): the board tools' server leaves a file naming it in
+// A board that an agent changes or makes at the person's asking is shown at
+// once: the board tools' server leaves a file naming it in
 // `~/.koinographa/show/`, and the app, running or next started, takes each
-// such file once and shows the newest board named. Only the board's making
-// asks for it, so the window moves on its own only then.
+// such file once and shows the newest board named. A change of the agent's
+// own choosing asks for nothing, so the window moves on its own only for
+// what the person asked for.
 export const showDir = () => join(home(), 'show')
 export async function askToShow(drawing) {
   await mkdir(showDir(), { recursive: true })

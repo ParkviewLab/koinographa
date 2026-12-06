@@ -10,12 +10,13 @@
 // `board_read` reads the board's two files, with or without the app.
 // `board_answer` is carried out by the app when it shows the board, and is
 // otherwise written straight to the side-car. `board_change` is carried out
-// by the app's window, which draws the shapes; for a board the app is not
-// showing it waits and is made when the board is next opened there.
+// by the app's window, which draws the shapes: for a change the person asked
+// for, the app is asked to show the board; a change of the agent's own
+// choosing to a board the app is not showing waits until it is shown.
 
 import { resolve, isAbsolute } from 'node:path'
 import { stat } from 'node:fs/promises'
-import { pairOf, drawingFor, exists, cleanName, SIDECAR } from '../main/files.js'
+import { pairOf, drawingFor, exists, sameFile, cleanName, SIDECAR } from '../main/files.js'
 import { boardsOf, knownBoards, boardsNamed, newSessionBoard } from '../main/attachments.js'
 import { readBoard, answerOnDisk } from '../main/agentside.js'
 import { writeRequest, waitOutcome, appState, pendingRequests, askToShow, MAX_IMAGE_BYTES } from '../main/requests.js'
@@ -150,29 +151,33 @@ export function createTools({ context, waitMs = 4000 }) {
     }
   }
 
-  // Sends a request to the app and waits for its outcome when the app shows
-  // the board; otherwise leaves it waiting.
-  // After a new session board is asked to be shown, waits up to three seconds
-  // for Koinographa to show it, so that the first change is made at once.
+  // Whether the app shows `board`, by whatever path it is reached.
+  const shows = async (app, board) => Boolean(app.board) && (app.board === resolve(board) || (await sameFile(app.board, board)))
+
+  // After a board is asked to be shown, waits up to three seconds for
+  // Koinographa to show it, so that the change is made at once.
   async function waitShown(board) {
     for (let i = 0; i < 30; i++) {
       const app = await appState()
       if (!app.running) return false
-      if (app.board === resolve(board)) return true
+      if (await shows(app, board)) return true
       await new Promise((r) => setTimeout(r, 100))
     }
     return false
   }
 
+  // Sends a request to the app and waits for its outcome when the app shows
+  // the board; otherwise leaves it waiting. Answers `{ text, unshown }`:
+  // `unshown` when the request was left because the board was not shown.
   async function send(board, request) {
     const app = await appState()
     const id = await writeRequest(board, request)
-    if (app.board !== resolve(board)) {
+    if (!(await shows(app, board))) {
       const why = app.running ? 'Koinographa is showing another board' : 'Koinographa is not running'
-      return `Queued: ${why}, so the change waits and is made when this board is next opened in Koinographa. Until then board_read shows the board without it.`
+      return { unshown: true, text: `Queued: ${why}, so the change waits and is made when this board is next opened in Koinographa. Until then board_read shows the board without it.` }
     }
     const o = await waitOutcome(board, id, waitMs)
-    return o ? describeOutcome(o) : 'Sent: Koinographa has not answered within four seconds. The request is kept and is carried out when the app reads it.'
+    return { unshown: false, text: o ? describeOutcome(o) : 'Sent: Koinographa has not answered within four seconds. The request is kept and is carried out when the app reads it.' }
   }
 
   // Images are checked before they are sent, so that a wrong path is reported
@@ -228,22 +233,29 @@ export function createTools({ context, waitMs = 4000 }) {
       if (t.several) return listing(t.several)
       if (t.none) return `Refused: no Koinographa board is named and none is attached to ${whose(ctx)}, so nothing was changed. Name a board there is with "board" (its path or its name; board_read without a board lists them), or make a new one with "newBoard", a name that says what the board is for.`
     }
+    // A board there is, is asked for only when there is a change to make on
+    // it; a board just made is asked for whatever it holds.
+    const has = Object.keys(request).length > 0
     let showAsked = false
-    if (asked && (await appState()).board !== resolve(t.board)) {
+    if (asked && (made || has) && !(await shows(await appState(), t.board))) {
       await askToShow(t.board)
       await waitShown(t.board)
       showAsked = true
     }
     const reported = problems.length ? ` Problems: ${problems.join('; ')}.` : ''
-    let result = Object.keys(request).length ? await send(t.board, request) : 'Nothing to change.'
+    const sent = has ? await send(t.board, request) : { unshown: false, text: 'Nothing to change.' }
+    let result = sent.text
     // Whether the board is shown is said after the change, from the app's
-    // state then. A change left waiting just before the app opened the board
-    // is carried out on opening, and is not called queued beside "shows it".
+    // state then. A change left because the board was not shown, just before
+    // the app opened it, is carried out on opening, and is not called queued
+    // beside "shows it". Of several boards asked for together the app shows
+    // the newest, and the reply to the others says so.
     let shown = ''
     if (showAsked) {
       const app = await appState()
-      if (app.board === resolve(t.board) && result.startsWith('Queued:')) result = 'Sent: Koinographa opened the board just after the change was left for it, and carries it out on opening.'
-      shown = app.board === resolve(t.board) ? 'Koinographa shows it.' : app.running ? 'Koinographa was asked to show it, and has not yet.' : 'Koinographa shows it when it next starts.'
+      const now = await shows(app, t.board)
+      if (now && sent.unshown) result = 'Sent: Koinographa opened the board just after the change was left for it, and carries it out on opening.'
+      shown = now ? 'Koinographa shows it.' : app.running ? 'Koinographa was asked to show it, and has not yet; a board asked for after it may be shown in its place.' : 'Koinographa shows it when it next starts, unless another board is asked for after it.'
     }
     const madeLine = made ? `Made a new board for this session, ${pairOf(t.board).name}: a draft in Koinographa's folder (${t.board}) until the person saves it elsewhere.${shown ? ` ${shown}` : ''}\n` : shown ? `${shown}\n` : ''
     return `${header(t.board)}\n${madeLine}${result}${reported}`
@@ -260,7 +272,7 @@ export function createTools({ context, waitMs = 4000 }) {
     if (t.several) return listing(t.several)
     if (!Object.keys(request).length) return `${header(t.board)}\nNothing to answer.`
     const app = await appState()
-    if (app.board === resolve(t.board)) return `${header(t.board)}\n${await send(t.board, request)}`
+    if (await shows(app, t.board)) return `${header(t.board)}\n${(await send(t.board, request)).text}`
     return `${header(t.board)}\n${describeOutcome(await answerOnDisk(t.board, request))}`
   }
 

@@ -333,9 +333,10 @@ function takeRequests() {
   return taking
 }
 
-// A board an agent has just made for its session is shown (decision 20). Of
+// A board that an agent changes or makes at the person's asking is shown. Of
 // several asked for together, the newest is shown; a board no longer there is
-// passed over. Answers whether one was shown.
+// passed over, and the board already shown, by whatever path, is left as it
+// is. Answers whether one was shown.
 // An ask arriving while one is being taken is taken in another pass.
 let showing = null
 let showAgain = false
@@ -350,7 +351,7 @@ function showAsked() {
       const asked = await takeShowAsks()
       for (const p of asked.reverse()) {
         if (!(await exists(p))) continue
-        if (board?.paths.drawing !== p) await openFile(p)
+        if (board?.paths.drawing !== p && !(board && (await sameFile(board.paths.drawing, p)))) await openFile(p)
         break
       }
     } while (showAgain)
