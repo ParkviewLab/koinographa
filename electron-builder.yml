@@ -59,6 +59,9 @@ extraResources:
   - from: legal
     to: legal
     filter: ['**/*']
+  # The manual (Help > Koinographa Manual reads it from the app's resources).
+  - from: docs/manual.md
+    to: manual.md
   # Koinographa's Claude Code plugin, built to out/plugin/ by `npm run build`: a
   # local marketplace holding the plugin, as real files beside the app (Claude Code
   # cannot read a plugin out of app.asar). It is left out of app.asar above.

@@ -3,8 +3,8 @@
 //
 // Builds Koinographa's Claude Code plugin into out/plugin/: the plugin folder
 // (plugin/koinographa/, copied), its two scripts bundled with every dependency
-// into dist/ (Claude Code copies an installed plugin to a cache of its own, so
-// the plugin cannot reach this repository's node_modules), and a local
+// into dist/ (Claude Code may copy an installed plugin to a cache of its own, so
+// the plugin must not reach for this repository's node_modules), and a local
 // marketplace naming it. The plugin's version is the app's with a build stamp
 // after it, so that each build is a version Claude Code takes as new; a build
 // in CI (GITHUB_ACTIONS set) takes the app's version as it is, a release's or a

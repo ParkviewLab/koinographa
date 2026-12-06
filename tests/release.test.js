@@ -9,6 +9,7 @@ import { existsSync, readFileSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { licensesPage } from '../src/main/licenses-page.js'
+import { manualHtml, inline } from '../src/main/manual-page.js'
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 const PLUGIN = 'plugin/koinographa'
@@ -60,5 +61,46 @@ describe('the packaging', () => {
     const pkg = JSON.parse(read('package.json'))
     expect(read('plugin.vite.config.js')).toContain('pkg.version')
     expect(pkg.scripts.legal).toContain('legal:prepare')
+  })
+})
+
+describe('the manual page', () => {
+  it('makes headings, paragraphs, lists, code and links, escaping everything else', () => {
+    const html = manualHtml('<!--\nSPDX\n-->\n\n# T\n\nA <b>x</b> and `c<d` and **s** and [l](https://example.org/a).\nSecond line.\n\n- one\n- two\n\n```\nclaude <x>\n```\n')
+    expect(html).not.toContain('SPDX')
+    expect(html).toContain('<h1>T</h1>')
+    expect(html).toContain('A &lt;b&gt;x&lt;/b&gt; and <code>c&lt;d</code> and <strong>s</strong> and <a href="https://example.org/a" target="_blank">l</a>. Second line.')
+    expect(html).toContain('<ul>\n<li>one</li>\n<li>two</li>\n</ul>')
+    expect(html).toContain('<pre><code>claude &lt;x&gt;</code></pre>')
+  })
+
+  it('links only to http and https addresses', () => {
+    expect(inline('[x](javascript:alert(1))')).not.toContain('<a ')
+  })
+
+  it('renders the shipped manual, whole', () => {
+    const md = read('docs/manual.md')
+    const html = manualHtml(md)
+    expect(html).toContain('<h1>Koinographa manual</h1>')
+    expect(html).toContain('<hr>')
+    expect(html).toContain('<p class="foot">© 2026')
+    expect(html).not.toContain('**')
+    expect(html).not.toContain('\uE000')
+    expect(html).not.toContain('](')
+    expect(html).not.toContain('`')
+    expect(html).not.toContain('<sub>')
+    // No line of the source is left as literal text of a paragraph or an item.
+    for (const l of html.split('\n')) {
+      const m = /^<(?:p|li)[^>]*>(.*)$/.exec(l)
+      if (m) expect(m[1]).not.toMatch(/^(#{1,6} |---|\d+\. |\* |- )/)
+    }
+  })
+
+  it('ends a list at a line that follows it directly', () => {
+    expect(manualHtml('- one\n- two\nafter\n')).toBe('<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n<p>after</p>')
+  })
+
+  it('is shipped with the app', () => {
+    expect(read('electron-builder.yml')).toContain('from: docs/manual.md')
   })
 })
