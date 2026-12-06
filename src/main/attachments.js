@@ -1,37 +1,38 @@
 // SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Which boards a session works on. A board is attached to a session or to a
-// project, in this machine's settings, never in the board's files: a
-// session's id means something only on its own machine, and a board kept in
-// a synchronised folder is the same board on every workstation. A session
-// may have several boards.
+// Which boards a session works on, and the boards this machine knows. A board
+// is attached to a session in this machine's settings, never in the board's
+// files: a session's id means something only on its own machine, and a board
+// kept in a synchronised folder is the same board on every workstation. A
+// session may have several boards, and a board several sessions.
 //
-// A project's board is found by name: the board attached to the project on
-// this machine, or else the board named as the project (the repository's
-// name), looked for in the folders where this machine keeps boards and in the
-// folders of the boards opened recently. Folder paths differ between
-// machines; a name is the same on every workstation.
+// Any session, and any other MCP client, may name any board this machine
+// knows by its name: the boards attached to any session, the boards opened
+// recently, the boards in the folders where this machine keeps boards and in
+// the folders of the boards opened recently, and the drafts. Folder paths
+// differ between machines; a name is the same on every workstation. Where
+// Koinographa names a board, it gives a name no other known board has.
 //
 // This module imports nothing from Electron.
 
-import { readdir, mkdir, open } from 'node:fs/promises'
+import { readdir, mkdir, open, stat } from 'node:fs/promises'
 import { join, resolve, dirname } from 'node:path'
-import { pairOf, exists, DRAWING, isDraft, nextDraft, writeAtomic, sidecarText, draftsDir } from './files.js'
-import { loadSettings, updateSettings, checkSettings, cleanId, cleanProject } from './settings.js'
+import { pairOf, exists, DRAWING, isDraft, writeAtomic, sidecarText, draftsDir, listDrafts, cleanName } from './files.js'
+import { loadSettings, updateSettings, checkSettings, cleanId } from './settings.js'
 import { drawingText } from './board.js'
 
-const same = (a, b) => (a.session ? b.session === a.session : b.project === a.project) && b.board === a.board
+const same = (a, b) => b.session === a.session && b.board === a.board
 
-export async function attach({ board, session = null, project = null }) {
-  const a = session ? { board: resolve(board), session: cleanId(session) } : { board: resolve(board), project: cleanProject(project) }
-  if (!a.session && !a.project) throw new Error('A board is attached to a session or to a project.')
+export async function attach({ board, session }) {
+  const a = { board: resolve(board), session: cleanId(session) }
+  if (!a.session) throw new Error('A board is attached to a session.')
   await updateSettings((s) => (s.attachments.some((x) => same(a, x)) ? s : { ...s, attachments: [...s.attachments, a] }))
   return a
 }
 
-export async function detach({ board, session = null, project = null }) {
-  const a = session ? { board: resolve(board), session } : { board: resolve(board), project }
+export async function detach({ board, session }) {
+  const a = { board: resolve(board), session }
   await updateSettings((s) => ({ ...s, attachments: s.attachments.filter((x) => !same(a, x)) }))
 }
 
@@ -59,35 +60,21 @@ export async function removeFolder(folder) {
   await updateSettings((s) => ({ ...s, folders: s.folders.filter((x) => x !== f) }))
 }
 
-// The folders searched for a project's board, in order: those the person
-// named, then those of the boards opened recently.
+// The folders searched for boards, in order: those the person named, then
+// those of the boards opened recently.
 export async function searchFolders(settings = null) {
   const s = settings ?? (await loadSettings())
   const recent = s.recent.filter((p) => !isDraft(p)).map((p) => dirname(p))
   return [...new Set([...s.folders, ...recent])]
 }
 
-// Looks for the board named `name` in `folders` and the folders below them,
-// to a few levels, leaving out hidden folders and node_modules. Answers the
-// first found, or null.
+// The boards' drawings in `folders` and the folders below them, to a few
+// levels, leaving out hidden folders and node_modules, and stopping after a
+// set number of folders.
 const DEPTH = 4
 const MAX_DIRS = 4000
-// A search walks many folders, and the board tools' server and the watcher
-// ask often, so an answer is kept for a minute (one found, while it is still
-// there).
-const FOUND_MS = 60 * 1000
-const found = new Map()
-export async function findBoardByName(name, folders) {
-  const key = JSON.stringify([String(name).toLowerCase(), folders])
-  const hit = found.get(key)
-  if (hit && Date.now() - hit.at < FOUND_MS && (hit.board === null || (await exists(hit.board)))) return hit.board
-  const board = await searchByName(name, folders)
-  found.set(key, { board, at: Date.now() })
-  return board
-}
-export const forgetFound = () => found.clear()
-async function searchByName(name, folders) {
-  const want = `${name}${DRAWING}`.toLowerCase()
+export async function boardsIn(folders) {
+  const out = []
   let budget = MAX_DIRS
   const queue = folders.map((f) => [resolve(f), 0])
   const seen = new Set()
@@ -96,51 +83,104 @@ async function searchByName(name, folders) {
     if (seen.has(dir)) continue
     seen.add(dir)
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
-    const hit = entries.find((e) => e.isFile() && e.name.toLowerCase() === want)
-    if (hit) return join(dir, hit.name)
+    for (const e of entries) if (e.isFile() && !e.name.startsWith('.') && e.name.endsWith(DRAWING)) out.push(join(dir, e.name))
     if (depth >= DEPTH) continue
     for (const e of entries) if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules') queue.push([join(dir, e.name), depth + 1])
+  }
+  return out
+}
+
+// The boards this machine knows, each once (a board reached by two paths, by
+// a link or a change of case, is one board), and only those whose drawing is
+// there: the boards opened recently, in that order, then the others, the
+// most recently changed first. Looked for afresh at each call, so that a
+// board just made or moved is never missed.
+export async function knownBoards(settings = null) {
+  const s = settings ?? (await loadSettings())
+  const candidates = [...s.recent, ...s.attachments.map((a) => a.board), ...(await listDrafts()), ...(await boardsIn(await searchFolders(s)))]
+  const ids = new Set()
+  const found = []
+  for (const p of candidates) {
+    const st = await stat(p).catch(() => null)
+    if (!st?.isFile()) continue
+    const id = `${st.dev}:${st.ino}`
+    if (ids.has(id)) continue
+    ids.add(id)
+    found.push({ board: resolve(p), recent: s.recent.indexOf(p), mtime: st.mtimeMs })
+  }
+  const rank = (b) => (b.recent >= 0 ? b.recent : Infinity)
+  found.sort((a, b) => rank(a) - rank(b) || b.mtime - a.mtime)
+  return found.map((b) => b.board)
+}
+
+const nameKey = (name) => String(name).toLowerCase()
+
+// The known boards whose name (the drawing's file name without its extension)
+// is `name`, in any case.
+export async function boardsNamed(name, known = null) {
+  const want = nameKey(name)
+  return (known ?? (await knownBoards())).filter((b) => nameKey(pairOf(b).name) === want)
+}
+
+// Another known board named `name`, not one of `except` (by file identity),
+// or null.
+export async function nameTakenBy(name, { except = [] } = {}) {
+  const ids = new Set()
+  for (const p of except) {
+    const st = await stat(p).catch(() => null)
+    if (st) ids.add(`${st.dev}:${st.ino}`)
+  }
+  for (const b of await boardsNamed(name)) {
+    const st = await stat(b).catch(() => null)
+    if (st && !ids.has(`${st.dev}:${st.ino}`)) return b
   }
   return null
 }
 
-// A project's boards on this machine: those attached to it, or else the board
-// found by its name. Each as `{ board, how, project }`.
-export async function projectBoards(project, settings = null) {
-  const name = cleanProject(project)
-  if (!name) return []
-  const s = settings ?? (await loadSettings())
-  const attached = s.attachments.filter((a) => a.project === name).map((a) => ({ board: a.board, how: 'project', project: name }))
-  if (attached.length) return attached
-  const found = await findBoardByName(name, await searchFolders(s))
-  return found ? [{ board: found, how: 'project', project: name, byName: true }] : []
+// The boards of a session, each as `{ board }`: those attached to it whose
+// drawing is still there.
+export async function boardsOf({ session = null } = {}) {
+  if (!session) return []
+  const s = await loadSettings()
+  const out = []
+  for (const a of s.attachments) if (a.session === session && !out.some((x) => x.board === a.board) && (await exists(a.board))) out.push({ board: a.board })
+  return out
 }
 
-// The boards of a session: those attached to it, then those of its project.
-// Boards whose drawing is no longer there are left out.
-export async function boardsOf({ session = null, project = null } = {}) {
-  const s = await loadSettings()
-  const own = session ? s.attachments.filter((a) => a.session === session).map((a) => ({ board: a.board, how: 'session' })) : []
-  const all = [...own, ...(project ? await projectBoards(project, s) : [])]
-  const out = []
-  for (const b of all) if (!out.some((x) => x.board === b.board) && (await exists(b.board))) out.push(b)
-  return out
+// The drafts that `base` numbered gives, in order ("Plan", "Plan 2", …),
+// passing over the names of the boards this machine knows, so that a board
+// Koinographa names has a name of its own.
+async function* draftNames(base) {
+  const stem = cleanName(base) ?? 'Untitled'
+  const taken = new Set((await knownBoards()).map((b) => nameKey(pairOf(b).name)))
+  for (let i = 1; ; i++) {
+    const name = i === 1 ? stem : `${stem} ${i}`
+    if (taken.has(nameKey(name))) continue
+    const drawing = join(draftsDir(), `${name}${DRAWING}`)
+    if (!(await exists(drawing)) && !(await exists(pairOf(drawing).sidecar))) yield drawing
+  }
+}
+
+// A place for a new draft, named `base` or numbered after it, that no known
+// board's name takes. Nothing is written there.
+export async function newDraftPath(base = 'Untitled') {
+  for await (const drawing of draftNames(base)) return drawing
 }
 
 // Makes a new board for a session, as a draft in Koinographa's folder until
 // the person saves it elsewhere, and attaches it to the session. Its name is
-// the one given, or the session's project's with "session" after it.
-export async function newSessionBoard({ session, project = null, name = null }) {
+// the one given, or "Untitled", numbered when another known board has it.
+export async function newSessionBoard({ session, name = null }) {
   // The board is made only when its attachment can be recorded.
   await checkSettings()
   await mkdir(draftsDir(), { recursive: true })
   // The name is claimed by making the file, so that two boards made at once
   // never take the same one.
   let drawing
-  for (;;) {
-    drawing = await nextDraft(name ?? `${project ?? 'Agent'} session`)
+  for await (const d of draftNames(name ?? 'Untitled')) {
     try {
-      await (await open(drawing, 'wx')).close()
+      await (await open(d, 'wx')).close()
+      drawing = d
       break
     } catch (err) {
       if (err.code !== 'EEXIST') throw err

@@ -16,7 +16,7 @@ import { ownerPid } from '../main/sessions.js'
 import { VERSION } from '../main/version.js'
 
 const INSTRUCTIONS =
-  "Koinographa's board tools. A board is two files kept where the person chooses: a drawing, Name.excalidraw, and its side-car, Name.board.json. These tools act on those files only; tools of the same names from another server act on other boards. Name the board with \"board\" (its path or its name) when the session has several."
+  "Koinographa's board tools. A board is two files kept where the person chooses: a drawing, Name.excalidraw, and its side-car, Name.board.json. These tools act on those files only; tools of the same names from another server act on other boards. Name the board with \"board\" (its path, or the name of any board this machine knows); it may be left out when one board is attached to the session. A new board is made only with newBoard in board_change."
 
 export function createServer({ context = null, waitMs } = {}) {
   if (!context) {

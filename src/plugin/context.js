@@ -7,19 +7,19 @@
 // server's session is the one recorded last for its parent process, which
 // follows a session cleared under a new id. Failing that, Claude Code's
 // CLAUDE_CODE_SESSION_ID, when it is set; KOINOGRAPHA_SESSION names one
-// outright. Another MCP client has no session: its boards are named by path,
-// or found for the project of the folder it runs in.
+// outright. Another MCP client has no session: it names boards by path or by
+// name. The folder is the one relative paths are taken from.
 
-import { readSession, sessionOfProcess, projectName, ownerPid } from '../main/sessions.js'
+import { readSession, sessionOfProcess, ownerPid } from '../main/sessions.js'
 
 export async function sessionContext({ env = process.env, ppid = null, cwd = process.cwd() } = {}) {
   const named = async (id) => {
     const r = await readSession(id)
-    return r ? { session: r.id, project: r.project, cwd: r.cwd } : { session: id, project: await projectName(cwd), cwd }
+    return r ? { session: r.id, cwd: r.cwd } : { session: id, cwd }
   }
   if (env.KOINOGRAPHA_SESSION) return named(env.KOINOGRAPHA_SESSION)
   const r = await sessionOfProcess(ppid ?? ownerPid())
-  if (r) return { session: r.id, project: r.project, cwd: r.cwd }
+  if (r) return { session: r.id, cwd: r.cwd }
   if (env.CLAUDE_CODE_SESSION_ID) return named(env.CLAUDE_CODE_SESSION_ID)
-  return { session: null, project: await projectName(cwd), cwd }
+  return { session: null, cwd }
 }

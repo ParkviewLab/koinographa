@@ -3,9 +3,9 @@
 //
 // Koinographa's settings on this machine, in its own folder: what belongs to
 // one machine is kept here and never in a board's files. The boards opened
-// most recently, most recent first; the attachments of boards to sessions and
-// projects; and the folders where this machine keeps boards, searched for a
-// project's board by name. Keys this version does not know are kept.
+// most recently, most recent first; the attachments of boards to sessions;
+// and the folders where this machine keeps boards, searched for boards by
+// name. Keys this version does not know are kept.
 //
 // The app, the board tools' server of each session and the plugin's hooks
 // all write this file, so every change is made under a lock, from the file as
@@ -21,19 +21,18 @@ export const settingsFile = () => join(home(), 'settings.json')
 
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 const isBoard = (p) => typeof p === 'string' && p.endsWith(DRAWING)
-// A session's id as Claude Code gives it, or a project's name.
+// A session's id as Claude Code gives it.
 export const cleanId = (s) => (typeof s === 'string' && /^[\w.-]{1,120}$/.test(s) ? s : null)
-export const cleanProject = (s) => (typeof s === 'string' && s.trim() && s.length <= 200 && !/[/\\\0]/.test(s) ? s.trim() : null)
 
-// An attachment joins a board to one session or to one project.
+// An attachment joins a board to one session. One that names no session (an
+// earlier version's attachment to a project, say) is dropped, and so is gone
+// from the file at its next write.
 function cleanAttachment(a) {
   if (!isObject(a) || !isBoard(a.board)) return null
   const session = cleanId(a.session)
-  const project = session ? null : cleanProject(a.project)
-  if (!session && !project) return null
-  return session ? { board: a.board, session } : { board: a.board, project }
+  return session ? { board: a.board, session } : null
 }
-const attachmentKey = (a) => `${a.board}\0${a.session ? `s:${a.session}` : `p:${a.project}`}`
+const attachmentKey = (a) => `${a.board}\0${a.session}`
 
 export function cleanSettings(raw) {
   const rest = isObject(raw) ? raw : {}

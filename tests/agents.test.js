@@ -5,15 +5,15 @@
 // registry, request files, answers written to a side-car, and the board
 // tools, against scratch folders with KOINOGRAPHA_HOME in a temporary folder.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtemp, rm, readFile, writeFile, mkdir, readdir, rename } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdtemp, rm, readFile, writeFile, mkdir, readdir, symlink } from 'node:fs/promises'
+import { tmpdir, homedir } from 'node:os'
 import { join } from 'node:path'
-import { execFileSync, spawn } from 'node:child_process'
-import { pairOf, draftsDir, sidecarText, isDraft } from '../src/main/files.js'
+import { spawn } from 'node:child_process'
+import { pairOf, draftsDir, sidecarText, isDraft, listDrafts } from '../src/main/files.js'
 import { drawingText, openBoard } from '../src/main/board.js'
 import { loadSettings, updateSettings, noteRecent, settingsFile } from '../src/main/settings.js'
-import { attach, detach, attachmentsOf, moveAttachments, boardsOf, findBoardByName, projectBoards, addFolder, newSessionBoard, forgetFound } from '../src/main/attachments.js'
-import { registerSession, readSession, runningSessions, sessionOfProcess, projectName, nameFromRemote } from '../src/main/sessions.js'
+import { attach, detach, attachmentsOf, moveAttachments, boardsOf, knownBoards, boardsNamed, nameTakenBy, newDraftPath, addFolder, newSessionBoard } from '../src/main/attachments.js'
+import { registerSession, readSession, runningSessions, sessionOfProcess, sessionLabel } from '../src/main/sessions.js'
 import { writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, clearAppMarkerSync, appState, takeShowAsks } from '../src/main/requests.js'
 import { applyAnswer, answerOnDisk, readBoard, carryOutRequests } from '../src/main/agentside.js'
 import { createTools } from '../src/plugin/tools.js'
@@ -60,9 +60,24 @@ describe('settings', () => {
     expect(s.folders).toEqual(['/b'])
   })
 
-  it('drop attachments that name no board, or both or neither of a session and a project', async () => {
-    await updateSettings((s) => ({ ...s, attachments: [{ board: '/x.png', session: 's' }, { board: '/x.excalidraw' }, { board: '/x.excalidraw', session: '../bad' }, { board: '/y.excalidraw', project: 'p' }] }))
-    expect((await loadSettings()).attachments).toEqual([{ board: '/y.excalidraw', project: 'p' }])
+  it('drop attachments that name no board or no session', async () => {
+    await updateSettings((s) => ({ ...s, attachments: [{ board: '/x.png', session: 's' }, { board: '/x.excalidraw' }, { board: '/x.excalidraw', session: '../bad' }, { board: '/y.excalidraw', session: 's' }] }))
+    expect((await loadSettings()).attachments).toEqual([{ board: '/y.excalidraw', session: 's' }])
+  })
+
+  it("drop an earlier version's attachments to a project when read, and so from the file at its next write, keeping folders and recent boards", async () => {
+    await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
+    const raw = { recent: ['/b/One.excalidraw'], folders: ['/b'], attachments: [{ board: '/b/One.excalidraw', project: 'koinographa' }, { board: '/b/One.excalidraw', session: 's1' }] }
+    await writeFile(settingsFile(), JSON.stringify(raw))
+    expect((await loadSettings()).attachments).toEqual([{ board: '/b/One.excalidraw', session: 's1' }])
+    // Read only: the file is not written.
+    expect(JSON.parse(await readFile(settingsFile(), 'utf8'))).toEqual(raw)
+    await noteRecent('/b/Two.excalidraw')
+    const after = JSON.parse(await readFile(settingsFile(), 'utf8'))
+    expect(after.attachments).toEqual([{ board: '/b/One.excalidraw', session: 's1' }])
+    expect(after.folders).toEqual(['/b'])
+    expect(after.recent).toEqual(['/b/Two.excalidraw', '/b/One.excalidraw'])
+    await expect(attach({ board: '/b/One.excalidraw' })).rejects.toThrow(/attached to a session/)
   })
 
   it('lose no change when several processes write at once', async () => {
@@ -79,20 +94,18 @@ describe('settings', () => {
 })
 
 describe('attachments', () => {
-  it('attach a board to sessions and projects, several to one session, and detach', async () => {
+  it('attach a board to sessions, several to one session, and detach', async () => {
     const one = await makeBoard('One')
     const two = await makeBoard('Two')
     await attach({ board: one, session: 's1' })
     await attach({ board: two, session: 's1' })
     await attach({ board: one, session: 's1' })
-    await attach({ board: one, project: 'proj' })
+    await attach({ board: one, session: 's2' })
     expect((await boardsOf({ session: 's1' })).map((b) => b.board)).toEqual([one, two])
-    expect(await attachmentsOf(one)).toEqual([{ board: one, session: 's1' }, { board: one, project: 'proj' }])
+    expect(await attachmentsOf(one)).toEqual([{ board: one, session: 's1' }, { board: one, session: 's2' }])
     await detach({ board: one, session: 's1' })
-    expect((await boardsOf({ session: 's1', project: 'proj' })).map((b) => [b.board, b.how])).toEqual([
-      [two, 'session'],
-      [one, 'project'],
-    ])
+    expect((await boardsOf({ session: 's1' })).map((b) => b.board)).toEqual([two])
+    expect(await boardsOf({})).toEqual([])
   })
 
   it('follow a board that is moved', async () => {
@@ -108,82 +121,66 @@ describe('attachments', () => {
     expect(await boardsOf({ session: 's1' })).toEqual([])
   })
 
-  it("find a project's board by name in the board folders and the folders of recent boards", async () => {
-    const deep = await makeBoard('koinographa', { where: join(folder, 'Plans', 'Koinographa') })
-    await mkdir(join(folder, '.hidden'))
-    await makeBoard('koinographa', { where: join(folder, '.hidden') })
-    expect(await findBoardByName('Koinographa', [folder])).toBe(deep)
-    expect(await projectBoards('koinographa')).toEqual([])
+  it('know the boards attached to any session, the recent boards, those in the folders and the folders of recent boards, and the drafts', async () => {
+    const deep = await makeBoard('Deep', { where: join(folder, 'Plans', 'Koinographa') })
+    await makeBoard('Hidden', { where: join(folder, '.hidden') })
+    await makeBoard('Module', { where: join(folder, 'node_modules') })
+    const tooDeep = await makeBoard('TooDeep', { where: join(folder, 'a', 'b', 'c', 'd', 'e') })
+    const elsewhere = join(dir, 'elsewhere')
+    const recent = await makeBoard('Recent', { where: elsewhere })
+    const besideRecent = await makeBoard('Beside', { where: elsewhere })
+    const attached = await makeBoard('Attached', { where: join(dir, 'other') })
+    const draft = await newDraftPath()
+    await mkdir(draftsDir(), { recursive: true })
+    await writeFile(draft, drawingText())
+    expect(await knownBoards()).toEqual([draft])
     await addFolder(folder)
-    expect((await projectBoards('koinographa'))[0]).toMatchObject({ board: deep, byName: true })
-    // A board the person attached to the project comes first.
-    const chosen = await makeBoard('Design')
-    await attach({ board: chosen, project: 'koinographa' })
-    expect((await projectBoards('koinographa')).map((b) => b.board)).toEqual([chosen])
+    await noteRecent(recent)
+    await attach({ board: attached, session: 'someone-else' })
+    // Gone boards are left out.
+    await attach({ board: join(folder, 'Gone.excalidraw'), session: 's1' })
+    const known = await knownBoards()
+    expect(known[0]).toBe(recent)
+    expect(new Set(known)).toEqual(new Set([recent, besideRecent, attached, draft, deep]))
+    expect(known).not.toContain(tooDeep)
+    // A board reached by two paths (a link) is one board.
+    await symlink(folder, join(dir, 'link'))
+    await addFolder(join(dir, 'link'))
+    expect((await knownBoards()).filter((b) => b.endsWith('Deep.excalidraw'))).toHaveLength(1)
+    // By name, in any case; a board just made is found at once.
+    expect(await boardsNamed('deep')).toEqual([deep])
+    const fresh = await makeBoard('Fresh', { where: join(folder, 'Plans') })
+    expect(await boardsNamed('FRESH')).toEqual([fresh])
   })
 
-  it('make a draft board for a session, attached to it', async () => {
-    const d = await newSessionBoard({ session: 's1', project: 'proj' })
+  it('tell when another known board bears a name, passing over the board itself', async () => {
+    const plan = await makeBoard('Plan')
+    await addFolder(folder)
+    const mine = await makeBoard('Mine', { where: join(dir, 'mine') })
+    expect(await nameTakenBy('plan', { except: [mine] })).toBe(plan)
+    expect(await nameTakenBy('Plan', { except: [plan] })).toBeNull()
+    expect(await nameTakenBy('Other', { except: [mine] })).toBeNull()
+  })
+
+  it('make a numbered draft board for a session, attached to it, named apart from every known board', async () => {
+    const d = await newSessionBoard({ session: 's1' })
     expect(isDraft(d)).toBe(true)
-    expect(pairOf(d).name).toBe('proj session')
+    expect(pairOf(d).name).toBe('Untitled')
     expect((await boardsOf({ session: 's1' })).map((b) => b.board)).toEqual([d])
     expect(JSON.parse(await readFile(d, 'utf8')).elements).toEqual([])
-    expect(await newSessionBoard({ session: 's2', project: 'proj' })).toBe(join(draftsDir(), 'proj session 2.excalidraw'))
+    expect(await newSessionBoard({ session: 's2' })).toBe(join(draftsDir(), 'Untitled 2.excalidraw'))
+    // A board of the name outside the drafts is passed over too.
+    await makeBoard('untitled 3')
+    await addFolder(folder)
+    expect(await newDraftPath()).toBe(join(draftsDir(), 'Untitled 4.excalidraw'))
   })
 })
 
 describe('sessions', () => {
-  it("name a project by its remote's repository, or by the folder of its common git directory", async () => {
-    expect(nameFromRemote('git@github.com:ParkviewLab/koinographa.git')).toBe('koinographa')
-    expect(nameFromRemote('https://github.com/ParkviewLab/koinographa')).toBe('koinographa')
-    const repo = join(dir, 'proj')
-    await mkdir(repo)
-    const git = (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: 'ignore' })
-    git('init', '-q')
-    git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x')
-    git('worktree', 'add', '-q', join(dir, 'proj-feature-x'))
-    expect(await projectName(join(dir, 'proj-feature-x'))).toBe('proj')
-    git('remote', 'add', 'origin', 'https://example.org/org/the-repo.git')
-    expect(await projectName(join(dir, 'proj-feature-x'))).toBe('the-repo')
-    expect(await projectName(folder)).toBe('notes')
-  })
-
-  it('name a container folder of worktrees for its repository, and not for a repository it only lies in', async () => {
-    const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { stdio: 'ignore' })
-    // An outer repository of notes holding a folder of clones, as ~/dev holds github/.
-    const outer = join(dir, 'dev')
-    await mkdir(join(outer, 'github', 'koinographa'), { recursive: true })
-    await writeFile(join(outer, 'notes.md'), 'x')
-    git(outer, 'init', '-q')
-    git(outer, 'add', 'notes.md')
-    git(outer, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x')
-    const container = join(outer, 'github', 'koinographa')
-    // With its worktrees: their repository's name.
-    const repo = join(container, 'koinographa-develop')
-    await mkdir(repo)
-    git(repo, 'init', '-q')
-    git(repo, 'remote', 'add', 'origin', 'git@github.com:ParkviewLab/the-board.git')
-    expect(await projectName(container)).toBe('the-board')
-    expect(await projectName(repo)).toBe('the-board')
-    expect(await projectName(outer)).toBe('dev')
-    // A folder the repository does not track, up to its top: the repository's.
-    const loose = join(outer, 'github', 'loose')
-    await mkdir(loose)
-    expect(await projectName(loose)).toBe('dev')
-    const built = join(repo, 'out', 'plugin')
-    await mkdir(built, { recursive: true })
-    expect(await projectName(built)).toBe('the-board')
-    // Unless another repository's .git is passed on the way.
-    const inner = join(outer, 'github', 'inner')
-    await mkdir(join(inner, '.git', 'x'), { recursive: true })
-    await mkdir(join(inner, 'sub'))
-    expect(await projectName(join(inner, 'sub'))).toBe('sub')
-  })
-
   it('make no draft for a session while the settings cannot be read', async () => {
     await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
     await writeFile(settingsFile(), 'broken')
-    await expect(newSessionBoard({ session: 's1', project: 'proj' })).rejects.toThrow(/cannot be read/)
+    await expect(newSessionBoard({ session: 's1' })).rejects.toThrow(/cannot be read/)
     expect(await readdir(process.env.KOINOGRAPHA_HOME)).not.toContain('drafts')
   })
 
@@ -209,22 +206,26 @@ describe('sessions', () => {
     expect(sent).toHaveLength(4)
   })
 
-  it("set a session's project at its start only, from the folder Claude Code started in", async () => {
+  it("set a session's folder at its start only, record no project, and name the session by folder, time and id", async () => {
     const a = join(dir, 'alpha')
     const b = join(dir, 'beta')
-    await mkdir(a)
-    await mkdir(b)
     await registerSession({ id: 's1', cwd: a, pid: 1, start: true })
     await registerSession({ id: 's1', cwd: b, pid: 1 })
-    expect(await readSession('s1')).toMatchObject({ cwd: a, project: 'alpha' })
+    const r = await readSession('s1')
+    expect(r.cwd).toBe(a)
+    expect(r).not.toHaveProperty('project')
     await registerSession({ id: 's1', cwd: b, pid: 1, start: true })
-    expect((await readSession('s1')).project).toBe('beta')
+    expect((await readSession('s1')).cwd).toBe(b)
+    const label = sessionLabel({ id: 'abcdef123456', cwd: b, at: '2026-12-06T10:00:00Z' })
+    expect(label.startsWith(`${b} · started `)).toBe(true)
+    expect(label.endsWith(' · abcdef12')).toBe(true)
+    expect(sessionLabel({ id: 'abcdef123456', cwd: join(homedir(), 'dev'), at: null })).toBe('~/dev · started ? · abcdef12')
   })
 
   it('take as a process\'s session the one recorded last, after a session resumed in place', async () => {
-    await registerSession({ id: 'first', cwd: folder, pid: process.pid, project: 'p' })
+    await registerSession({ id: 'first', cwd: folder, pid: process.pid })
     await new Promise((r) => setTimeout(r, 5))
-    await registerSession({ id: 'second', cwd: folder, pid: process.pid, project: 'p' })
+    await registerSession({ id: 'second', cwd: folder, pid: process.pid })
     expect((await sessionOfProcess(process.pid)).id).toBe('second')
     await new Promise((r) => setTimeout(r, 5))
     // /resume of the first, in the same Claude Code.
@@ -234,10 +235,10 @@ describe('sessions', () => {
   })
 
   it('record sessions, list those running, and find the one a process runs', async () => {
-    await registerSession({ id: 'old', cwd: folder, pid: process.pid, project: 'p' })
+    await registerSession({ id: 'old', cwd: folder, pid: process.pid })
     await new Promise((r) => setTimeout(r, 5))
-    await registerSession({ id: 'new', cwd: folder, pid: process.pid, project: 'p' })
-    await registerSession({ id: 'gone', cwd: folder, pid: 999999, project: 'p' })
+    await registerSession({ id: 'new', cwd: folder, pid: process.pid })
+    await registerSession({ id: 'gone', cwd: folder, pid: 999999 })
     expect((await runningSessions()).map((r) => r.id)).toEqual(['new'])
     expect((await sessionOfProcess(process.pid)).id).toBe('new')
     // Recorded again at the end of a turn: the time it was first recorded stays.
@@ -249,10 +250,10 @@ describe('sessions', () => {
   })
 
   it('give the server its session from its parent process, the environment, or none', async () => {
-    await registerSession({ id: 's1', cwd: folder, pid: 4242, project: 'p' })
-    expect(await sessionContext({ env: {}, ppid: 4242, cwd: dir })).toEqual({ session: 's1', project: 'p', cwd: folder })
+    await registerSession({ id: 's1', cwd: folder, pid: 4242 })
+    expect(await sessionContext({ env: {}, ppid: 4242, cwd: dir })).toEqual({ session: 's1', cwd: folder })
     expect((await sessionContext({ env: { CLAUDE_CODE_SESSION_ID: 's1' }, ppid: 1, cwd: dir })).session).toBe('s1')
-    expect(await sessionContext({ env: {}, ppid: 1, cwd: folder })).toEqual({ session: null, project: 'notes', cwd: folder })
+    expect(await sessionContext({ env: {}, ppid: 1, cwd: folder })).toEqual({ session: null, cwd: folder })
   })
 })
 
@@ -353,44 +354,76 @@ describe('answers', () => {
 })
 
 describe('the board tools', () => {
-  const ctx = { session: 's1', project: 'proj', cwd: null }
+  const ctx = { session: 's1', cwd: null }
   const tools = (c = ctx) => createTools({ context: async () => c, waitMs: 1500 })
 
-  it('list the boards of a session with several, and read one by path or name', async () => {
+  it('list the boards attached to a session with several, and read one by path or name', async () => {
     const one = await makeBoard('One')
     const two = await makeBoard('Two')
     await attach({ board: one, session: 's1' })
-    await attach({ board: two, project: 'proj' })
+    await attach({ board: two, session: 's1' })
     const t = tools()
     const list = await t.call('board_read', {})
-    expect(list).toMatch(/This session has 2 Koinographa boards/)
+    expect(list).toMatch(/^2 Koinographa boards are attached to this session/)
     expect(list).toContain(one)
+    expect(list).not.toMatch(/project/)
     expect(await t.call('board_read', { board: 'two' })).toMatch(/^Koinographa board: Two \(/)
     expect(await t.call('board_read', { board: one })).toMatch(/\[a\] rectangle "One"/)
     expect(await t.call('board_read', { board: join(folder, 'None.excalidraw') })).toMatch(/^Refused: there is no board/)
-    expect(await t.call('board_read', { board: 'Nameless' })).toMatch(/^Refused: no board named "Nameless"/)
+    expect(await t.call('board_read', { board: 'Nameless' })).toMatch(/^Refused: no Koinographa board named "Nameless" is known on this machine \(to make a new board of that name, give newBoard in board_change\)\.$/)
   })
 
-  it('say when a session has no board, and make one at its first change', async () => {
+  it('find a board by its name amongst the drafts, the recent boards and the folders, for a session with nothing attached', async () => {
     const t = tools()
-    expect(await t.call('board_read', {})).toMatch(/No Koinographa board is attached to this session/)
-    expect(await t.call('board_answer', { reviewed: true })).toMatch(/No Koinographa board/)
-    const out = await t.call('board_change', { add: [{ kind: 'rectangle', text: 'Start' }] })
-    expect(out).toMatch(/Made a new board for this session, proj session/)
-    expect(out).toMatch(/Queued: Koinographa is not running/)
-    expect(out).toMatch(/Koinographa shows it when it next starts/)
-    const [b] = await boardsOf({ session: 's1' })
-    expect(isDraft(b.board)).toBe(true)
-    // The new board is asked to be shown, once.
-    expect(await takeShowAsks()).toEqual([b.board])
+    const draft = await newDraftPath('Sketch')
+    await mkdir(draftsDir(), { recursive: true })
+    await writeFile(draft, drawingText())
+    const recent = await makeBoard('Recent', { where: join(dir, 'elsewhere') })
+    await noteRecent(recent)
+    const kept = await makeBoard('Kept', { where: join(folder, 'deep', 'down') })
+    await addFolder(folder)
+    expect(await t.call('board_read', { board: 'sketch' })).toMatch(/^Koinographa board: Sketch \(/)
+    expect(await t.call('board_read', { board: 'RECENT' })).toContain(`(${recent})`)
+    expect(await t.call('board_change', { board: 'Kept', remove: ['a'] })).toMatch(/^Koinographa board: Kept .*\nQueued/s)
+    expect((await pendingRequests(kept))[0].request.remove).toEqual(['a'])
+    // Another client, with no session, names boards the same way.
+    expect(await tools({ session: null, cwd: null }).call('board_answer', { board: 'kept', reviewed: true })).toMatch(/^Koinographa board: Kept .*\nDone: marked the review done/s)
+  })
+
+  it('refuse a name that two boards bear, listing both by path, even when one is attached to the session', async () => {
+    const a = await makeBoard('Plan', { where: join(folder, 'a') })
+    const b = await makeBoard('plan', { where: join(dir, 'b') })
+    await addFolder(folder)
+    await noteRecent(b)
+    await attach({ board: a, session: 's1' })
+    for (const call of [['board_read', {}], ['board_change', { add: [{ kind: 'text', text: 'x' }] }], ['board_answer', { reviewed: true }]]) {
+      const out = await tools().call(call[0], { ...call[1], board: 'Plan' })
+      expect(out).toMatch(/^Refused: 2 Koinographa boards are named "Plan"; name one by its path:\n- /)
+      expect(out).toContain(`- ${a}`)
+      expect(out).toContain(`- ${b}`)
+    }
+    expect(await pendingRequests(a)).toEqual([])
+    // By path, each is taken.
+    expect(await tools().call('board_read', { board: b })).toContain(`(${b})`)
+  })
+
+  it('with no board named and none attached: list the known boards to read, refuse an answer, and refuse a change, making no board', async () => {
+    const t = tools()
+    expect(await t.call('board_read', {})).toMatch(/^No Koinographa board is attached to this session\. .*\nThis machine knows no Koinographa board yet\.$/s)
+    const boards = []
+    for (let i = 0; i < 32; i++) boards.push(await makeBoard(`B${i}`))
+    await addFolder(folder)
+    await noteRecent(boards[5])
+    const list = await t.call('board_read', {})
+    expect(list).toMatch(/The Koinographa boards this machine knows, most recently used first \(the first 30 of 32\):\n- B5: /)
+    expect(list.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(30)
+    expect(list).toMatch(/…and 2 more, not listed\.$/)
+    expect(await t.call('board_answer', { reviewed: true })).toMatch(/^Refused: no Koinographa board is named and none is attached to this session\. Name the board/)
+    expect(await t.call('board_change', { add: [{ kind: 'rectangle', text: 'Start' }] })).toMatch(/^Refused: no Koinographa board is named and none is attached to this session, so nothing was changed\. .*newBoard/)
+    expect(await listDrafts()).toEqual([])
+    expect(await boardsOf({ session: 's1' })).toEqual([])
     expect(await takeShowAsks()).toEqual([])
-    // A later change to it asks for nothing to be shown.
-    await t.call('board_change', { add: [{ kind: 'text', text: 'Later' }] })
-    expect(await takeShowAsks()).toEqual([])
-    expect((await pendingRequests(b.board))[0].request.add).toEqual([{ kind: 'rectangle', text: 'Start' }])
-    expect(await t.call('board_read', {})).toMatch(/2 changes from agents wait for Koinographa to open this board/)
-    // A client with no session makes no board.
-    expect(await tools({ session: null, project: null, cwd: null }).call('board_change', { add: [{ kind: 'text', text: 'x' }] })).toMatch(/attached to this client/)
+    expect(await tools({ session: null, cwd: null }).call('board_change', { add: [{ kind: 'text', text: 'x' }] })).toMatch(/^Refused: .*attached to this client, which has no session/)
   })
 
   it('make the first change at once when Koinographa shows the new board in time', async () => {
@@ -416,7 +449,7 @@ describe('the board tools', () => {
         await new Promise((res) => setTimeout(res, 20))
       }
     })()
-    const out = await tools().call('board_change', { add: [{ kind: 'rectangle', text: 'Now' }] })
+    const out = await tools().call('board_change', { newBoard: 'Now', add: [{ kind: 'rectangle', text: 'Now' }] })
     stop = true
     await app
     await clearAppMarker()
@@ -428,7 +461,7 @@ describe('the board tools', () => {
   it('say truly when Koinographa runs but has not shown the new board', async () => {
     await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
     await writeAppMarker(await makeBoard('Other'))
-    const out = await tools().call('board_change', { add: [{ kind: 'rectangle', text: 'Wait' }] })
+    const out = await tools().call('board_change', { newBoard: 'Wait', add: [{ kind: 'rectangle', text: 'Wait' }] })
     await clearAppMarker()
     expect(out).toMatch(/Koinographa was asked to show it, and has not yet/)
     expect(out).toMatch(/Queued: Koinographa is showing another board/)
@@ -456,6 +489,14 @@ describe('the board tools', () => {
     expect(empty).toMatch(/Made a new board for this session, Sketch 2: /)
     expect(empty).toMatch(/Nothing to change\.$/)
     expect(await takeShowAsks()).toEqual([join(draftsDir(), 'Sketch 2.excalidraw')])
+    // A later change to it asks for nothing to be shown.
+    await t.call('board_change', { board: made, add: [{ kind: 'text', text: 'Later' }] })
+    expect(await takeShowAsks()).toEqual([])
+    expect(await t.call('board_read', { board: made })).toMatch(/2 changes from agents wait for Koinographa to open this board/)
+    // Numbered against every board this machine knows, not only the drafts.
+    await makeBoard('switch', { where: join(folder, 'deep') })
+    await addFolder(folder)
+    expect(await t.call('board_change', { newBoard: 'Switch' })).toMatch(/Made a new board for this session, Switch 2: /)
     // No board is made when nothing asked for it could be added, or for a
     // name the file system would refuse or that holds a line break.
     const before = (await boardsOf({ session: 's1' })).length
@@ -467,7 +508,7 @@ describe('the board tools', () => {
     expect(await t.call('board_change', { board: 'One', newBoard: 'Two' })).toMatch(/^Refused: give board .* or newBoard/)
     expect(await t.call('board_change', { newBoard: 'a/b' })).toMatch(/^Refused: newBoard is the name/)
     expect(await t.call('board_change', { newBoard: '  ' })).toMatch(/^Refused: newBoard is the name/)
-    expect(await tools({ session: null, project: null, cwd: null }).call('board_change', { newBoard: 'Free' })).toMatch(/^Refused: a new board is made for a session/)
+    expect(await tools({ session: null, cwd: null }).call('board_change', { newBoard: 'Free' })).toMatch(/^Refused: a new board is made for a session/)
     expect(await t.call('board_change', { board: 'Nameless', add: [{ kind: 'text', text: 'x' }] })).toMatch(/give newBoard in board_change/)
   })
 
@@ -593,7 +634,7 @@ describe("the app's side of the requests", () => {
   })
 })
 
-const tools2 = () => createTools({ context: async () => ({ session: 's1', project: 'proj', cwd: null }), waitMs: 100 })
+const tools2 = () => createTools({ context: async () => ({ session: 's1', cwd: null }), waitMs: 100 })
 
 describe('review fixes', () => {
   it('put nothing beside a board but its two files when an answer is written', async () => {
@@ -609,25 +650,14 @@ describe('review fixes', () => {
     await expect(noteRecent(join(folder, 'One.excalidraw'))).rejects.toThrow(/cannot be read/)
     expect(await readFile(settingsFile(), 'utf8')).toBe('{"attachments": [ broken')
     // The board tools' server answers such an error as a refusal.
-    await expect(tools2().call('board_change', { add: [{ kind: 'text', text: 'x' }] })).rejects.toThrow(/cannot be read/)
+    await expect(tools2().call('board_change', { newBoard: 'Plan', add: [{ kind: 'text', text: 'x' }] })).rejects.toThrow(/cannot be read/)
   })
 
   it('give boards made at once for sessions names of their own', async () => {
-    const made = await Promise.all(Array.from({ length: 5 }, (_, i) => newSessionBoard({ session: `s${i}`, project: 'proj' })))
+    const made = await Promise.all(Array.from({ length: 5 }, (_, i) => newSessionBoard({ session: `s${i}` })))
     expect(new Set(made).size).toBe(5)
     for (const d of made) expect(JSON.parse(await readFile(d, 'utf8')).elements).toEqual([])
     expect((await loadSettings()).attachments).toHaveLength(5)
-  })
-
-  it("keep a found board's name for a minute, and look again once it is gone", async () => {
-    forgetFound()
-    expect(await findBoardByName('proj', [folder])).toBeNull()
-    const b = await makeBoard('proj')
-    expect(await findBoardByName('proj', [folder])).toBeNull()
-    forgetFound()
-    expect(await findBoardByName('proj', [folder])).toBe(b)
-    await rename(b, join(folder, 'elsewhere.excalidraw'))
-    expect(await findBoardByName('proj', [folder])).toBeNull()
   })
 
   it('remove a moved request folder only once it is empty', async () => {

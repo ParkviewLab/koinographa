@@ -37,20 +37,21 @@ export async function readInput(stream = process.stdin) {
 }
 
 const sessionIdOf = (input, env) => cleanId(input?.session_id) ?? cleanId(env.CLAUDE_CODE_SESSION_ID)
-// The folder the session's project is taken from: the one Claude Code was
-// started in (CLAUDE_PROJECT_DIR, which a hook is given), not the folder the
-// agent has moved to since.
-const projectDirOf = (input, env) => env.CLAUDE_PROJECT_DIR || input?.cwd || null
+// The session's folder: the one Claude Code was started in
+// (CLAUDE_PROJECT_DIR, which a hook is given), not the folder the agent has
+// moved to since.
+const folderOf = (input, env) => env.CLAUDE_PROJECT_DIR || input?.cwd || null
 
-// The text put into the session's context: the rules, then its boards.
+// The text put into the session's context: the rules, then the boards
+// attached to the session.
 export async function startText({ input, rules, env = process.env, owner = ownerPid() }) {
   const id = sessionIdOf(input, env)
-  const record = id ? await registerSession({ id, cwd: projectDirOf(input, env), pid: owner, start: true }) : null
+  const record = id ? await registerSession({ id, cwd: folderOf(input, env), pid: owner, start: true }) : null
   await pruneSessions().catch(() => {})
-  const boards = record ? await boardsOf({ session: record.id, project: record.project }) : []
+  const boards = record ? await boardsOf({ session: record.id }) : []
   const list = boards.length
-    ? `This session's Koinographa boards:\n${boards.map((b) => `- ${pairOf(b.board).name}: ${b.board} (${b.how === 'session' ? 'attached to this session' : `the board of project ${b.project}`})`).join('\n')}`
-    : `This session has no Koinographa board yet${record?.project ? ` (none is attached to it, and none is found for its project, ${record.project})` : ''}.`
+    ? `The Koinographa boards attached to this session:\n${boards.map((b) => `- ${pairOf(b.board).name}: ${b.board}`).join('\n')}`
+    : 'No Koinographa board is attached to this session.'
   return `${rules.trim()}\n\n${list}\n`
 }
 
@@ -59,13 +60,13 @@ export async function rewake({ input, env = process.env, owner = ownerPid(), int
   if (input?.hook_event_name === 'SessionStart' && input?.source === 'startup') return { code: 0 }
   const id = sessionIdOf(input, env)
   if (!id) return { code: 0 }
-  await registerSession({ id, cwd: projectDirOf(input, env), pid: owner }).catch(() => {})
+  await registerSession({ id, cwd: folderOf(input, env), pid: owner }).catch(() => {})
   const release = await claimWatcher(id)
   if (!release) return { code: 0 }
   try {
     const context = async () => {
-      const c = await sessionContext({ env: { KOINOGRAPHA_SESSION: id }, cwd: projectDirOf(input, env) ?? process.cwd() })
-      return { session: c.session, project: c.project }
+      const c = await sessionContext({ env: { KOINOGRAPHA_SESSION: id }, cwd: folderOf(input, env) ?? process.cwd() })
+      return { session: c.session }
     }
     // A Claude Code that has moved on to another session (cleared, or another
     // resumed in place) ends this one's watcher, so that the session it runs

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The watcher of a session's boards: it waits until the person gives a new
+// The watcher of a session's boards (those attached to it, and no others):
+// it waits until the person gives a new
 // signal on one of them (Review, which brings the questions asked since the
 // last; or an answer to a note the agent pinned), and then answers what it
 // saw. A signal already reported is not reported again; one no longer

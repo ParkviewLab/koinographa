@@ -13,7 +13,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { pairOf, sidecarText } from '../src/main/files.js'
 import { drawingText } from '../src/main/board.js'
-import { attach } from '../src/main/attachments.js'
+import { attach, addFolder } from '../src/main/attachments.js'
+import { noteRecent } from '../src/main/settings.js'
 import { readSession, ownerPid, registerSession } from '../src/main/sessions.js'
 import { createServer } from '../src/plugin/server.js'
 import { look, watch, claimWatcher, pidFile, seenFile } from '../src/plugin/watch.js'
@@ -46,7 +47,7 @@ describe('the MCP server', () => {
   it("lists the three tools, each saying it acts on Koinographa's boards, and answers a call", async () => {
     const one = await makeBoard('One')
     await attach({ board: one, session: 's1' })
-    const server = createServer({ context: async () => ({ session: 's1', project: null, cwd: null }) })
+    const server = createServer({ context: async () => ({ session: 's1', cwd: null }) })
     const client = new Client({ name: 'test', version: '0' })
     const [a, b] = InMemoryTransport.createLinkedPair()
     await Promise.all([server.connect(a), client.connect(b)])
@@ -91,13 +92,27 @@ describe('the watcher', () => {
 
   it('waits for a signal on a board attached while it watches, and ends when its owner has', async () => {
     const b = await makeBoard('One')
-    const context = async () => ({ session: 's1', project: null })
+    const context = async () => ({ session: 's1' })
     const watching = watch({ id: 's1', context, intervalMs: 20, refreshMs: 30 })
     await new Promise((r) => setTimeout(r, 60))
     await attach({ board: b, session: 's1' })
     await setState(b, { review: true, reviewAt: 'T1' })
     expect(await watching).toEqual([expect.stringMatching(/^Review on the board One/)])
     expect(await watch({ id: 's2', context, owner: 999999, intervalMs: 20 })).toBeNull()
+  })
+
+  it("watches only the boards attached to its session, not the others this machine knows", async () => {
+    const known = await makeBoard('Known')
+    const mine = await makeBoard('Mine')
+    await addFolder(folder)
+    await noteRecent(known)
+    await attach({ board: known, session: 'other' })
+    await attach({ board: mine, session: 's1' })
+    const watching = watch({ id: 's1', context: async () => ({ session: 's1' }), intervalMs: 20, refreshMs: 30 })
+    await setState(known, { review: true, reviewAt: 'T1' })
+    await new Promise((r) => setTimeout(r, 120))
+    await setState(mine, { review: true, reviewAt: 'T2' })
+    expect(await watching).toEqual([expect.stringMatching(/^Review on the board Mine/)])
   })
 
   it('keeps a standing Review seen while its board is missing for a moment', async () => {
@@ -111,7 +126,7 @@ describe('the watcher', () => {
   })
 
   it('ends when its Claude Code runs another session', async () => {
-    const context = async () => ({ session: 's1', project: null })
+    const context = async () => ({ session: 's1' })
     let now = true
     const watching = watch({ id: 's1', context, current: async () => now, intervalMs: 10, refreshMs: 20 })
     await new Promise((r) => setTimeout(r, 40))
@@ -160,18 +175,21 @@ describe('the hooks', () => {
     const b = await makeBoard('One')
     await attach({ board: b, session: 's1' })
     const text = await startText({ input: { session_id: 's1', cwd: folder, hook_event_name: 'SessionStart', source: 'startup' }, rules: '## Rules\n', env: {}, owner: 4242 })
-    expect(text).toMatch(/^## Rules\n\nThis session's Koinographa boards:\n- One: .*attached to this session/)
-    expect(await readSession('s1')).toMatchObject({ id: 's1', cwd: folder, pid: 4242, project: 'notes' })
-    expect(await startText({ input: { session_id: 's2', cwd: folder }, rules: 'R', env: {}, owner: 4242 })).toMatch(/has no Koinographa board yet .*project, notes/)
+    expect(text).toBe(`## Rules\n\nThe Koinographa boards attached to this session:\n- One: ${b}\n`)
+    expect(await readSession('s1')).toEqual(expect.objectContaining({ id: 's1', cwd: folder, pid: 4242 }))
+    expect(await readSession('s1')).not.toHaveProperty('project')
+    // A board known to the machine but not attached is not listed.
+    await addFolder(folder)
+    expect(await startText({ input: { session_id: 's2', cwd: folder }, rules: 'R', env: {}, owner: 4242 })).toBe('R\n\nNo Koinographa board is attached to this session.\n')
   })
 
-  it("take the session's project from CLAUDE_PROJECT_DIR, and keep it at the end of a turn elsewhere", async () => {
-    const proj = join(dir, 'theproject')
-    await mkdir(proj)
-    await startText({ input: { session_id: 's3', cwd: folder }, rules: 'R', env: { CLAUDE_PROJECT_DIR: proj }, owner: 4242 })
-    expect((await readSession('s3')).project).toBe('theproject')
+  it("take the session's folder from CLAUDE_PROJECT_DIR, and keep it at the end of a turn elsewhere", async () => {
+    const start = join(dir, 'start')
+    await mkdir(start)
+    await startText({ input: { session_id: 's3', cwd: folder }, rules: 'R', env: { CLAUDE_PROJECT_DIR: start }, owner: 4242 })
+    expect((await readSession('s3')).cwd).toBe(start)
     await registerSession({ id: 's3', cwd: folder, pid: 4242 })
-    expect((await readSession('s3')).project).toBe('theproject')
+    expect((await readSession('s3')).cwd).toBe(start)
   })
 
   it('never watch at a new session\'s start, and wake the session with a new signal', async () => {

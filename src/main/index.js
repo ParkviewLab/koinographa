@@ -11,11 +11,11 @@ import { watch } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { VERSION } from './version.js'
 import { openBoard } from './board.js'
-import { pairOf, isDraft, cleanName, drawingFor, readDrawing, nextDraft, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, DRAWING, SIDECAR } from './files.js'
+import { pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, DRAWING, SIDECAR } from './files.js'
 import { loadSettings, noteRecent as recordRecent } from './settings.js'
 import { createGate } from './gate.js'
 import { settleHeld } from './held.js'
-import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder, newSessionBoard } from './attachments.js'
+import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder, newSessionBoard, newDraftPath, nameTakenBy } from './attachments.js'
 import { runningSessions, sessionsDir, sessionLabel } from './sessions.js'
 import { moveRequests, requestsDir, writeAppMarker, clearAppMarkerSync, showDir, takeShowAsks } from './requests.js'
 import { carryOutRequests } from './agentside.js'
@@ -158,7 +158,7 @@ async function openFile(path) {
   await showBoard(drawing)
 }
 
-const newBoard = async () => showBoard(await nextDraft())
+const newBoard = async () => showBoard(await newDraftPath())
 
 async function openDialog() {
   const r = await dialog.showOpenDialog(win, { title: 'Open Board', filters: FILTERS, properties: ['openFile'] })
@@ -189,20 +189,40 @@ async function save() {
   else send('board:status', 'Saved.')
 }
 
+// Names are unique among the boards this machine knows wherever Koinographa
+// writes a board under a name: a name another known board bears (other than
+// the board itself) is refused, and the person told where that board is.
+// Answers the refusal, or null.
+async function nameClash(target, self) {
+  const name = pairOf(target).name
+  const other = await nameTakenBy(name, { except: [self] })
+  if (!other) return null
+  const message = `A board named "${name}" is already at ${other}. Each board has its own name; choose another.`
+  await box({ type: 'warning', message })
+  return message
+}
+
 // Save As: the board written as a new pair, which the window then shows. A
-// draft, saved, leaves Koinographa's folder.
+// draft, saved, leaves Koinographa's folder. A name another board bears is
+// refused, and the save dialog shown again.
 async function saveAs() {
   const p = board.paths
   const draft = isDraft(p.drawing)
-  const r = await dialog.showSaveDialog(win, {
-    title: draft ? 'Save Board' : 'Save Board As',
-    defaultPath: join(draft ? app.getPath('documents') : p.dir, `${p.name}${DRAWING}`),
-    filters: FILTERS,
-    properties: ['createDirectory', 'showOverwriteConfirmation'],
-  })
-  if (r.canceled || !r.filePath) return
-  const { target, appended } = saveAsTarget(r.filePath)
-  if (target === p.drawing || (await sameFile(target, p.drawing))) return draft ? undefined : save()
+  let defaultPath = join(draft ? app.getPath('documents') : p.dir, `${p.name}${DRAWING}`)
+  let target, appended
+  for (;;) {
+    const r = await dialog.showSaveDialog(win, {
+      title: draft ? 'Save Board' : 'Save Board As',
+      defaultPath,
+      filters: FILTERS,
+      properties: ['createDirectory', 'showOverwriteConfirmation'],
+    })
+    if (r.canceled || !r.filePath) return
+    ;({ target, appended } = saveAsTarget(r.filePath))
+    if (target === p.drawing || (await sameFile(target, p.drawing))) return draft ? undefined : save()
+    if (!(await nameClash(target, p.drawing))) break
+    defaultPath = target
+  }
   const there = await occupant(target)
   // A board there under the name chosen: the save dialog asked already whether
   // to replace it; under the name with the extension added, it did not.
@@ -244,6 +264,8 @@ async function relocate(target) {
     await dialog.showMessageBox(win, { type: 'warning', message, detail: 'Choose another name or folder.' })
     return { error: message }
   }
+  const clash = await nameClash(to.drawing, from)
+  if (clash) return { error: clash, clash: true }
   if (there === 'stray' && !(await strayAllowed(to.drawing))) return { error: null }
   if (!(await settle())) return { error: null }
   let warning, base
@@ -376,15 +398,9 @@ async function toggleSession(id) {
   await refresh()
 }
 
-async function toggleProject(name) {
-  const p = board.paths.drawing
-  if ((await attachmentsOf(p)).some((a) => a.project === name)) await detach({ board: p, project: name })
-  else await attach({ board: p, project: name })
-  await refresh()
-}
-
+// An ordinary numbered draft ("Untitled 2"), attached to the session.
 async function newBoardFor(r) {
-  await showBoard(await newSessionBoard({ session: r.id, project: r.project }))
+  await showBoard(await newSessionBoard({ session: r.id }))
 }
 
 async function addFolderDialog() {
@@ -398,7 +414,6 @@ async function boardMenu(current) {
   const sessions = await runningSessions().catch(() => [])
   const attached = current ? s.attachments.filter((a) => a.board === current) : []
   const none = (label) => [{ label, enabled: false }]
-  const projects = [...new Set([...sessions.map((r) => r.project), ...attached.map((a) => a.project)].filter(Boolean))].sort()
   const labelOf = (id) => {
     const r = sessions.find((x) => x.id === id)
     return r ? sessionLabel(r) : `${id.slice(0, 8)} (not running)`
@@ -412,14 +427,9 @@ async function boardMenu(current) {
         submenu: sessions.length ? sessions.map((r) => ({ label: sessionLabel(r), type: 'checkbox', checked: attached.some((a) => a.session === r.id), click: () => command(() => toggleSession(r.id)) })) : none('No session is running'),
       },
       {
-        label: 'Attach to Project',
-        enabled: Boolean(current),
-        submenu: projects.length ? projects.map((name) => ({ label: name, type: 'checkbox', checked: attached.some((a) => a.project === name), click: () => command(() => toggleProject(name)) })) : none('No project: no session is running'),
-      },
-      {
         label: 'Detach',
         enabled: attached.length > 0,
-        submenu: attached.length ? attached.map((a) => ({ label: a.session ? `From Session ${labelOf(a.session)}` : `From Project ${a.project}`, click: () => command(() => (a.session ? toggleSession(a.session) : toggleProject(a.project))) })) : none('Not attached'),
+        submenu: attached.length ? attached.map((a) => ({ label: `From Session ${labelOf(a.session)}`, click: () => command(() => toggleSession(a.session)) })) : none('Not attached'),
       },
       { type: 'separator' },
       { label: 'New Board for Session', submenu: sessions.length ? sessions.map((r) => ({ label: sessionLabel(r), click: () => command(() => newBoardFor(r)) })) : none('No session is running') },
@@ -474,7 +484,10 @@ async function watchHome() {
 async function rename(name) {
   const n = cleanName(name)
   if (!n) return { error: 'A name cannot be empty, begin with a full stop, or contain / \\ or :.' }
-  return relocate(join(board.paths.dir, `${n}${DRAWING}`))
+  const r = await relocate(join(board.paths.dir, `${n}${DRAWING}`))
+  // A name another board bears: the person names the board again.
+  if (r.clash) send('board:rename-prompt')
+  return r
 }
 
 async function moveDialog() {
