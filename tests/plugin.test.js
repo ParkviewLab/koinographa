@@ -5,15 +5,16 @@
 // of a session's boards, and the hooks, against scratch folders with
 // KOINOGRAPHA_HOME in a temporary folder.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtemp, rm, readFile, writeFile, mkdir, stat } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile, mkdir, stat, rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { pairOf, sidecarText } from '../src/main/files.js'
 import { drawingText } from '../src/main/board.js'
 import { attach } from '../src/main/attachments.js'
-import { readSession, ownerPid } from '../src/main/sessions.js'
+import { readSession, ownerPid, registerSession } from '../src/main/sessions.js'
 import { createServer } from '../src/plugin/server.js'
 import { look, watch, claimWatcher, pidFile, seenFile } from '../src/plugin/watch.js'
 import { startText, rewake } from '../src/plugin/hooks.js'
@@ -99,6 +100,39 @@ describe('the watcher', () => {
     expect(await watch({ id: 's2', context, owner: 999999, intervalMs: 20 })).toBeNull()
   })
 
+  it('keeps a standing Review seen while its board is missing for a moment', async () => {
+    const b = await makeBoard('One', { review: true, reviewAt: 'T1' })
+    expect(await look('s1', [{ board: b }])).toHaveLength(1)
+    await rename(pairOf(b).sidecar, join(dir, 'away.json'))
+    expect(await look('s1', [{ board: b }])).toEqual([])
+    expect(await look('s1', [])).toEqual([])
+    await rename(join(dir, 'away.json'), pairOf(b).sidecar)
+    expect(await look('s1', [{ board: b }])).toEqual([])
+  })
+
+  it('ends when its Claude Code runs another session', async () => {
+    const context = async () => ({ session: 's1', project: null })
+    let now = true
+    const watching = watch({ id: 's1', context, current: async () => now, intervalMs: 10, refreshMs: 20 })
+    await new Promise((r) => setTimeout(r, 40))
+    now = false
+    expect(await watching).toBeNull()
+  })
+
+  it('runs once per session across processes', async () => {
+    const script = `import { claimWatcher } from ${JSON.stringify(join(process.cwd(), 'src/plugin/watch.js'))}; const r = await claimWatcher('s1'); console.log(r ? 'claimed' : 'refused'); await new Promise((d) => setTimeout(d, 400)); if (r) await r()`
+    const one = () =>
+      new Promise((done, fail) => {
+        let out = ''
+        const p = spawn(process.execPath, ['--input-type=module', '-e', script], { env: process.env })
+        p.stdout.on('data', (d) => (out += d))
+        p.on('exit', (code) => (code === 0 ? done(out.trim()) : fail(new Error(`exit ${code}`))))
+      })
+    const results = await Promise.all(Array.from({ length: 4 }, one))
+    expect(results.filter((r) => r === 'claimed')).toHaveLength(1)
+    expect(results.filter((r) => r === 'refused')).toHaveLength(3)
+  })
+
   it('refuses to run beside a copy of itself', async () => {
     const release = await claimWatcher('s1')
     expect(release).toBeTypeOf('function')
@@ -129,6 +163,15 @@ describe('the hooks', () => {
     expect(text).toMatch(/^## Rules\n\nThis session's Koinographa boards:\n- One: .*attached to this session/)
     expect(await readSession('s1')).toMatchObject({ id: 's1', cwd: folder, pid: 4242, project: 'notes' })
     expect(await startText({ input: { session_id: 's2', cwd: folder }, rules: 'R', env: {}, owner: 4242 })).toMatch(/has no Koinographa board yet .*project, notes/)
+  })
+
+  it("take the session's project from CLAUDE_PROJECT_DIR, and keep it at the end of a turn elsewhere", async () => {
+    const proj = join(dir, 'theproject')
+    await mkdir(proj)
+    await startText({ input: { session_id: 's3', cwd: folder }, rules: 'R', env: { CLAUDE_PROJECT_DIR: proj }, owner: 4242 })
+    expect((await readSession('s3')).project).toBe('theproject')
+    await registerSession({ id: 's3', cwd: folder, pid: 4242 })
+    expect((await readSession('s3')).project).toBe('theproject')
   })
 
   it('never watch at a new session\'s start, and wake the session with a new signal', async () => {

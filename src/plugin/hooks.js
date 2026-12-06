@@ -18,7 +18,7 @@
 // turn. The watcher ends without a signal when its Claude Code has ended.
 
 import { readFile } from 'node:fs/promises'
-import { registerSession, pruneSessions, ownerPid } from '../main/sessions.js'
+import { registerSession, pruneSessions, ownerPid, sessionOfProcess } from '../main/sessions.js'
 import { boardsOf } from '../main/attachments.js'
 import { pairOf } from '../main/files.js'
 import { cleanId } from '../main/settings.js'
@@ -37,11 +37,15 @@ export async function readInput(stream = process.stdin) {
 }
 
 const sessionIdOf = (input, env) => cleanId(input?.session_id) ?? cleanId(env.CLAUDE_CODE_SESSION_ID)
+// The folder the session's project is taken from: the one Claude Code was
+// started in (CLAUDE_PROJECT_DIR, which a hook is given), not the folder the
+// agent has moved to since.
+const projectDirOf = (input, env) => env.CLAUDE_PROJECT_DIR || input?.cwd || null
 
 // The text put into the session's context: the rules, then its boards.
 export async function startText({ input, rules, env = process.env, owner = ownerPid() }) {
   const id = sessionIdOf(input, env)
-  const record = id ? await registerSession({ id, cwd: input?.cwd ?? null, pid: owner }) : null
+  const record = id ? await registerSession({ id, cwd: projectDirOf(input, env), pid: owner, start: true }) : null
   await pruneSessions().catch(() => {})
   const boards = record ? await boardsOf({ session: record.id, project: record.project }) : []
   const list = boards.length
@@ -55,15 +59,19 @@ export async function rewake({ input, env = process.env, owner = ownerPid(), int
   if (input?.hook_event_name === 'SessionStart' && input?.source === 'startup') return { code: 0 }
   const id = sessionIdOf(input, env)
   if (!id) return { code: 0 }
-  await registerSession({ id, cwd: input?.cwd ?? null, pid: owner }).catch(() => {})
+  await registerSession({ id, cwd: projectDirOf(input, env), pid: owner }).catch(() => {})
   const release = await claimWatcher(id)
   if (!release) return { code: 0 }
   try {
     const context = async () => {
-      const c = await sessionContext({ env: { KOINOGRAPHA_SESSION: id }, cwd: input?.cwd ?? process.cwd() })
+      const c = await sessionContext({ env: { KOINOGRAPHA_SESSION: id }, cwd: projectDirOf(input, env) ?? process.cwd() })
       return { session: c.session, project: c.project }
     }
-    const fresh = await watch({ id, context, owner, intervalMs })
+    // A Claude Code that has moved on to another session (cleared, or another
+    // resumed in place) ends this one's watcher, so that the session it runs
+    // now is not woken twice by one signal.
+    const current = async () => (await sessionOfProcess(owner))?.id === id
+    const fresh = await watch({ id, context, owner, current, intervalMs })
     if (!fresh) return { code: 0 }
     const text = [
       'Koinographa: the person signalled on a board of this session.',

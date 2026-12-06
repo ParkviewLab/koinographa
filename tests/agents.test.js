@@ -147,6 +147,54 @@ describe('sessions', () => {
     expect(await projectName(folder)).toBe('notes')
   })
 
+  it('name a container folder of worktrees for its repository, and not for a repository it only lies in', async () => {
+    const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { stdio: 'ignore' })
+    // An outer repository of notes holding a folder of clones, as ~/dev holds github/.
+    const outer = join(dir, 'dev')
+    await mkdir(join(outer, 'github', 'koinographa'), { recursive: true })
+    await writeFile(join(outer, 'notes.md'), 'x')
+    git(outer, 'init', '-q')
+    git(outer, 'add', 'notes.md')
+    git(outer, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x')
+    const container = join(outer, 'github', 'koinographa')
+    expect(await projectName(container)).toBe('koinographa')
+    // With its worktrees: their repository's name.
+    const repo = join(container, 'koinographa-develop')
+    await mkdir(repo)
+    git(repo, 'init', '-q')
+    git(repo, 'remote', 'add', 'origin', 'git@github.com:ParkviewLab/the-board.git')
+    expect(await projectName(container)).toBe('the-board')
+    expect(await projectName(repo)).toBe('the-board')
+    expect(await projectName(outer)).toBe('dev')
+    const loose = join(outer, 'github', 'loose')
+    await mkdir(loose)
+    expect(await projectName(loose)).toBe('loose')
+  })
+
+  it("set a session's project at its start only, from the folder Claude Code started in", async () => {
+    const a = join(dir, 'alpha')
+    const b = join(dir, 'beta')
+    await mkdir(a)
+    await mkdir(b)
+    await registerSession({ id: 's1', cwd: a, pid: 1, start: true })
+    await registerSession({ id: 's1', cwd: b, pid: 1 })
+    expect(await readSession('s1')).toMatchObject({ cwd: a, project: 'alpha' })
+    await registerSession({ id: 's1', cwd: b, pid: 1, start: true })
+    expect((await readSession('s1')).project).toBe('beta')
+  })
+
+  it('take as a process\'s session the one recorded last, after a session resumed in place', async () => {
+    await registerSession({ id: 'first', cwd: folder, pid: process.pid, project: 'p' })
+    await new Promise((r) => setTimeout(r, 5))
+    await registerSession({ id: 'second', cwd: folder, pid: process.pid, project: 'p' })
+    expect((await sessionOfProcess(process.pid)).id).toBe('second')
+    await new Promise((r) => setTimeout(r, 5))
+    // /resume of the first, in the same Claude Code.
+    await registerSession({ id: 'first', cwd: folder, pid: process.pid, start: true })
+    expect((await sessionOfProcess(process.pid)).id).toBe('first')
+    expect((await runningSessions()).map((r) => r.id)).toEqual(['first'])
+  })
+
   it('record sessions, list those running, and find the one a process runs', async () => {
     await registerSession({ id: 'old', cwd: folder, pid: process.pid, project: 'p' })
     await new Promise((r) => setTimeout(r, 5))

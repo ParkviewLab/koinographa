@@ -20,33 +20,37 @@ const one = (t) => String(t ?? '').replace(/\s+/g, ' ').slice(0, 300)
 export const seenFile = (id) => join(sessionsDir(), `${id}.watched`)
 export const pidFile = (id) => join(sessionsDir(), `${id}.watcher.pid`)
 
-// The signals standing on the boards, each `{ key, text }`: the key names the
-// signal and when it was given.
+// The signals standing on the boards, each `{ key, board, text }`: the key
+// names the signal, its board and when it was given, tab-separated. Answers
+// them with the boards that could be read.
 export async function standingSignals(boards) {
   const out = []
+  const read = new Set()
   for (const { board } of boards) {
     const sc = await readSidecar(pairOf(board).sidecar)
     if (sc.problem || !sc.raw) continue
+    read.add(board)
     const s = cleanState(sc.raw)
     const name = pairOf(board).name
     if (s.review) {
       const asked = s.questions.filter((q) => q.status === 'open').length
       out.push({
-        key: `review ${board} ${s.reviewAt ?? ''}`,
+        key: ['review', board, s.reviewAt ?? ''].join('\t'),
+        board,
         text: `Review on the board ${name} (${board}): read it now with board_read.${asked ? ` It holds ${asked} question${asked === 1 ? '' : 's'} for you, under "## Questions": answer each with board_answer (answers).` : ''} Then send board_answer with reviewed: true.`,
       })
     }
     for (const n of s.notes) {
       if (n.status === 'open' || !n.answeredAt) continue
       const how = n.status === 'corrected' ? `corrected: "${one(n.reply)}"` : n.status
-      out.push({ key: `note ${board} ${n.id} ${n.answeredAt}`, text: `The person answered your note on the board ${name} (id ${n.id}, "${one(n.text)}"): ${how}.` })
+      out.push({ key: ['note', board, n.id, n.answeredAt].join('\t'), board, text: `The person answered your note on the board ${name} (id ${n.id}, "${one(n.text)}"): ${how}.` })
     }
   }
-  return out
+  return { signals: out, read }
 }
 
 async function readSeen(id) {
-  return new Set((await readFile(seenFile(id), 'utf8').catch(() => '')).split('\n').filter(Boolean))
+  return new Set((await readFile(seenFile(id), 'utf8').catch(() => '')).split('\n').filter((k) => k.includes('\t')))
 }
 async function writeSeen(id, keys) {
   await mkdir(sessionsDir(), { recursive: true })
@@ -54,26 +58,34 @@ async function writeSeen(id, keys) {
 }
 
 // Looks once: answers the descriptions of the new signals (none: an empty
-// list), and records what stands as seen.
+// list), and records what stands as seen. A signal no longer standing is
+// forgotten only on a board that was read, so that a board missing for a
+// moment (being synchronised, say) does not send its standing Review again.
 export async function look(id, boards) {
-  const now = await standingSignals(boards)
+  const { signals, read } = await standingSignals(boards)
   const seen = await readSeen(id)
-  const fresh = now.filter((s) => !seen.has(s.key))
-  const keys = new Set(now.map((s) => s.key))
+  const fresh = signals.filter((s) => !seen.has(s.key))
+  const keys = new Set([...signals.map((s) => s.key), ...[...seen].filter((k) => !read.has(k.split('\t')[1]))])
   // Written only when what stands has changed, not at every look.
-  if (keys.size !== seen.size || fresh.length) await writeSeen(id, keys)
+  if (keys.size !== seen.size || [...keys].some((k) => !seen.has(k))) await writeSeen(id, keys)
   return fresh.map((s) => s.text)
 }
 
 // Watches until a new signal stands on one of the session's boards (answers
 // their descriptions), or until `owner`, the Claude Code running the
-// session, has ended (answers null). The session's boards are looked up
-// again every `refreshMs`, since they may be attached while it watches.
-export async function watch({ id, context, owner = null, intervalMs = 1000, refreshMs = 15000 }) {
+// session, has ended, or `current()` says it runs another session now
+// (answers null). The session's boards are looked up again every
+// `refreshMs`, since they may be attached while it watches.
+export async function watch({ id, context, owner = null, current = null, intervalMs = 1000, refreshMs = 15000 }) {
   let boards = []
   let found = 0
+  let checked = Date.now()
   for (;;) {
     if (owner && !alive(owner)) return null
+    if (current && Date.now() - checked >= Math.min(refreshMs, 5000)) {
+      checked = Date.now()
+      if (!(await current())) return null
+    }
     if (Date.now() - found >= refreshMs) {
       boards = await boardsOf(await context()).catch(() => boards)
       found = Date.now()

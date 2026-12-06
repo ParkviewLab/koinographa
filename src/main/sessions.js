@@ -12,9 +12,10 @@
 // This module imports nothing from Electron.
 
 import { readFile, readdir, mkdir, unlink } from 'node:fs/promises'
-import { join, basename, dirname } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { join, basename, dirname, resolve } from 'node:path'
 import { execFile, execFileSync } from 'node:child_process'
-import { home, writeAtomic } from './files.js'
+import { home, writeAtomic, exists } from './files.js'
 import { cleanId } from './settings.js'
 import { alive } from './lock.js'
 
@@ -32,20 +33,64 @@ export function nameFromRemote(url) {
   return m ? m[1] : null
 }
 
-// The name of the project a folder belongs to: the repository's name, from
-// its `origin` remote; without one, the folder holding the repository's
-// common git directory (so that every worktree of a repository gives the same
-// name); outside a repository, the folder's own name.
-export async function projectName(cwd) {
-  const remote = await git(cwd, ['config', '--get', 'remote.origin.url'])
+// The name of the repository a folder is in: its `origin` remote's; without
+// one, the folder holding the repository's common git directory, so that
+// every worktree of a repository gives the same name.
+async function repositoryName(dir) {
+  const remote = await git(dir, ['config', '--get', 'remote.origin.url'])
   if (remote && nameFromRemote(remote)) return nameFromRemote(remote)
-  const common = await git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-  if (common) {
-    // A repository's own `.git`, or a bare repository's folder.
-    const dir = basename(common) === '.git' ? dirname(common) : common
-    return basename(dir).replace(/\.git$/, '')
+  const common = await git(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  if (!common) return null
+  // A repository's own `.git`, or a bare repository's folder.
+  const d = basename(common) === '.git' ? dirname(common) : common
+  return basename(d).replace(/\.git$/, '')
+}
+
+const real = (p) => {
+  try {
+    return realpathSync(p)
+  } catch {
+    return resolve(p)
   }
-  return basename(cwd) || null
+}
+
+// The worktrees a container folder holds, as the lab lays repositories out
+// (`koinographa/` holding `koinographa-develop/`, `koinographa-feature-x/`):
+// its folders named for it with a suffix, each with a `.git` of its own.
+async function worktreesIn(dir) {
+  const base = basename(dir)
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+  const out = []
+  for (const e of entries) if (e.isDirectory() && e.name.startsWith(`${base}-`) && (await exists(join(dir, e.name, '.git')))) out.push(join(dir, e.name))
+  return out.sort()
+}
+
+// The name of the project a folder belongs to:
+//   1. a folder at the top of a repository's worktree, or holding files the
+//      repository tracks: the repository's name (repositoryName);
+//   2. a container folder of worktrees, or a folder within one that no
+//      repository tracks: the repository's name, read from its worktrees,
+//      else the container's own name;
+//   3. otherwise the folder's own name.
+// A folder that only lies below a repository's top without being tracked by
+// it (a folder of clones inside a repository of notes) is not taken for that
+// repository.
+export async function projectName(cwd) {
+  const dir = real(cwd)
+  const top = await git(dir, ['rev-parse', '--show-toplevel'])
+  if (top && (real(top) === dir || (await git(dir, ['ls-tree', '--name-only', 'HEAD', '.'])))) return (await repositoryName(dir)) ?? basename(dir)
+  for (let d = dir, i = 0; i < 3 && d !== dirname(d); d = dirname(d), i++) {
+    if (top && real(top) === d) break
+    const trees = await worktreesIn(d)
+    if (trees.length) {
+      for (const t of trees) {
+        const name = await repositoryName(t)
+        if (name) return name
+      }
+      return basename(d)
+    }
+  }
+  return basename(dir) || null
 }
 
 // A process's parent and command name, from `ps`; null when it cannot be read.
@@ -74,14 +119,20 @@ export function ownerPid(start = process.ppid, lookup = psLookup) {
   return pid
 }
 
-// Records a session, keeping the time it was first recorded. `pid` is the
-// process id of the Claude Code running it.
-export async function registerSession({ id, cwd, pid, project = undefined }) {
+// Records a session, keeping the time it was first recorded; `seenAt` is the
+// last time it was recorded, which tells the session a Claude Code runs now
+// (one resumed in place is recorded again under its earlier id). `pid` is the
+// process id of the Claude Code running it. The session's folder and project
+// are set at its start (`start`), from the folder Claude Code was started in,
+// and otherwise only when the session has none yet: an agent that moves to
+// another folder during the session stays in its project.
+export async function registerSession({ id, cwd, pid, project = undefined, start = false }) {
   const sid = cleanId(id)
   if (!sid) return null
   const before = await readSession(sid)
-  const where = typeof cwd === 'string' && cwd ? cwd : (before?.cwd ?? null)
-  const name = project !== undefined ? project : where && (where !== before?.cwd || !before?.project) ? await projectName(where) : (before?.project ?? null)
+  const fresh = start || !before?.cwd
+  const where = fresh && typeof cwd === 'string' && cwd ? cwd : (before?.cwd ?? null)
+  const name = project !== undefined ? project : fresh && where ? await projectName(where) : (before?.project ?? null)
   const record = { id: sid, cwd: where, project: name, pid: Number.isInteger(pid) ? pid : (before?.pid ?? null), at: before?.at ?? new Date().toISOString(), seenAt: new Date().toISOString() }
   await mkdir(sessionsDir(), { recursive: true })
   await writeAtomic(sessionFile(sid), JSON.stringify(record, null, 2) + '\n')
@@ -110,24 +161,28 @@ export async function allSessions() {
   return out
 }
 
+// Of two records, whether `a` was recorded more lately than `b`.
+const later = (a, b) => (a.seenAt ?? a.at ?? '') > (b.seenAt ?? b.at ?? '')
+
 // The sessions running now: those whose Claude Code is running, the one
 // recorded last for each Claude Code (a cleared session continues in the same
-// process under a new id). Most recent first.
+// process under a new id; a resumed one, under its earlier id). Most recent
+// first.
 export async function runningSessions() {
   const byPid = new Map()
   for (const r of await allSessions()) {
     if (!alive(r.pid)) continue
     const have = byPid.get(r.pid)
-    if (!have || r.at > have.at) byPid.set(r.pid, r)
+    if (!have || later(r, have)) byPid.set(r.pid, r)
   }
-  return [...byPid.values()].sort((a, b) => (a.at < b.at ? 1 : -1))
+  return [...byPid.values()].sort((a, b) => (later(a, b) ? -1 : 1))
 }
 
 // The session run by the Claude Code whose process id is `pid`: the one
 // recorded last for it.
 export async function sessionOfProcess(pid) {
   let best = null
-  for (const r of await allSessions()) if (r.pid === pid && (!best || r.at > best.at)) best = r
+  for (const r of await allSessions()) if (r.pid === pid && (!best || later(r, best))) best = r
   return best
 }
 
