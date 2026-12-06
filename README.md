@@ -18,7 +18,7 @@ Nothing else is written beside a board, apart from a hidden temporary file that 
 
 `KOINOGRAPHA_HOME` points the app at another folder.
 
-The File menu makes a new board, opens one (or a recent one, or a draft), saves, saves as, renames and moves. A board is saved as it changes; Save puts a new board in a folder, and Rename and Move To take both files or neither. A board changed on disk by something else is reloaded when the window holds no unsaved edits; otherwise the window asks whether to reload it or keep its own. The board code was taken from [garnet-scoping](https://github.com/ParkviewLab/garnet-scoping) at commit `44879d2` and reshaped; [`docs/decisions.md`](docs/decisions.md) records the choices made.
+The File menu makes a new board, opens one (or a recent one, or a draft), saves, saves as, renames and moves. A board is saved as it changes; Save puts a new board in a folder, and Rename and Move To take both files or neither. A board changed on disk by something else is reloaded when the window holds no unsaved edits; otherwise the window asks whether to reload it or keep its own. Changes not yet written are never let go unasked: before the board is closed, replaced, saved elsewhere, renamed or moved, the person keeps them, discards them, or cancels. The board code was taken from [garnet-scoping](https://github.com/ParkviewLab/garnet-scoping) at commit `44879d2` and reshaped; [`docs/decisions.md`](docs/decisions.md) records the choices made.
 
 ## Run from source
 
