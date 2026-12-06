@@ -390,7 +390,9 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
   // disk, 'keep' writes the board's state over it. What the copy on disk holds
   // that this version does not read (unknown keys, entries it cannot read) is
   // the newer, and is kept; a copy on disk that cannot be read is not written
-  // over.
+  // over. Answers the board's state, with `unread`: the ids of the questions
+  // the side-car holds in a form this version cannot read, which are still
+  // the board's and keep their balloons on the drawing.
   function settleSidecar(choice) {
     return run(async () => {
       const sc = await readSidecar(p.sidecar)
@@ -410,7 +412,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
       await writeRendition()
       onState?.(state)
       sidecarNotice()
-      return state
+      return { ...state, unread: sidecarUnread.questions.map((q) => q?.id).filter((id) => typeof id === 'string') }
     })
   }
 

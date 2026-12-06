@@ -428,6 +428,21 @@ describe('a board on disk', () => {
     b.close()
   })
 
+  it('names the questions the copy on disk holds unread, so that their balloons stay', async () => {
+    const drawing = join(folder, 'Later.excalidraw')
+    const b = openBoard(drawing)
+    await b.load()
+    await b.save({ elements: shape('a', 'rectangle', 'One') })
+    await b.setState({ questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'open' }] })
+    // A later version moves the question to a status this one does not know.
+    await writeFile(b.paths.sidecar, JSON.stringify({ type: 'koinographa-board', version: 1, questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'parked' }] }))
+    await b.setState({ review: true })
+    const settled = await b.settleSidecar('reload')
+    expect(settled.questions).toEqual([])
+    expect(settled.unread).toEqual(['q1'])
+    b.close()
+  })
+
   it('becomes held when Keep mine finds the side-car on disk no longer readable', async () => {
     const drawing = join(folder, 'Broke.excalidraw')
     const b = openBoard(drawing)

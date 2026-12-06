@@ -185,13 +185,15 @@ function showSidecar({ conflict: held, problem } = {}) {
 }
 
 // The person settles the side-car: a question the copy on disk does not hold
-// (one asked while the change was held) is taken off the drawing with it.
+// (one asked while the change was held) is taken off the drawing with it. One
+// it holds in a form this version cannot read (`unread`) is still there, and
+// keeps its balloon.
 async function settleSidecar(choice) {
   const before = (boardState.questions ?? []).map((q) => q.id)
   try {
-    const s = await kg.settleSidecar(choice)
+    const { unread = [], ...s } = await kg.settleSidecar(choice)
     showState(s)
-    const now = new Set((s.questions ?? []).map((q) => q.id))
+    const now = new Set([...(s.questions ?? []).map((q) => q.id), ...unread])
     dropQuestions(new Set(before.filter((id) => !now.has(id))))
   } catch (err) {
     setStatus(err.message, true)
@@ -649,10 +651,11 @@ function removeExchange(exchange, { byAgent = false } = {}) {
 }
 
 // Takes the questions `qids` off the drawing: each one's balloon, arm and
-// answer, and the whole exchange when no question of it is left.
+// answer, and the whole exchange when no question of it is left on the
+// drawing (one the side-car holds unread among them).
 function dropQuestions(qids) {
   if (!qids.size) return
-  const left = new Set((boardState.questions ?? []).map((q) => q.exchange))
+  const left = new Set(live().filter((e) => tag(e)?.role === 'question' && !qids.has(tag(e).qid)).map((e) => tag(e).exchange))
   const exchanges = new Set(live().filter((e) => qids.has(tag(e)?.qid)).map((e) => tag(e).exchange))
   const heads = new Set(live().filter((e) => qids.has(tag(e)?.qid)).map((e) => e.id))
   const gone = new Set(heads)
