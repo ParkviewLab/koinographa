@@ -43,6 +43,15 @@ export function openLicensesWindow() {
     webPreferences: { contextIsolation: true, sandbox: true },
   })
   lockDown(licWin)
+  // The menu's commands act on the board in front, not on this window: off
+  // macOS the window has no menu bar, and the key that closes a tab or a
+  // window closes this window and goes no further.
+  if (process.platform !== 'darwin') licWin.setMenu(null)
+  licWin.webContents.on('before-input-event', (e, input) => {
+    if (input.type !== 'keyDown' || !(input.meta || input.control) || input.alt || input.key.toLowerCase() !== 'w') return
+    e.preventDefault()
+    licWin?.close()
+  })
   licWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(licensesPage(legalDir())))
   licWin.on('closed', () => {
     licWin = null

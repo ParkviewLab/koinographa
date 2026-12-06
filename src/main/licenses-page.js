@@ -19,7 +19,7 @@ const HIGHLIGHTS = [
 ]
 
 const FONTS =
-  'Excalidraw’s fonts, bundled with the board: Excalifont, Virgil, Assistant, Cascadia Code, Liberation, Lilita One, Nunito and Xiaolai under the SIL Open Font License 1.1; Comic Shanns under the MIT licence. Their notices are in Excalidraw’s package, listed below.'
+  'Excalidraw’s fonts, bundled with the board: Excalifont, Virgil, Assistant, Cascadia Code, Liberation, Lilita One, Nunito and Xiaolai under the SIL Open Font License 1.1; Comic Shanns under the MIT licence. They come with Excalidraw’s package, listed below.'
 
 const STYLE = `
   :root{--bg:#17181a;--panel:#1e1f22;--fg:#dcddde;--muted:#8b8e94;--line:#2f3237;--accent:#e8899a}
