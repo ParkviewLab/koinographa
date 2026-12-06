@@ -443,6 +443,21 @@ describe('a board on disk', () => {
     b.close()
   })
 
+  it('writes the held state over a side-car repaired on disk unseen, when the person keeps it', async () => {
+    const drawing = join(folder, 'Repaired.excalidraw')
+    await writeFile(drawing, drawingText({ elements: shape('a', 'rectangle', 'One') }))
+    await writeFile(join(folder, 'Repaired.board.json'), '{ broken')
+    const b = openBoard(drawing)
+    await b.load()
+    await b.setState({ review: true })
+    await writeFile(join(folder, 'Repaired.board.json'), JSON.stringify({ type: 'koinographa-board', version: 1, threads: 'theirs' }))
+    // No check: the watcher has not yet reported the repair.
+    await b.settleSidecar('keep')
+    expect(await b.heldSidecar()).toBe(false)
+    expect(JSON.parse(await readFile(join(folder, 'Repaired.board.json'), 'utf8'))).toMatchObject({ review: true, threads: 'theirs' })
+    b.close()
+  })
+
   it('becomes held when Keep mine finds the side-car on disk no longer readable', async () => {
     const drawing = join(folder, 'Broke.excalidraw')
     const b = openBoard(drawing)

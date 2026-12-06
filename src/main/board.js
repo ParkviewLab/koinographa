@@ -407,6 +407,8 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
         sidecarExtra = extraKeys(sc.raw)
         sidecarUnread = unreadEntries(sc.raw)
         sidecarConflict = false
+        // Readable now (repaired since it was last read, perhaps unseen).
+        sidecarProblem = null
         await writeSidecar({ force: true })
       }
       await writeRendition()
