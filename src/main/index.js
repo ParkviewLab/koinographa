@@ -74,14 +74,26 @@ async function askHeld(held) {
 
 // Before the board is closed, replaced, saved elsewhere, renamed or moved:
 // its pending edits are written, and any held back are settled by the person.
-// Answers whether the action may proceed.
+// Answers whether the action may proceed. An error on the way stops the
+// action and is shown; when quitting, the person is asked whether to quit
+// anyway.
 let settling = null
-function settle() {
+function settle({ quitting: forQuit = false } = {}) {
   settling ??= (async () => {
     if (!board) return true
-    const r = await settleHeld({ pending, ask: askHeld, settleSidecar: (choice) => board.settleSidecar(choice) })
-    if (r.held) await box({ type: 'error', message: `Changes to ${board.paths.name} could not be written.`, detail: 'Nothing else was done; the board is still open, with your changes.' })
-    return r.go
+    const name = board.paths.name
+    try {
+      const r = await settleHeld({ pending, ask: askHeld, settleSidecar: (choice) => board.settleSidecar(choice) })
+      if (r.held) await box({ type: 'error', message: `Changes to ${name} could not be written.`, detail: 'Nothing else was done; the board is still open, with your changes.' })
+      return r.go
+    } catch (err) {
+      if (!forQuit) {
+        await box({ type: 'error', message: `Changes to ${name} could not be saved.`, detail: `${err.message}\n\nNothing else was done; the board is still open, with your changes.` })
+        return false
+      }
+      const r = await box({ type: 'error', buttons: ['Don’t Quit', 'Quit Anyway'], defaultId: 0, cancelId: 0, message: `Changes to ${name} could not be saved.`, detail: `${err.message}\n\nQuit anyway? Changes not saved are lost.` })
+      return r.response === 1
+    }
   })().finally(() => {
     settling = null
   })
@@ -317,13 +329,11 @@ function createWindow() {
   w.on('close', (e) => {
     if (closing || quitting) return
     e.preventDefault()
-    settle()
-      .catch(() => true)
-      .then((go) => {
-        if (!go) return
-        closing = true
-        if (!w.isDestroyed()) w.close()
-      })
+    settle().then((go) => {
+      if (!go) return
+      closing = true
+      if (!w.isDestroyed()) w.close()
+    })
   })
   // The title names the board, not the page.
   w.on('page-title-updated', (e) => e.preventDefault())
@@ -404,13 +414,11 @@ app.on('second-instance', () => {
 app.on('before-quit', (e) => {
   if (quitting || !first) return
   e.preventDefault()
-  settle()
-    .catch(() => true)
-    .then((go) => {
-      if (!go) return
-      quitting = true
-      app.quit()
-    })
+  settle({ quitting: true }).then((go) => {
+    if (!go) return
+    quitting = true
+    app.quit()
+  })
 })
 
 app.setAboutPanelOptions({ applicationName: 'Koinographa', applicationVersion: VERSION })
