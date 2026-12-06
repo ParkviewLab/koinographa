@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('koinographa', {
     setState: (next) => write('board:set-state', next),
     settleSidecar: (choice) => write('board:settle-sidecar', choice),
     rename: (name) => write('board:rename', name),
+    // What the window did with an agent's changes to the drawing.
+    requestDone: (id, result) => write('board:request-done', id, result),
     // After a flush: whether the window still holds edits it could not write.
     flushed: (report) => ipcRenderer.invoke('board:flushed', report),
     onExternal: on('board:external'),
@@ -34,5 +36,6 @@ contextBridge.exposeInMainWorld('koinographa', {
     onPlaced: on('board:placed'),
     onStatus: on('board:status'),
     onRenamePrompt: on('board:rename-prompt'),
+    onRequest: on('board:request'),
   },
 })

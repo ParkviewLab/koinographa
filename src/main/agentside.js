@@ -13,6 +13,7 @@ import { basename } from 'node:path'
 import { readDrawing, readSidecar, sidecarText, writeAtomic } from './files.js'
 import { boardPaths, cleanState, extraKeys, unreadEntries, noteTarget, rendition, imageFile, pictureFile, NO_STATE } from './board.js'
 import { withLock } from './lock.js'
+import { pendingRequests, finishRequest, readImage } from './requests.js'
 
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z')
 const MAX_TEXT = 4000
@@ -119,3 +120,48 @@ export async function readBoard(drawingPath) {
   return warning + text.replace(/^This file is written by Koinographa.*\n\n/m, '')
 }
 
+
+const STATE_PARTS = ['answers', 'reviewed', 'notes']
+const DRAWING_PARTS = ['add', 'relabel', 'remove', 'removeExchange']
+const has = (req, keys) => keys.some((k) => (k === 'reviewed' ? req[k] === true : Array.isArray(req[k]) && req[k].length))
+
+// The app's side of the request files: carries out the requests waiting for
+// the open board `board` (board.js's openBoard), oldest first, and writes
+// each one's outcome. Answers go to the board's state; changes to the
+// drawing go to the window, `askWindow(changes)`, which answers what it did,
+// with images read here from their paths and passed on as data. Stops when
+// `current()` says the board is no longer shown.
+export async function carryOutRequests({ board, askWindow, current = () => true }) {
+  const drawing = board.paths.drawing
+  for (const { id, request, error } of await pendingRequests(drawing)) {
+    if (!current() || board.paths.drawing !== drawing) return
+    if (error) {
+      await finishRequest(drawing, id, { error })
+      continue
+    }
+    const outcome = { added: 0, relabelled: 0, removed: 0, answered: 0, reviewed: false, pinned: 0, notesRefused: 0, problems: [] }
+    try {
+      if (has(request, STATE_PARTS)) {
+        const o = await board.update((state, elements) => applyAnswer(state, request, { elements }))
+        Object.assign(outcome, o, { problems: [...outcome.problems, ...(o.problems ?? [])] })
+      }
+      if (has(request, DRAWING_PARTS)) {
+        const changes = Object.fromEntries(DRAWING_PARTS.filter((k) => Array.isArray(request[k])).map((k) => [k, request[k]]))
+        for (const a of Array.isArray(changes.add) ? changes.add : []) {
+          if (a?.kind !== 'image') continue
+          try {
+            Object.assign(a, await readImage(String(a.path ?? '')))
+          } catch (err) {
+            a.error = err.message
+          }
+        }
+        const d = await askWindow(changes)
+        for (const k of ['added', 'relabelled', 'removed']) outcome[k] += Number(d?.[k]) || 0
+        outcome.problems.push(...(Array.isArray(d?.problems) ? d.problems.map(String) : []))
+      }
+    } catch (err) {
+      outcome.problems.push(err.message)
+    }
+    await finishRequest(drawing, id, outcome)
+  }
+}

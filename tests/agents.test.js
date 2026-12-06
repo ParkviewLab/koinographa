@@ -10,12 +10,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync, spawn } from 'node:child_process'
 import { pairOf, draftsDir, sidecarText, isDraft } from '../src/main/files.js'
-import { drawingText } from '../src/main/board.js'
+import { drawingText, openBoard } from '../src/main/board.js'
 import { loadSettings, updateSettings, noteRecent, settingsFile } from '../src/main/settings.js'
 import { attach, detach, attachmentsOf, moveAttachments, boardsOf, findBoardByName, projectBoards, addFolder, newSessionBoard } from '../src/main/attachments.js'
 import { registerSession, readSession, runningSessions, sessionOfProcess, projectName, nameFromRemote } from '../src/main/sessions.js'
 import { writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, appState } from '../src/main/requests.js'
-import { applyAnswer, answerOnDisk, readBoard } from '../src/main/agentside.js'
+import { applyAnswer, answerOnDisk, readBoard, carryOutRequests } from '../src/main/agentside.js'
 import { createTools } from '../src/plugin/tools.js'
 import { sessionContext } from '../src/plugin/context.js'
 
@@ -341,5 +341,64 @@ describe('the board tools', () => {
     const one = await makeBoard('One')
     await tools().call('board_change', { board: one, remove: ['a'] })
     expect(await readdir(join(process.env.KOINOGRAPHA_HOME, 'requests'))).toHaveLength(1)
+  })
+})
+
+describe("the app's side of the requests", () => {
+  it('carries out answers on the open board, changes through the window, and writes each outcome', async () => {
+    const one = await makeBoard('One', { state: { review: true, reviewAt: 'T', questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'open' }] } })
+    const pic = join(folder, 'pic.png')
+    await writeFile(pic, Buffer.from('iVBORw0KGgo=', 'base64'))
+    const b = openBoard(one)
+    await b.load()
+    const seen = []
+    const r1 = await writeRequest(one, { answers: [{ id: 'q1', text: 'Because.' }], reviewed: true, notes: [{ on: 'shape:a', text: 'Assumed.' }] })
+    const r2 = await writeRequest(one, { add: [{ kind: 'image', path: pic }, { kind: 'image', path: join(folder, 'gone.png') }], remove: ['a'] })
+    await mkdir(requestsDir(one), { recursive: true })
+    await writeFile(join(requestsDir(one), 'r~bad.request.json'), 'no')
+    await carryOutRequests({
+      board: b,
+      askWindow: async (changes) => {
+        seen.push(changes)
+        return { added: 1, removed: 1, problems: ['one'] }
+      },
+    })
+    b.close()
+    expect(await takeOutcome(one, r1)).toMatchObject({ answered: 1, reviewed: true, pinned: 1, problems: [] })
+    expect(await takeOutcome(one, r2)).toMatchObject({ added: 1, removed: 1, problems: ['one'] })
+    expect((await takeOutcome(one, 'r~bad')).error).toMatch(/not valid JSON/)
+    expect(await pendingRequests(one)).toEqual([])
+    // The image's data is read for the window; one that cannot be read says why.
+    expect(seen[0].add[0]).toMatchObject({ kind: 'image', mimeType: 'image/png', dataURL: 'data:image/png;base64,iVBORw0KGgo=' })
+    expect(seen[0].add[1].error).toBeTruthy()
+    expect(seen[0].remove).toEqual(['a'])
+    const after = await sidecarOf(one)
+    expect(after.review).toBe(false)
+    expect(after.questions[0]).toMatchObject({ status: 'answered', answer: 'Because.' })
+    expect(after.notes[0]).toMatchObject({ shape: 'a', text: 'Assumed.' })
+  })
+
+  it('hold an answer, and say so, while the side-car changed on disk is not settled', async () => {
+    const one = await makeBoard('One', { state: { questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'open' }] } })
+    const b = openBoard(one)
+    await b.load()
+    await b.setState({ editing: true })
+    await writeFile(pairOf(one).sidecar, sidecarText({ editing: false, review: true, reviewAt: 'T2', questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'open' }], notes: [] }))
+    // The person's change held: the side-car changed on disk under it.
+    await b.setState({ editing: false })
+    const o = await b.update((state, elements) => applyAnswer(state, { answers: [{ id: 'q1', text: 'Yes.' }] }, { elements }))
+    b.close()
+    expect(o.answered).toBe(1)
+    expect(o.problems.join()).toMatch(/held in Koinographa until the person settles it/)
+    expect((await sidecarOf(one)).questions[0].status).toBe('open')
+  })
+
+  it('stop when the board is no longer shown', async () => {
+    const one = await makeBoard('One')
+    await writeRequest(one, { remove: ['a'] })
+    const b = openBoard(one)
+    await carryOutRequests({ board: b, askWindow: async () => ({}), current: () => false })
+    b.close()
+    expect(await pendingRequests(one)).toHaveLength(1)
   })
 })

@@ -18,6 +18,7 @@
 // This module imports nothing from Electron.
 
 import { readFile, readdir, mkdir, unlink, rename, stat, rm } from 'node:fs/promises'
+import { readFileSync, unlinkSync } from 'node:fs'
 import { join, basename, resolve } from 'node:path'
 import { home, derivedDir, writeAtomic } from './files.js'
 import { alive } from './lock.js'
@@ -32,7 +33,8 @@ const OUTCOME_KEEP_MS = 3600 * 1000
 let counter = 0
 // Ids sort in the order the requests were made.
 export const newRequestId = () => `r${Date.now().toString(36).padStart(9, '0')}-${process.pid.toString(36)}-${(counter++).toString(36)}`
-const validId = (id) => typeof id === 'string' && /^[\w-]{1,80}$/.test(id)
+// Any file's name in the folder, never a path out of it.
+const validId = (id) => typeof id === 'string' && id.length > 0 && id.length <= 200 && !id.startsWith('.') && !/[/\\\0]/.test(id)
 
 // Writes a request for the board; answers its id.
 export async function writeRequest(drawing, request) {
@@ -139,6 +141,14 @@ export async function clearAppMarker() {
   try {
     const m = JSON.parse(await readFile(appFile(), 'utf8'))
     if (m?.pid === process.pid) await unlink(appFile())
+  } catch {}
+}
+
+// The same, at the app's quitting, when nothing asynchronous is waited for.
+export function clearAppMarkerSync() {
+  try {
+    const m = JSON.parse(readFileSync(appFile(), 'utf8'))
+    if (m?.pid === process.pid) unlinkSync(appFile())
   } catch {}
 }
 

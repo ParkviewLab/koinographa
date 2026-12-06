@@ -387,6 +387,23 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
     })
   }
 
+  // An agent's answers to the person's signals: `fn(state, elements)` answers
+  // `{ state, outcome }` (agentside.js's applyAnswer). Kept in the side-car
+  // as the person's own changes are; while the side-car is held (changed on
+  // disk under unsaved changes, or unreadable), the answer is held with them
+  // and the outcome says so.
+  function update(fn) {
+    return run(async () => {
+      const { state: next, outcome } = fn(state, lastElements)
+      state = cleanState(next)
+      const written = await writeSidecar()
+      if (!written && sidecarProblem) sidecarUnwritten = true
+      await writeRendition()
+      onState?.(state)
+      return written ? outcome : { ...outcome, problems: [...(outcome.problems ?? []), "the board's side-car changed on disk, or cannot be read, so the answer is held in Koinographa until the person settles it"] }
+    })
+  }
+
   // The person settles a side-car changed on disk: 'reload' takes the copy on
   // disk, 'keep' writes the board's state over it. What the copy on disk holds
   // that this version does not read (unknown keys, entries it cannot read) is
@@ -605,6 +622,7 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
     reload,
     save,
     setState,
+    update,
     settleSidecar,
     saveAs,
     moveTo,
