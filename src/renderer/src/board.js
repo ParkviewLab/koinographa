@@ -10,15 +10,15 @@
 
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET } from './questions.js'
+import { Excalidraw, Footer, CaptureUpdateAction, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
+import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, qidOfPiece, removalFrom, syncRemoved, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET } from './questions.js'
 import { itemColours, markInks, strangeKeys, ADD_KEYS, STYLE_KEYS } from './colours.js'
 import { NORMAL_FONT, QUESTION_FONT, ANSWER_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, QC, AC, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import { placeNote, estimateNote, overlapsAny, boxesOf, viewFor } from './placing.js'
 import { loadFaces } from './faces.js'
 import { createSessionChip } from './sessionchip.js'
 import { connectionType, connectionHeads, kindOf } from './connections.js'
-import { agentNotice, nounOf } from './notices.js'
+import { agentNotice, nounOf, removalNotice } from './notices.js'
 import { oneAtATime } from './queue.js'
 import { shapeSize, imageSize } from './sizing.js'
 import '@excalidraw/excalidraw/index.css'
@@ -111,7 +111,8 @@ function showFromDisk(scene, from) {
   els = asRead(els, convertToExcalidrawElements, restoreElements)
   elements = els
   knownVersion = getSceneVersion(els)
-  api?.updateScene({ elements: els })
+  removedByPerson = new Map()
+  api?.updateScene({ elements: els, captureUpdate: CaptureUpdateAction.NEVER })
   savedSig = sceneSignature(els, currentFiles())
   rebase = true
   queueArms()
@@ -205,6 +206,7 @@ async function settleSidecar(choice) {
   try {
     const { unread = [], ...s } = await kg.settleSidecar(choice)
     showState(s)
+    removedByPerson = new Map()
     const now = new Set([...(s.questions ?? []).map((q) => q.id), ...unread])
     dropQuestions(new Set(before.filter((id) => !now.has(id))))
   } catch (err) {
@@ -216,11 +218,19 @@ async function settleSidecar(choice) {
 // by the app (an answer placed, an outside edit), so that onChange can tell
 // the person's own edits from the app's.
 let knownVersion = -1
+// The questions a person removed (and may bring back with Cmd-Z), by id:
+// each with its side-car record and its place in the list. The side-car's
+// questions follow the scene through undo and redo by it (syncRemoved).
+let removedByPerson = new Map()
 
-function replaceScene(next) {
+// The app's own changes (an agent's, an answer placed) are not steps of the
+// person's undo history (`NEVER`), so that Cmd-Z undoes the person's own work
+// and not the agent's; only a change made for the person, a removal of theirs,
+// is (`undoable`), and is one step of its own.
+function replaceScene(next, { undoable = false } = {}) {
   elements = next
   knownVersion = getSceneVersion(elements)
-  if (api) api.updateScene({ elements })
+  if (api) api.updateScene({ elements, captureUpdate: undoable ? CaptureUpdateAction.IMMEDIATELY : CaptureUpdateAction.NEVER })
   scheduleSave()
 }
 
@@ -601,8 +611,8 @@ function showMenu(ev, items) {
   menuEl.hidden = false
 }
 
-// The right-click menu: Add question, and Remove this exchange on any piece
-// of one; "More…" opens the editor's own menu.
+// The right-click menu: Add question, and Remove from this question on any
+// piece of one; "More…" opens the editor's own menu.
 function onContextMenu(ev) {
   if (ev.koinographaPass || !api) return
   ev.preventDefault()
@@ -613,7 +623,10 @@ function onContextMenu(ev) {
   const items = []
   if (g?.role === 'answer') items.push(['Add question', () => typeQuestion(p, target, true)])
   else items.push(['Add question', () => typeQuestion(p, target, false)])
-  if (g?.exchange) items.push(['Remove this exchange', () => removeExchange(g.exchange)])
+  if (g?.exchange) {
+    const qid = qidOfPiece(target, elements)
+    items.push(['Remove from this question', () => (qid ? removeFromQuestion(qid) : removeExchange(g.exchange))])
+  }
   items.push([
     'More…',
     () => {
@@ -824,12 +837,30 @@ function placeAnswers(state) {
   }
 }
 
-// Removes every balloon, answer and link of an exchange at once.
+// A person's removal: the question `qid`, its answer and every follow-up after
+// it in its chain, with their answers and links; earlier questions of the
+// chain stay. No confirmation: it is one step of the undo history, and Cmd-Z
+// brings it back with the side-car's records of those questions.
+function removeFromQuestion(qid) {
+  const plan = removalFrom(elements, boardState.questions, qid)
+  if (!plan.ids.size) return 0
+  for (const r of plan.records) removedByPerson.set(r.record.id, r)
+  const asked = plan.records.length || plan.qids.size
+  const answered = plan.records.filter(({ record: q }) => q.status === 'answered' && q.answer).length
+  replaceScene(elements.map((e) => (plan.ids.has(e.id) ? bump(e, { isDeleted: true }) : e)), { undoable: true })
+  setState({ questions: (boardState.questions ?? []).filter((q) => !plan.qids.has(q.id)) })
+  setStatus(removalNotice(asked, answered))
+  return plan.ids.size
+}
+
+// Removes every balloon, answer and link of an exchange at once (an agent's
+// removal, or an exchange that lost a piece), not undoable.
 function removeExchange(exchange, { byAgent = false } = {}) {
   const gone = new Set(live().filter((e) => tag(e)?.exchange === exchange).map((e) => e.id))
   for (const e of live()) if (e.containerId && gone.has(e.containerId)) gone.add(e.id)
   if (!gone.size) return 0
   replaceScene(elements.map((e) => (gone.has(e.id) ? bump(e, { isDeleted: true }) : e)))
+  for (const [qid, { record }] of removedByPerson) if (record?.exchange === exchange) removedByPerson.delete(qid)
   setState({ questions: (boardState.questions ?? []).filter((q) => q.exchange !== exchange) })
   if (!byAgent) setStatus('Exchange removed.')
   return gone.size
@@ -1086,6 +1117,16 @@ export async function mountBoard(container) {
         }
         // Pasted elements may come in another style; they are given the board's.
         if (els.some((e) => !e.isDeleted && offStyle(e))) queueMicrotask(() => replaceScene(restoreElements(straighten(elements), null, { refreshDimensions: true })))
+        // A removal undone or redone brings its questions back to the side-car,
+        // or takes them out of it again.
+        if (removedByPerson.size) {
+          const liveQids = new Set(els.filter((e) => !e.isDeleted && tag(e)?.role === 'question').map((e) => tag(e).qid))
+          const r = syncRemoved(boardState.questions, removedByPerson, liveQids)
+          if (r.removed !== removedByPerson) {
+            removedByPerson = r.removed
+            setState({ questions: r.questions })
+          }
+        }
         queueArms()
         scheduleSave()
       },

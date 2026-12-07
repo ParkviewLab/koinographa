@@ -326,6 +326,82 @@ export function orphanedExchanges(els) {
   return out
 }
 
+// The question whose pieces include the element `e`, by its tag: the id of
+// a balloon, an answer or a link, else that of the balloon or answer an arm
+// belongs to (`of`). Null for an element that is none of these.
+export function qidOfPiece(e, els) {
+  const g = tag(e)
+  if (g?.qid) return g.qid
+  if (!g?.of) return null
+  const owner = els.find((x) => x.id === g.of)
+  return tag(owner)?.qid ?? null
+}
+
+// The question `qid` and every follow-up after it in its chain (a question
+// that follows it, and those that follow those), as a set of ids. Earlier
+// questions of the chain are not in it.
+export function chainFrom(questions, qid) {
+  const out = new Set([qid])
+  const list = Array.isArray(questions) ? questions : []
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const q of list) if (q?.follows && out.has(q.follows) && !out.has(q.id)) (out.add(q.id), (grew = true))
+  }
+  return out
+}
+
+// What a person's removal from the question `qid` takes: the ids of the live
+// elements (balloons, answers, their texts, outlines, tip handles and links)
+// of the question and every follow-up after it, and the side-car records of
+// those questions with their places in the list (to put them back).
+export function removalFrom(els, questions, qid) {
+  const live = els.filter((e) => !e.isDeleted)
+  const qids = chainFrom(questions, qid)
+  const gone = new Set()
+  for (const e of live) {
+    const g = tag(e)
+    if (g?.qid && qids.has(g.qid)) gone.add(e.id)
+  }
+  const heads = new Set(gone)
+  for (const e of live) {
+    const g = tag(e)
+    // A link read from disk has lost its bindings, and is known by its question's id.
+    const bound = [g?.of, e.startBinding?.elementId, e.endBinding?.elementId]
+    if (bound.some((id) => id && heads.has(id))) gone.add(e.id)
+  }
+  for (const e of live) if (e.containerId && gone.has(e.containerId)) gone.add(e.id)
+  const list = Array.isArray(questions) ? questions : []
+  const records = list.map((q, index) => ({ record: q, index })).filter(({ record }) => qids.has(record?.id))
+  return { ids: gone, qids, records }
+}
+
+// Keeps the side-car's questions in step with the scene through undo and redo
+// of a person's removal. `removed` maps a qid to { record, index }, the
+// question as it was when taken off the board; `liveQids` are the questions
+// whose balloon is live in the scene. A removed question whose balloon is live
+// again is put back where it stood; one whose balloon is gone again, with its
+// record in the side-car, is taken out again, its record kept as it now is.
+// Answers { questions, removed } (the same objects when nothing changes).
+export function syncRemoved(questions, removed, liveQids) {
+  const list = Array.isArray(questions) ? questions : []
+  const back = []
+  const out = []
+  for (const [qid, entry] of removed) {
+    const inList = list.some((q) => q?.id === qid)
+    if (liveQids.has(qid) && !inList) back.push(entry)
+    else if (!liveQids.has(qid) && inList) out.push(qid)
+  }
+  if (!back.length && !out.length) return { questions: list, removed }
+  const next = new Map(removed)
+  let kept = list
+  for (const qid of out) {
+    next.set(qid, { record: list.find((q) => q.id === qid), index: removed.get(qid).index })
+    kept = kept.filter((q) => q.id !== qid)
+  }
+  for (const { record, index } of [...back].sort((a, b) => a.index - b.index)) kept = [...kept.slice(0, index), record, ...kept.slice(index)]
+  return { questions: kept, removed: next }
+}
+
 // The notice that a question was added speaks of a draft: it lasts only
 // whilst some question of the board is still a draft.
 export const draftNoticeHolds = (questions) => (Array.isArray(questions) ? questions : []).some((q) => q?.status === 'draft')
