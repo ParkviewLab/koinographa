@@ -40,3 +40,16 @@ The idea: each board's zoom and scroll are written to its side-car, `Name.board.
 To weigh before deciding: how often the view is written (each pan and zoom would otherwise be a write, and a sync tool's change); whether a view saved on one machine suits another with a different window size; and whether a board torn out into its own window keeps one view or one per window.
 
 Origin: raised by the owner on 2026-12-06, during the second hand trial, on reopening Trial in the installed app; to take up after the trial.
+
+
+## A sound when an agent changes an open board
+
+At present the only sign of an agent's change is the notice in the board's window ("The agent added 1."), which one sees only when looking at that board.
+
+The idea: Koinographa plays a short sound of its own whenever an agent makes a visible change to an open board, the board in a background tab included. One sound for each agent change (a `board_change` call or an answer), however many shapes it touches; changes that come within about 1.5 s of one another play one sound. A switch in Settings turns it off. The person's own changes play nothing.
+
+The sound is chosen: a kalimba turn of four notes, C5, E5, G5, E5 (523, 659, 784 and 659 Hz), 75 ms apart, each a triangle wave with a sine at 2.01 times its pitch, rising in 3 ms and dying away over 0.35 s. It is synthesised with the Web Audio API when played, so the app ships no sound file and takes on no licence; the system beep is not used, as macOS also gives it for errors.
+
+To weigh before deciding: whether it also plays when the board is in front and its window has the focus, where the notice is already seen.
+
+Origin: raised by the owner on 2026-12-06, during the second hand trial ("it should make a sound whenever an agents makes a visual change to an open board"). The owner rejected a beep, a pluck and a tick as not identifiable as Koinographa, narrowed eleven synthesised candidates to two, and chose the kalimba turn ("G"); to take up after the trial.
