@@ -30,3 +30,13 @@ To weigh before deciding: whether Excalidraw and the other tools that open `.exc
 
 Origin: raised by the owner on 2026-12-06, during the hand trial of the first release's build.
 
+
+## A board opens where it was left: its zoom and scroll kept
+
+Each time a board opens, Koinographa zooms and scrolls it to fit the whole drawing (`scrollToContent` in `src/renderer/src/board.js`); where the person had panned and zoomed to is not kept, and the saved drawing holds only its background colour.
+
+The idea: each board's zoom and scroll are written to its side-car, `Name.board.json`, as the person pans and zooms, and restored when the board next opens; a board with no view saved opens fitted to its drawing, as now. The view stays out of the `.excalidraw` file, so other programs that open the drawing are not affected.
+
+To weigh before deciding: how often the view is written (each pan and zoom would otherwise be a write, and a sync tool's change); whether a view saved on one machine suits another with a different window size; and whether a board torn out into its own window keeps one view or one per window.
+
+Origin: raised by the owner on 2026-12-06, during the second hand trial, on reopening Trial in the installed app; to take up after the trial.
