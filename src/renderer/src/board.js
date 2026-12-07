@@ -758,8 +758,8 @@ function placeAnswers(state) {
     const text = `Agent: ${q.answer}`
     // The note goes in the nearest free space beside its question. Its size is
     // known only once the text is laid out, so it is placed with an estimate,
-    // and, if its real size makes it cover something, once more with the real
-    // size (the first is then taken off and made again).
+    // and, if its real size makes it cover something, moved once to the place
+    // its real size fits (see below).
     const others = live().filter((e) => !e.containerId && e.id !== b.id).flatMap((e) => boxesOf(e))
     const before = new Set(elements.map((e) => e.id))
     const make = (spot, size) => applyRequest({ add: [{ id: nid, kind: 'rectangle', text, x: spot.x, y: spot.y, width: size.width, height: size.height }, { kind: 'line', from: b.id, to: nid }] }, { fit: false, plainLines: true })
