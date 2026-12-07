@@ -878,13 +878,13 @@ const windowAt = (point, firstId) =>
 
 // Ends the drag in progress, if any, without moving its tab: the timer
 // stops, the bar it was over is no longer outlined, and its picture goes.
-function stopDrag() {
+function stopDrag({ dropped = false } = {}) {
   const d = drag
   drag = null
   if (!d) return null
   clearInterval(d.timer)
   const w = wins.get(d.over)
-  if (w && live(w.bar.webContents)) w.bar.webContents.send('tabs:hover', false)
+  if (w && live(w.bar.webContents)) w.bar.webContents.send('tabs:hover', dropped ? 'drop' : false)
   // The picture stays a moment, so that a new window is seen to take its place.
   if (d.preview) setTimeout(() => !d.preview.isDestroyed() && d.preview.destroy(), 60)
   return d
@@ -957,8 +957,9 @@ function dragStep(point) {
 // The drag ends. `index` is the place in the tab's own bar where the pointer
 // was let go, or null when it was let go off that bar.
 async function dragEnd(tabId, index) {
-  // Whatever becomes of the tab, the drag's timer and picture end first.
-  const d = stopDrag()
+  // Whatever becomes of the tab, the drag's timer and picture end first. The
+  // bar it was over keeps its gap until the new order is drawn.
+  const d = stopDrag({ dropped: true })
   const t = reg.tab(tabId)
   if (!t || !wins.has(t.win)) return
   if (wayland) {

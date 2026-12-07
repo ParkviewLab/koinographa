@@ -34,15 +34,24 @@ function showGap(clientX, own) {
   const rects = restRects()
   const width = own != null ? rects[own].width : averageWidth(rects)
   const { shifts } = dragLayout(clientX, rects, own, width)
-  tabsEl.classList.add('dragover')
   ;[...tabsEl.children].forEach((el, k) => (el.style.transform = shifts[k] ? `translateX(${shifts[k]}px)` : ''))
 }
+// A drop keeps the gap until the bar is drawn again in its new order, so that
+// the tabs go straight from the gap to their places; should no new order
+// come (the tab went nowhere), the gap closes after a moment.
+let holdTimer = null
+function holdGap() {
+  clearTimeout(holdTimer)
+  holdTimer = setTimeout(closeGap, 400)
+}
 function closeGap() {
-  tabsEl.classList.remove('dragover')
+  clearTimeout(holdTimer)
   for (const el of tabsEl.children) el.style.transform = ''
 }
 
 function render(s) {
+  // New tabs are drawn without a gap or a transition.
+  clearTimeout(holdTimer)
   tabsEl.replaceChildren(
     ...s.tabs.map((t) => {
       const el = document.createElement('div')
@@ -80,7 +89,7 @@ function render(s) {
       })
       el.addEventListener('pointerup', (e) => {
         if (!drag) return
-        const d = finish()
+        const d = finish(true)
         if (!d.started) bar.select(t.id)
         else {
           const inside = e.clientX >= 0 && e.clientY >= 0 && e.clientX < window.innerWidth && e.clientY < window.innerHeight
@@ -95,15 +104,18 @@ function render(s) {
 
 // The drag ends: the tab is drawn again, and a state that arrived during it
 // drawn. Answers the drag that ended.
-function finish() {
+function finish(dropped = false) {
   const d = drag
   drag = null
-  closeGap()
   if (pending) {
     const p = pending
     pending = null
     render(p)
-  } else d.el.classList.remove('dragging')
+  } else {
+    d.el.classList.remove('dragging')
+    if (dropped && d.started) holdGap()
+    else closeGap()
+  }
   return d
 }
 
@@ -125,7 +137,8 @@ bar.onState((s) => (drag ? (pending = s) : render(s)))
 // A tab of another window is over this bar: `at` is the pointer's place in
 // the bar (null when it has left).
 bar.onHover((at) => {
-  tabsEl.classList.toggle('over', at !== null && at !== false)
+  tabsEl.classList.toggle('over', at !== null && at !== false && at !== 'drop')
   if (typeof at?.x === 'number') showGap(at.x, null)
+  else if (at === 'drop') holdGap()
   else if (!at) closeGap()
 })
