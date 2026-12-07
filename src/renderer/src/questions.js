@@ -100,6 +100,7 @@ export const POINTER_TIP = 20
 // lift, at most 12. An answer is placed by this box, so that its outline is
 // kept clear of what is round it.
 export const NOTE_OUTSET = { left: 14, top: 22, right: 16, bottom: 12 }
+const outsetBox = (r) => ({ x: r.x - NOTE_OUTSET.left, y: r.y - NOTE_OUTSET.top, width: r.width + NOTE_OUTSET.left + NOTE_OUTSET.right, height: r.height + NOTE_OUTSET.top + NOTE_OUTSET.bottom })
 const NOTE_CORNER = 8
 export function notePath(r, tip) {
   const L = r.x
@@ -114,90 +115,162 @@ export function notePath(r, tip) {
     { x: R + 10, y: B + 12 },
     { x: L - 8, y: B + 12 },
   ]
-  const side = tip && Number.isFinite(tip.x) && Number.isFinite(tip.y) ? armSide(r, tip) : null
-  const which = { top: 0, right: 1, bottom: 2, left: 3 }[side]
+  // The pointer's side is judged against the outline's box, and a tip inside it gives none.
+  const side = tip && Number.isFinite(tip.x) && Number.isFinite(tip.y) ? armSide(outsetBox(r), tip) : null
   const len = (a, b) => Math.hypot(b.x - a.x, b.y - a.y)
   const toward = (a, b, d) => {
     const n = len(a, b) || 1
     return { x: a.x + ((b.x - a.x) * d) / n, y: a.y + ((b.y - a.y) * d) / n }
   }
-  const pts = []
-  for (let i = 0; i < 4; i++) {
-    const p = C[i]
-    const prev = C[(i + 3) % 4]
-    const next = C[(i + 1) % 4]
-    const rad = Math.min(NOTE_CORNER, len(p, prev) / 3, len(p, next) / 3)
-    // The rounded corner, as a curve from the edge before it to the edge after.
-    const a = toward(p, prev, rad)
-    const b = toward(p, next, rad)
-    for (let k = 0; k <= ARC; k++) {
-      const t = k / ARC
-      const u = 1 - t
-      pts.push({ x: u * u * a.x + 2 * u * t * p.x + t * t * b.x, y: u * u * a.y + 2 * u * t * p.y + t * t * b.y })
+  // The note's outline with the pointer on the side numbered `which` (none for -1).
+  const build = (which) => {
+    const pts = []
+    for (let i = 0; i < 4; i++) {
+      const p = C[i]
+      const prev = C[(i + 3) % 4]
+      const next = C[(i + 1) % 4]
+      const rad = Math.min(NOTE_CORNER, len(p, prev) / 3, len(p, next) / 3)
+      // The rounded corner, as a curve from the edge before it to the edge after.
+      const a = toward(p, prev, rad)
+      const b = toward(p, next, rad)
+      for (let k = 0; k <= ARC; k++) {
+        const t = k / ARC
+        const u = 1 - t
+        pts.push({ x: u * u * a.x + 2 * u * t * p.x + t * t * b.x, y: u * u * a.y + 2 * u * t * p.y + t * t * b.y })
+      }
+      if (i !== which) continue
+      // The pointer, on the edge from this corner to the next: its base centred
+      // where the tip is nearest along the edge, kept clear of the corners.
+      const n = len(p, next) || 1
+      const dir = { x: (next.x - p.x) / n, y: (next.y - p.y) / n }
+      const half = POINTER_BASE / 2
+      const lo = rad + half + 4
+      const hi = n - Math.min(NOTE_CORNER, n / 3) - half - 4
+      const along = (tip.x - p.x) * dir.x + (tip.y - p.y) * dir.y
+      const c = lo <= hi ? clamp(along, lo, hi) : n / 2
+      const at = (d) => ({ x: p.x + dir.x * d, y: p.y + dir.y * d })
+      // The end: along the balloon's outline where the tip gives one (else
+      // POINTER_TIP across, along the note's side), in the order of travel along
+      // this edge.
+      const end = POINTER_TIP / 2
+      let ends = tip.end ?? [{ x: tip.x - dir.x * end, y: tip.y - dir.y * end }, { x: tip.x + dir.x * end, y: tip.y + dir.y * end }]
+      const proj = (q) => (q.x - p.x) * dir.x + (q.y - p.y) * dir.y
+      if (proj(ends[0]) > proj(ends[ends.length - 1])) ends = [...ends].reverse()
+      pts.push(at(c - half), ...ends, at(c + half))
     }
-    if (i !== which) continue
-    // The pointer, on the edge from this corner to the next: its base centred
-    // where the tip is nearest along the edge, kept clear of the corners.
-    const n = len(p, next) || 1
-    const dir = { x: (next.x - p.x) / n, y: (next.y - p.y) / n }
-    const half = POINTER_BASE / 2
-    const lo = rad + half + 4
-    const hi = n - Math.min(NOTE_CORNER, n / 3) - half - 4
-    const along = (tip.x - p.x) * dir.x + (tip.y - p.y) * dir.y
-    const c = lo <= hi ? clamp(along, lo, hi) : n / 2
-    const at = (d) => ({ x: p.x + dir.x * d, y: p.y + dir.y * d })
-    // The end, POINTER_TIP wide, laid along the balloon's edge where the tip
-    // has one (else along the note's side), its two corners in the order that
-    // keeps the pointer's sides from crossing.
-    const end = POINTER_TIP / 2
-    const t = tip.tangent ?? dir
-    let ends = [{ x: tip.x - t.x * end, y: tip.y - t.y * end }, { x: tip.x + t.x * end, y: tip.y + t.y * end }]
-    const from = at(c - half)
-    if (Math.hypot(ends[1].x - from.x, ends[1].y - from.y) < Math.hypot(ends[0].x - from.x, ends[0].y - from.y)) ends = [ends[1], ends[0]]
-    pts.push(from, ...ends, at(c + half))
+    return [...pts, pts[0]]
   }
-  return [...pts, pts[0]]
+  if (!side) return build(-1)
+  // Off a corner of the note, the pointer leaves by the side armSide gives or
+  // by the side next to it nearer the tip, whichever does not cross the
+  // note's outline; where neither can, the note is drawn without it.
+  const SIDES = { top: 0, right: 1, bottom: 2, left: 3 }
+  const o = outsetBox(r)
+  const beside = side === 'top' || side === 'bottom' ? (tip.x > o.x + o.width / 2 ? 'right' : 'left') : tip.y > o.y + o.height / 2 ? 'bottom' : 'top'
+  for (const sd of [side, beside]) {
+    const path = build(SIDES[sd])
+    if (isSimple(path)) return path
+  }
+  return build(-1)
 }
 
-// The point of a question's balloon an answer's pointer reaches, `b` being the
-// box the balloon is drawn round (`balloonBox`): where the line from the
-// balloon's centre to the note's crosses the balloon's drawn edge, its rounded
-// corners included, with the edge's direction there (`tangent`), along which
-// the pointer's end is laid. The pointer stops at the edge and does not run
-// under the balloon, whose fill is see-through and would show it. Its end is
-// set in by POINTER_INSET on a straight side, and on a corner by the depth of
-// the curve over the end's width as well, so that the end lies under the
-// balloon's outline and no gap shows between the two.
+// Where an answer's pointer meets its question's balloon, `b` being the box
+// the balloon is drawn round (`balloonBox`) and `arm` the point its own arm
+// reaches, if it has one: the point of the balloon's drawn outline nearest the
+// note's outline, moved along the edge clear of the opening the arm leaves by,
+// with the pointer's end (`end`), POINTER_TIP long, laid along the outline
+// there, its rounded corners included. The end is set in by POINTER_INSET, so
+// that it lies under the balloon's outline: the pointer meets the balloon with
+// no gap and does not run under its see-through fill. Null when the note's
+// outline reaches the balloon, where no pointer is drawn.
 export const POINTER_INSET = 1
-export function pointerTip(b, note) {
+export function pointerTip(b, note, arm = null) {
   if (!b || !note) return null
-  const q = centre(b)
-  const e = edgePoint(b, centre(note))
-  const ex = e.x - q.x
-  const ey = e.y - q.y
-  const d = Math.hypot(ex, ey)
-  if (!d) return q
-  const u = { x: ex / d, y: ey / d }
   const rad = balloonRadius(b)
-  const hw = b.width / 2 - rad
-  const hh = b.height / 2 - rad
-  let at = e
-  let tangent = Math.abs(Math.abs(ex) - b.width / 2) < 1e-6 ? { x: 0, y: 1 } : { x: 1, y: 0 }
-  let inset = POINTER_INSET
-  if (rad > 0 && Math.abs(ex) > hw && Math.abs(ey) > hh) {
-    // On a rounded corner: where the line meets the corner's circle.
-    const c = { x: q.x + Math.sign(ex) * hw, y: q.y + Math.sign(ey) * hh }
-    const fx = q.x - c.x
-    const fy = q.y - c.y
-    const B = fx * u.x + fy * u.y
-    const t = -B + Math.sqrt(Math.max(0, B * B - (fx * fx + fy * fy - rad * rad)))
-    at = { x: q.x + u.x * t, y: q.y + u.y * t }
-    tangent = { x: -(at.y - c.y) / rad, y: (at.x - c.x) / rad }
-    const half = POINTER_TIP / 2
-    inset += rad - Math.sqrt(Math.max(0, rad * rad - half * half))
+  // The balloon is its inner rectangle grown by its corners' radius, so the
+  // nearest points between it and the note's outline are found from the inner one.
+  const inner = { x: b.x + rad, y: b.y + rad, w: Math.max(0, b.width - 2 * rad), h: Math.max(0, b.height - 2 * rad) }
+  const near = (lo1, hi1, lo2, hi2) => (hi1 < lo2 ? [hi1, lo2] : hi2 < lo1 ? [lo1, hi2] : [(Math.max(lo1, lo2) + Math.min(hi1, hi2)) / 2, (Math.max(lo1, lo2) + Math.min(hi1, hi2)) / 2])
+  const o = outsetBox(note)
+  const [ix, nx] = near(inner.x, inner.x + inner.w, o.x, o.x + o.width)
+  const [iy, ny] = near(inner.y, inner.y + inner.h, o.y, o.y + o.height)
+  const d = Math.hypot(nx - ix, ny - iy)
+  if (d <= rad + 1) return null
+  const outline = balloonPath(b, null)
+  let at = { x: ix + ((nx - ix) * rad) / d, y: iy + ((ny - iy) * rad) / d }
+  const geo = arm && Number.isFinite(arm.x) && Number.isFinite(arm.y) ? armGeometry(b, arm, rad) : null
+  if (geo) {
+    // Clear of the arm's opening, with room for the end, on the side nearer the note.
+    const horiz = geo.side === 'top' || geo.side === 'bottom'
+    const edge = { top: b.y, bottom: b.y + b.height, left: b.x, right: b.x + b.width }[geo.side]
+    const [a1, a2] = [geo.sides[0], geo.sides[2]].map((p) => (horiz ? p.x : p.y)).sort((p, q) => p - q)
+    const along = horiz ? at.x : at.y
+    const room = POINTER_TIP / 2 + 2
+    if (Math.abs((horiz ? at.y : at.x) - edge) < 1 && along > a1 - room && along < a2 + room) {
+      const want = horiz ? note.x + note.width / 2 : note.y + note.height / 2
+      const moved = Math.abs(want - (a1 - room)) <= Math.abs(want - (a2 + room)) ? a1 - room : a2 + room
+      at = horiz ? { x: moved, y: edge } : { x: edge, y: moved }
+    }
   }
-  const back = Math.min(inset, Math.hypot(at.x - q.x, at.y - q.y) / 2)
-  return { x: at.x - u.x * back, y: at.y - u.y * back, tangent }
+  const spot = nearestOn(outline, at)
+  // The end: the outline walked POINTER_TIP / 2 each way from the spot.
+  const end = [...walk(outline, spot, -POINTER_TIP / 2).reverse(), spot.point, ...walk(outline, spot, POINTER_TIP / 2)]
+  // Each point set in towards the inner rectangle, the outline's inward normal.
+  const setIn = (p) => {
+    const q = { x: clamp(p.x, inner.x, inner.x + inner.w), y: clamp(p.y, inner.y, inner.y + inner.h) }
+    const n = Math.hypot(q.x - p.x, q.y - p.y) || 1
+    return { x: p.x + ((q.x - p.x) * POINTER_INSET) / n, y: p.y + ((q.y - p.y) * POINTER_INSET) / n }
+  }
+  const tip = setIn(spot.point)
+  return { x: tip.x, y: tip.y, end: end.map(setIn) }
+}
+
+// The point of the closed path `pts` nearest `p`: its segment, the fraction
+// along it, and the point.
+function nearestOn(pts, p) {
+  let best = null
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [a, c] = [pts[i], pts[i + 1]]
+    const L = (c.x - a.x) ** 2 + (c.y - a.y) ** 2
+    const k = L ? clamp(((p.x - a.x) * (c.x - a.x) + (p.y - a.y) * (c.y - a.y)) / L, 0, 1) : 0
+    const q = { x: a.x + k * (c.x - a.x), y: a.y + k * (c.y - a.y) }
+    const dist = Math.hypot(q.x - p.x, q.y - p.y)
+    if (!best || dist < best.dist) best = { i, k, point: q, dist }
+  }
+  return best
+}
+
+// The points met walking `dist` along the closed path `pts` from `spot`
+// (forwards when `dist` is positive), the last one where the walk ends.
+function walk(pts, spot, dist) {
+  const n = pts.length - 1
+  const out = []
+  let left = Math.abs(dist)
+  let i = spot.i
+  let from = spot.point
+  for (let guard = 0; guard <= n && left > 0; guard++) {
+    const to = dist > 0 ? pts[i + 1] : pts[i]
+    const L = Math.hypot(to.x - from.x, to.y - from.y)
+    if (L >= left) {
+      out.push({ x: from.x + ((to.x - from.x) * left) / L, y: from.y + ((to.y - from.y) * left) / L })
+      return out
+    }
+    left -= L
+    out.push(to)
+    from = to
+    i = dist > 0 ? (i + 1) % n : (i - 1 + n) % n
+  }
+  return out
+}
+
+// Whether the closed path `pts` (its first point repeated at the end) never
+// crosses itself.
+function isSimple(pts) {
+  const o = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x))
+  const cross = (p1, p2, p3, p4) => o(p1, p2, p3) * o(p1, p2, p4) < 0 && o(p3, p4, p1) * o(p3, p4, p2) < 0
+  const n = pts.length - 1
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) if (!(i === 0 && j === n - 1) && cross(pts[i], pts[i + 1], pts[j], pts[j + 1])) return false
+  return true
 }
 
 // A line element's position and points for scene coordinates.
@@ -373,9 +446,9 @@ export function exchangeChanges(els) {
       if (g.tip) outline(e, balloonPath(balloonBox(e), tipPoint(e, byId)), QC)
     } else if (g?.role === 'answer') {
       set(e, { strokeColor: 'transparent', backgroundColor: `${AC.fill}01`, fillStyle: 'solid', opacity: 100 })
-      // The pointer reaches under the balloon as drawn, round its rectangle.
+      // The pointer meets the balloon as drawn, round its rectangle, clear of its arm.
       const qb = byId.get(`b-${g.qid}`)
-      outline(e, notePath(e, pointerTip(qb ? balloonBox(qb) : null, e)), AC)
+      outline(e, notePath(e, pointerTip(qb ? balloonBox(qb) : null, e, qb && tag(qb)?.tip ? tipPoint(qb, byId) : null)), AC)
     } else if (g?.role === 'question-text') set(e, { strokeColor: QC.ink, opacity: 100 })
     else if (g?.role === 'answer-text') set(e, { strokeColor: AC.ink, opacity: 100 })
     else if (g?.role === 'link') set(e, { isDeleted: true })
