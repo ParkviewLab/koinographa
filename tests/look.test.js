@@ -108,7 +108,7 @@ describe('naming a shape for the person', () => {
   })
 })
 
-import { balloonPath, notePath, pointerTip, POINTER_BASE, POINTER_TIP, exchangeChanges, withExchangeLook } from '../src/renderer/src/questions.js'
+import { balloonPath, notePath, pointerTip, POINTER_BASE, POINTER_TIP, POINTER_UNDER, exchangeChanges, withExchangeLook } from '../src/renderer/src/questions.js'
 import { SEE_THROUGH, QC, AC, QUESTION_FONT, ANSWER_FONT } from '../src/renderer/src/look.js'
 
 describe('the see-through look of questions and answers', () => {
@@ -182,8 +182,19 @@ describe("the answer's note and its pointer", () => {
     expect(Math.min(...notePath(r, null).map((p) => p.y))).toBeGreaterThan(185)
     expect(Math.min(...notePath(r, { x: 100, y: 250 }).map((p) => p.y))).toBeGreaterThan(185)
   })
-  it("points at the nearest point of the question's balloon", () => {
-    expect(pointerTip({ x: 0, y: 0, width: 240, height: 70 }, r)).toEqual({ x: 150, y: 70 })
+  it("reaches under the question's balloon, on the line between their centres, corners included", () => {
+    const b = { x: 0, y: 0, width: 240, height: 70 }
+    const tip = pointerTip(b, r)
+    // the edge is crossed at y = 70; the tip is POINTER_UNDER further in, at most half way to the centre
+    const edge = { x: 120 + (30 * 35) / 215, y: 70 }
+    expect(tip.y).toBeLessThan(70)
+    expect(Math.hypot(tip.x - edge.x, tip.y - edge.y)).toBeCloseTo(Math.min(POINTER_UNDER, Math.hypot(edge.x - 120, 35) / 2))
+    // towards a corner, the tip is inside the rounded outline, not at the box's corner
+    const corner = pointerTip(b, { x: 430, y: 90, width: 100, height: 100 })
+    const rad = 0.4 * 70
+    expect(corner.x).toBeGreaterThan(200)
+    const outside = corner.x > 240 - rad && corner.y > 70 - rad && Math.hypot(corner.x - (240 - rad), corner.y - (70 - rad)) > rad
+    expect(outside).toBe(false)
     expect(pointerTip(null, r)).toBeNull()
   })
 })

@@ -229,11 +229,11 @@ input {
   width: 240px;
   height: 70px;
   padding: 8px 10px;
-  border-radius: 14px;
-  border: 2px solid #1d9e75;
-  background: #e1f5ee;
-  color: #085041;
-  font: 15px Helvetica, Arial, sans-serif;
+  border-radius: 28px;
+  border: 2px solid #ba7517;
+  background: #faeeda;
+  color: #633806;
+  font: 15px Nunito, Helvetica, Arial, sans-serif;
   resize: none;
 }
 .question-typing-arm {
@@ -245,8 +245,8 @@ input {
   z-index: 19;
 }
 .question-typing-arm path {
-  fill: #e1f5ee;
-  stroke: #1d9e75;
+  fill: #faeeda;
+  stroke: #ba7517;
   stroke-width: 2;
 }
 

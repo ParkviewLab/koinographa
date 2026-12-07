@@ -44,8 +44,9 @@ describe('the order the pieces are drawn in', () => {
     const after = inExchangeLook(restore(oldExchange()), X.convertToExcalidrawElements)
     const order = ids(after)
     // fill and outline just before the rectangle; the text straight after it
-    expect(order.slice(order.indexOf('b-q1') - 2, order.indexOf('b-q1') + 2)).toEqual(['b-q1-wedge', 'b-q1-sides', 'b-q1', 't1'])
-    expect(order.slice(order.indexOf('a-q1') - 2, order.indexOf('a-q1') + 2)).toEqual(['a-q1-wedge', 'a-q1-sides', 'a-q1', 't2'])
+    // the answer's outline goes just under its question's, so that its pointer runs under the balloon
+    expect(order.slice(order.indexOf('b-q1') - 4, order.indexOf('b-q1') + 2)).toEqual(['a-q1-wedge', 'a-q1-sides', 'b-q1-wedge', 'b-q1-sides', 'b-q1', 't1'])
+    expect(order.indexOf('a-q1') + 1).toBe(order.indexOf('t2'))
     expect(order).not.toContain('l1')
     expect(order.indexOf('b-q1-tip')).toBeGreaterThan(order.indexOf('t1'))
   })
@@ -57,6 +58,14 @@ describe('the order the pieces are drawn in', () => {
     expect(byId.get('t1')).toMatchObject({ fontFamily: QUESTION_FONT, containerId: 'b-q1' })
     expect(byId.get('t2')).toMatchObject({ fontFamily: ANSWER_FONT, containerId: 'a-q1' })
     expect(byId.get('a-q1').height).toBeGreaterThanOrEqual(70)
+  })
+  it('lays out again a text in its face but wider than its note, as one measured in a stand-in face is', () => {
+    const once = inExchangeLook(restore(oldExchange()), X.convertToExcalidrawElements)
+    const wide = once.map((e) => (e.id === 't2' ? { ...e, width: 400, text: 'Agent: because, said on one long line' } : e))
+    const again = inExchangeLook(wide, X.convertToExcalidrawElements)
+    const t2 = again.find((e) => e.id === 't2')
+    expect(t2.width).toBeLessThanOrEqual(again.find((e) => e.id === 'a-q1').width - 10)
+    expect(t2.text).toBe('Agent: because')
   })
   it('is a fixed point, and survives the editor restoring the scene', () => {
     const once = inExchangeLook(restore(oldExchange()), X.convertToExcalidrawElements)

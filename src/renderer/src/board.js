@@ -262,7 +262,7 @@ function setState(next) {
 // Applies a change to the board in the form of the agent's requests (shapes
 // to add, relabel or remove, exchanges to remove); returns what it did. The
 // app places questions and answers through it.
-export function applyRequest(req, { fit = true, plainLines = false, font = NORMAL_FONT } = {}) {
+export function applyRequest(req, { fit = true, plainLines = false, font = NORMAL_FONT, ink = null } = {}) {
   const keepFace = new Set()
   // `added` counts what the person sees: a shape with its label is one shape.
   const done = { added: 0, relabelled: 0, removed: 0, restyled: 0, problems: [], seen: { added: {}, removedItems: {}, removedExchanges: 0, removedQuestions: 0, removedAnswers: 0 } }
@@ -329,7 +329,7 @@ export function applyRequest(req, { fit = true, plainLines = false, font = NORMA
       const dims = shapeSize(a, size)
       for (const n of dims.notes) done.problems.push(`${a.kind}${a.id ? ` ${a.id}` : ''}: ${n}`)
       const c = colourOf(a, { fillable: true })
-      skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, width: dims.width, height: dims.height, ...(c.color ? { strokeColor: c.color } : {}), ...(c.fill ? { backgroundColor: c.fill, fillStyle: 'solid' } : {}), ...(a.text ? { label: { text: String(a.text), fontFamily: font, ...(c.color ? { strokeColor: c.color } : {}) } } : {}) })
+      skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, width: dims.width, height: dims.height, ...(c.color ? { strokeColor: c.color } : {}), ...(c.fill ? { backgroundColor: c.fill, fillStyle: 'solid' } : {}), ...(a.text ? { label: { text: String(a.text), fontFamily: font, ...(c.color ? { strokeColor: c.color } : ink ? { strokeColor: ink } : {}) } } : {}) })
       inks.push(c.color)
     }
   }
@@ -670,7 +670,7 @@ async function askQuestion(text, anchor, p, target, follow) {
   const qid = uid('q')
   const bid = `b-${qid}`
   const tip = follow ? { target: target.id, edge: true } : target ? { target: target.id, fx: (p.x - target.x) / (target.width || 1), fy: (p.y - target.y) / (target.height || 1) } : { x: p.x, y: p.y }
-  applyRequest({ add: [{ id: bid, kind: 'rectangle', text, x: anchor.x, y: anchor.y, width: 240, height: 70 }] }, { fit: false, font: QUESTION_FONT })
+  applyRequest({ add: [{ id: bid, kind: 'rectangle', text, x: anchor.x, y: anchor.y, width: 240, height: 70 }] }, { fit: false, font: QUESTION_FONT, ink: QC.ink })
   const made = new Map(live().map((e) => [e.id, e]))
   const textId = (made.get(bid)?.boundElements ?? []).find((b) => b.type === 'text')?.id
   const arms = convertToExcalidrawElements(
@@ -766,7 +766,7 @@ function placeAnswers(state) {
     // its real size fits (see below).
     const others = live().filter((e) => !e.containerId && e.id !== b.id).flatMap((e) => boxesOf(e))
     const before = new Set(elements.map((e) => e.id))
-    const make = (spot, size) => applyRequest({ add: [{ id: nid, kind: 'rectangle', text, x: spot.x, y: spot.y, width: size.width, height: size.height }] }, { fit: false, font: ANSWER_FONT })
+    const make = (spot, size) => applyRequest({ add: [{ id: nid, kind: 'rectangle', text, x: spot.x, y: spot.y, width: size.width, height: size.height }] }, { fit: false, font: ANSWER_FONT, ink: AC.ink })
     const size = estimateNote(text)
     let spot = placeNote({ balloon: b, size, others })
     make(spot, size)

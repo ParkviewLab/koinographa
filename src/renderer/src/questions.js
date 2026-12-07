@@ -81,8 +81,9 @@ export function balloonPath(r, tip) {
 
 // The outline of an answer's note with its pointer, as one closed path: a
 // four-sided shape a little out of square round the rectangle `r` (its top
-// rising to the right, its sides leaning in towards the foot), with rounded
-// corners, and a pointer from the side facing `tip` to `tip`, POINTER_BASE wide
+// rising to the right, its sides leaning in towards the foot), clear of the
+// rectangle by 4 px or more along each side (the text has 5 px more inside
+// it), with rounded corners, and a pointer from the side facing `tip` to `tip`, POINTER_BASE wide
 // where it leaves the note and POINTER_TIP wide at its end. Without a tip (or
 // with the tip inside the note), the shape alone.
 export const POINTER_BASE = 45
@@ -96,10 +97,10 @@ export function notePath(r, tip) {
   const lift = Math.min(12, 0.1 * r.height)
   // The corners, clockwise from the top left.
   const C = [
-    { x: L - 6, y: T + 2 },
-    { x: R + 8, y: T - lift },
-    { x: R, y: B + 4 },
-    { x: L + 4, y: B + 4 },
+    { x: L - 10, y: T - 4 },
+    { x: R + 12, y: T - 4 - lift },
+    { x: R + 6, y: B + 6 },
+    { x: L - 4, y: B + 6 },
   ]
   const side = tip && Number.isFinite(tip.x) && Number.isFinite(tip.y) ? armSide(r, tip) : null
   const which = { top: 0, right: 1, bottom: 2, left: 3 }[side]
@@ -139,12 +140,19 @@ export function notePath(r, tip) {
   return [...pts, pts[0]]
 }
 
-// The point of a question's balloon `b` an answer's pointer reaches: the
-// point of its box nearest the answer's centre.
+// The point of a question's balloon `b` an answer's pointer reaches: where
+// the line from the balloon's centre to the note's crosses the balloon's box,
+// taken POINTER_UNDER further in, so that the pointer runs under the balloon's
+// edge, round corners included, and the two are seen to meet.
+export const POINTER_UNDER = 18
 export function pointerTip(b, note) {
   if (!b || !note) return null
-  const c = centre(note)
-  return { x: clamp(c.x, b.x, b.x + b.width), y: clamp(c.y, b.y, b.y + b.height) }
+  const q = centre(b)
+  const e = edgePoint(b, centre(note))
+  const d = Math.hypot(e.x - q.x, e.y - q.y)
+  if (!d) return q
+  const under = Math.min(POINTER_UNDER, d / 2)
+  return { x: e.x + ((q.x - e.x) * under) / d, y: e.y + ((q.y - e.y) * under) / d }
 }
 
 // A line element's position and points for scene coordinates.
@@ -258,18 +266,21 @@ export function moveAnswer(els, nid, spot) {
 // The pieces of each question and answer laid in the order they are drawn:
 // its outline's fill and its outline come just before its rectangle, so that
 // its text (which is drawn straight after the rectangle) lies over them, and
-// not under them. The elements are the same, the array a new one only when
-// something moved.
+// not under them; an answer's come just before its question's, so that its
+// pointer runs under the question's balloon. The elements are the same, the
+// array a new one only when something moved.
 export function orderPieces(els) {
   let out = els
   for (const b of els) {
     const g = tag(b)
     if (b.isDeleted || (g?.role !== 'question' && g?.role !== 'answer')) continue
     const want = [out.find((e) => e.id === `${b.id}-wedge`), out.find((e) => e.id === `${b.id}-sides`)].filter(Boolean)
-    const at = out.indexOf(b)
+    const under = g.role === 'answer' ? out.find((e) => e.id === `b-${g.qid}-wedge` && !e.isDeleted) : null
+    const anchor = under ?? b
+    const at = out.indexOf(anchor)
     if (want.length && want.every((w, i) => out[at - want.length + i] === w)) continue
     const rest = out.filter((e) => !want.includes(e))
-    const j = rest.indexOf(b)
+    const j = rest.indexOf(anchor)
     out = [...rest.slice(0, j), ...want, ...rest.slice(j)]
   }
   return out
@@ -352,8 +363,9 @@ export function withOutlines(els, convert) {
 }
 
 // A question's text in Nunito and an answer's in Cascadia: a text in another
-// face (one made before the faces were set) is laid out again in its own,
-// within its note's width, and the note made taller if the text needs it.
+// face (one made before the faces were set), or wider than its note, is laid
+// out again in its own, within its note's width, and the note made taller if
+// the text needs it.
 // Excalidraw neither does this when a drawing is read nor when a face loads.
 export function withExchangeFaces(els, convert) {
   const want = { 'question-text': QUESTION_FONT, 'answer-text': ANSWER_FONT }
@@ -362,7 +374,10 @@ export function withExchangeFaces(els, convert) {
   for (const t of els) {
     const face = want[tag(t)?.role]
     const box = t.containerId ? byId.get(t.containerId) : null
-    if (t.isDeleted || t.type !== 'text' || !face || t.fontFamily === face || !box) continue
+    // A text in its face is left as it is unless it is wider than its note
+    // allows (5 px of padding each side): one laid out when its face was not
+    // loaded, and measured in a stand-in.
+    if (t.isDeleted || t.type !== 'text' || !face || !box || (t.fontFamily === face && t.width <= box.width - 9)) continue
     const made = convert([{ type: 'rectangle', x: box.x, y: box.y, width: box.width, height: box.height, label: { text: t.originalText ?? t.text, fontFamily: face, fontSize: t.fontSize, strokeColor: t.strokeColor } }])
     const r = made.find((e) => e.type === 'rectangle')
     const n = made.find((e) => e.type === 'text')
