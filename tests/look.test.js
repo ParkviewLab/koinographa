@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, it, expect } from 'vitest'
 import { offStyle, straighten, bump, tag, tagged, INK, NORMAL_FONT } from '../src/renderer/src/look.js'
-import { armSide, armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds } from '../src/renderer/src/questions.js'
+import { armSide, armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds, shapeName } from '../src/renderer/src/questions.js'
 
 describe('the board’s look', () => {
   it('brings rough lines, black ink and other faces to the board’s one look, as a new version', () => {
@@ -92,5 +92,15 @@ describe('the notice about a draft question', () => {
     expect(draftNoticeHolds([{ status: 'draft' }, { status: 'open' }])).toBe(true)
     expect(draftNoticeHolds([{ status: 'open' }, { status: 'answered' }])).toBe(false)
     expect(draftNoticeHolds(undefined)).toBe(false)
+  })
+})
+
+describe('naming a shape for the person', () => {
+  it('uses the label, trimmed, else the kind, never an id', () => {
+    expect(shapeName('rectangle', ' Plan\nA ')).toBe('"Plan A"')
+    expect(shapeName('ellipse', 'x'.repeat(100))).toBe('"' + 'x'.repeat(39) + '…"')
+    expect(shapeName('ellipse', '')).toBe('an ellipse')
+    expect(shapeName('arrow')).toBe('an arrow')
+    expect(shapeName('mystery')).toBe('a shape')
   })
 })

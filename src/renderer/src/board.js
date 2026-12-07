@@ -11,7 +11,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds } from './questions.js'
+import { armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds, shapeName } from './questions.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import { oneAtATime } from './queue.js'
 import { shapeSize, imageSize } from './sizing.js'
@@ -624,6 +624,13 @@ async function askQuestion(text, anchor, p, target, follow) {
   draftNotice = true
 }
 
+// The words a shape is named by for the person, never its id.
+function shapeLabel(e) {
+  const textEl = e.type === 'text' ? e : (e.boundElements ?? []).map((b) => elements.find((x) => x.id === b.id)).find((x) => x?.type === 'text')
+  return shapeName(e.type, textEl ? (textEl.originalText ?? textEl.text) : '')
+}
+
+// The shape as the agent is told of it, with its id.
 function describeShape(e) {
   const textEl = (e.boundElements ?? []).map((b) => elements.find((x) => x.id === b.id)).find((x) => x?.type === 'text')
   const words = textEl ? ` "${(textEl.originalText ?? textEl.text).replace(/\n/g, ' ').slice(0, 80)}"` : ''
@@ -740,7 +747,7 @@ function noteItem(n) {
   const item = el('div', `note-item ${n.status}`)
   item.dataset.ui = 'note'
   const shape = live().find((e) => e.id === n.shape)
-  item.append(el('div', 'note-from', 'From the agent'), el('div', 'note-text', n.text), el('div', 'note-meta', shape ? describeShape(shape) : `[${n.shape}], no longer on the board`))
+  item.append(el('div', 'note-from', 'From the agent'), el('div', 'note-text', n.text), el('div', 'note-meta', shape ? shapeLabel(shape) : 'A shape that is no longer on the board'))
   if (n.status === 'open') {
     const row = el('div', 'note-actions')
     const confirm = el('button', null, 'Confirm')

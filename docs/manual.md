@@ -47,7 +47,7 @@ The board is Excalidraw's editor, with its full set of tools; its documentation 
 
 **Review.** The Review button asks the agent to read the board now, and sends the questions added since the last review. Pressing it unchecks Editing. The button stays pressed until the agent has read the board and replied; pressing it again withdraws the request. A Review reaches an agent only if the board is attached to that agent's session (see below).
 
-**Notes from the agent.** An agent may pin a one-line note to a shape, stating something it assumed instead of stopping to ask. Notes are listed under the Notes button, which appears when there are any and shows how many are open. A note offers Confirm, Correct… (type the correction, then Return) and Dismiss; the answer reaches the agent as a signal. Clicking a note shows and selects the shape it is pinned to.
+**Notes from the agent.** An agent may pin a one-line note to a shape, stating something it assumed instead of stopping to ask. Notes are listed under the Notes button, which appears when there are any and shows how many are open. A note offers Confirm, Correct… (type the correction, then Return) and Dismiss; the answer reaches the agent as a signal. A note names its shape by the shape's label, or by its kind when it has none. Clicking a note shows and selects the shape it is pinned to.
 
 **Fit** (or Shift-1) zooms to show the whole drawing. The View menu has Toggle Full Screen and Toggle Developer Tools; zooming is Excalidraw's own.
 

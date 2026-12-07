@@ -92,3 +92,12 @@ export function orphanedExchanges(els) {
 // The notice that a question was added speaks of a draft: it lasts only
 // whilst some question of the board is still a draft.
 export const draftNoticeHolds = (questions) => (Array.isArray(questions) ? questions : []).some((q) => q?.status === 'draft')
+
+// What the person sees of a shape in place of its id: its label, trimmed
+// ("Plan"), else its kind ("a rectangle"). `label` is the text bound to it.
+const KINDS = { rectangle: 'a rectangle', ellipse: 'an ellipse', diamond: 'a diamond', arrow: 'an arrow', line: 'a line', text: 'a text', image: 'an image', freedraw: 'a freehand drawing', frame: 'a frame', embeddable: 'an embedded page' }
+export function shapeName(type, label, max = 40) {
+  const words = typeof label === 'string' ? label.replace(/\s+/g, ' ').trim() : ''
+  if (words) return `"${words.length > max ? words.slice(0, max - 1).trimEnd() + '…' : words}"`
+  return KINDS[type] ?? 'a shape'
+}
