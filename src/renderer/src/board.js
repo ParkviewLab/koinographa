@@ -314,10 +314,15 @@ export function applyRequest(req, { fit = true, plainLines = false } = {}) {
         continue
       }
       const fileId = `img${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}`
+      for (const n of a.sizeNotes ?? []) done.problems.push(`image ${a.id ?? a.path ?? ''}: ${n}`.replace('image : ', 'image: '))
       api?.addFiles([{ id: fileId, dataURL: a.dataURL, mimeType: a.mimeType, created: Date.now() }])
       skeleton.push({ type: 'image', ...(a.id ? { id: String(a.id) } : {}), x, y, width: a.width, height: a.height, fileId })
     } else if (a.kind === 'text') skeleton.push({ type: 'text', ...(a.id ? { id: String(a.id) } : {}), x, y, text: String(a.text ?? ''), fontFamily: NORMAL_FONT })
-    else skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, ...shapeSize(a, size), ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}) })
+    else {
+      const dims = shapeSize(a, size)
+      for (const n of dims.notes) done.problems.push(`${a.kind}${a.id ? ` ${a.id}` : ''}: ${n}`)
+      skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, width: dims.width, height: dims.height, ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}) })
+    }
   }
   if (skeleton.length) {
     const made = convertToExcalidrawElements(skeleton, { regenerateIds: false })
@@ -391,7 +396,8 @@ async function sizeImages(req) {
       await img.decode()
       const w = img.naturalWidth || IMAGE_MAX
       const h = img.naturalHeight || IMAGE_MAX
-      Object.assign(a, imageSize(w, h, a, IMAGE_MAX))
+      const { notes, ...size } = imageSize(w, h, a, IMAGE_MAX)
+      Object.assign(a, size, { sizeNotes: notes })
     } catch {
       a.error = 'the image could not be read'
     }
