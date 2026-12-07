@@ -10,7 +10,7 @@
 //
 // This module imports nothing from Electron.
 
-import { readFile, readdir, mkdir, unlink } from 'node:fs/promises'
+import { readFile, readdir, mkdir, unlink, open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, basename } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -56,16 +56,61 @@ export function ownerPid(start = process.ppid, lookup = psLookup) {
 // its start (`start`), from the folder Claude Code was started in, and
 // otherwise only when the session has none yet: an agent that moves to
 // another folder during the session does not change it.
-export async function registerSession({ id, cwd, pid, start = false }) {
+export async function registerSession({ id, cwd, pid, start = false, transcript = null }) {
   const sid = cleanId(id)
   if (!sid) return null
   const before = await readSession(sid)
   const fresh = start || !before?.cwd
   const where = fresh && typeof cwd === 'string' && cwd ? cwd : (before?.cwd ?? null)
-  const record = { id: sid, cwd: where, pid: Number.isInteger(pid) ? pid : (before?.pid ?? null), at: before?.at ?? new Date().toISOString(), seenAt: new Date().toISOString() }
+  // The title the Claude app shows, read from the transcript Claude Code names
+  // to the hook; kept as it was when none is found this time.
+  const title = (typeof transcript === 'string' && transcript ? await latestTitle(transcript).catch(() => null) : null) ?? before?.title ?? null
+  const record = { id: sid, cwd: where, pid: Number.isInteger(pid) ? pid : (before?.pid ?? null), ...(title ? { title } : {}), at: before?.at ?? new Date().toISOString(), seenAt: new Date().toISOString() }
   await mkdir(sessionsDir(), { recursive: true })
   await writeAtomic(sessionFile(sid), JSON.stringify(record, null, 2) + '\n')
   return record
+}
+
+// The latest `custom-title` record of a session's transcript: the title the
+// Claude app shows. Read backwards from the end in chunks, stopping at the
+// first one found, and no further back than `maxBytes` (a transcript runs to
+// many megabytes). Answers null when there is none in that span. Only the
+// file Claude Code names to the hook is read, and nothing is written to it.
+const TITLE = /\{"type":"custom-title"[^\n]*\}/
+export async function latestTitle(file, { maxBytes = 8 * 1024 * 1024, chunk = 64 * 1024 } = {}) {
+  const fh = await open(file, 'r')
+  try {
+    const { size } = await fh.stat()
+    let end = size
+    let tail = '' // the start of the text after the chunk read last, a line that may be cut
+    while (end > 0 && size - end < maxBytes) {
+      const start = Math.max(0, end - chunk)
+      const buf = Buffer.alloc(end - start)
+      await fh.read(buf, 0, buf.length, start)
+      const text = buf.toString('utf8') + tail
+      end = start
+      // Only whole lines are judged: the first line of the text may be cut,
+      // and is joined to the chunk before.
+      const nl = text.indexOf('\n')
+      if (start > 0 && nl < 0) {
+        tail = text
+        continue
+      }
+      const whole = start === 0 ? text : text.slice(nl + 1)
+      tail = start === 0 ? '' : text.slice(0, nl)
+      const lines = whole.split('\n')
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!TITLE.test(lines[i])) continue
+        try {
+          const r = JSON.parse(lines[i])
+          if (r?.type === 'custom-title' && typeof r.customTitle === 'string' && r.customTitle.trim()) return r.customTitle.trim()
+        } catch {}
+      }
+    }
+    return null
+  } finally {
+    await fh.close()
+  }
 }
 
 export async function readSession(id) {
@@ -126,9 +171,27 @@ export async function pruneSessions(now = Date.now()) {
 // How a session is named to the person: its folder (the home folder written
 // ~), when it started, and the start of its id.
 export function sessionLabel(r) {
+  if (typeof r?.title === 'string' && r.title.trim()) {
+    const { name, folder } = sessionName(r)
+    return folder ? `${name} · ${folder}` : name
+  }
   const t = r.at ? new Date(r.at) : null
   const when = t && !Number.isNaN(t.getTime()) ? `${t.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${t.toTimeString().slice(0, 5)}` : '?'
   const h = homedir()
   const folder = typeof r.cwd === 'string' && r.cwd ? (r.cwd === h || r.cwd.startsWith(`${h}/`) ? `~${r.cwd.slice(h.length)}` : r.cwd) : '?'
   return `${folder} · started ${when} · ${r.id.slice(0, 8)}`
+}
+
+const folderName = (cwd) => (typeof cwd === 'string' && cwd ? basename(cwd) || cwd : '')
+
+// A session as the person is shown it: `name` is its title, or without one
+// its folder's name and start time; `folder` is its folder's name, muted
+// beside a title (empty when there is no title, the name holding it).
+export function sessionName(r) {
+  const title = typeof r?.title === 'string' ? r.title.trim() : ''
+  const folder = folderName(r?.cwd)
+  if (title) return { name: title, folder }
+  const t = r?.at ? new Date(r.at) : null
+  const when = t && !Number.isNaN(t.getTime()) ? `${t.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${t.toTimeString().slice(0, 5)}` : ''
+  return { name: [folder || (r?.id ?? '?').slice(0, 8), when && `started ${when}`].filter(Boolean).join(' · '), folder: '' }
 }
