@@ -210,7 +210,7 @@ describe('sessions', () => {
     const label = sessionLabel({ id: 'abcdef123456', cwd: b, at: '2026-12-06T10:00:00Z' })
     expect(label.startsWith(`${b} · started `)).toBe(true)
     expect(label.endsWith(' · abcdef12')).toBe(true)
-    expect(sessionLabel({ id: 'abcdef123456', cwd: join(homedir(), 'dev'), at: null })).toBe('~/dev · started ? · abcdef12')
+    expect(sessionLabel({ id: 'abcdef123456', cwd: join(homedir(), 'projects'), at: null })).toBe('~/projects · started ? · abcdef12')
   })
 
   it('take as a process\'s session the one recorded last, after a session resumed in place', async () => {

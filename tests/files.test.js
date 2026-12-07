@@ -94,7 +94,7 @@ describe('a board’s two files', () => {
     await writeFile(join(folder, `.Plan.board.json.${process.ppid}.tmp`), 'old')
     const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
     await utimes(join(folder, `.Plan.board.json.${process.ppid}.tmp`), hourAgo, hourAgo)
-    // Being written now by another process that is running (the board tools' server, in phase 3): kept.
+    // Being written now by another process that is running (the board tools' server): kept.
     await writeFile(join(folder, `.Plan.excalidraw.${process.ppid}.tmp`), 'in the making')
     await writeFile(join(folder, '.Other.excalidraw.1.tmp'), 'not this board’s')
     await removeLeftovers(join(folder, 'Plan.excalidraw'))

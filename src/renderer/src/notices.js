@@ -41,3 +41,10 @@ export function agentNotice(d) {
   const problems = d.problems?.length ? ` Problems: ${d.problems.join('; ')}.` : ''
   return `The agent ${did.length ? list(did) : 'changed nothing'}.${problems}`
 }
+
+// The notice after a person's removal of questions: what went, and that
+// Cmd/Ctrl-Z brings it back.
+export function removalNotice(questions, answered) {
+  const one = questions === 1
+  return `${exchangeWords(1, questions, answered)} removed. Cmd/Ctrl-Z brings ${one ? 'it' : 'them'} back.`
+}

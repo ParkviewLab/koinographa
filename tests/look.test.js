@@ -108,7 +108,7 @@ describe('naming a shape for the person', () => {
   })
 })
 
-import { balloonPath, balloonBox, notePath, NOTE_OUTSET, pointerTip, POINTER_BASE, POINTER_TIP, POINTER_UNDER, exchangeChanges, withExchangeLook } from '../src/renderer/src/questions.js'
+import { balloonPath, balloonBox, notePath, NOTE_OUTSET, pointerTip, POINTER_BASE, POINTER_TIP, exchangeChanges, withExchangeLook } from '../src/renderer/src/questions.js'
 import { SEE_THROUGH, QC, AC, QUESTION_FONT, ANSWER_FONT } from '../src/renderer/src/look.js'
 
 describe('the see-through look of questions and answers', () => {
@@ -149,7 +149,7 @@ describe('the see-through look of questions and answers', () => {
     expect(exchangeChanges(done.filter((e) => !e.isDeleted)).size).toBe(0)
     expect(withExchangeLook(done)).toBe(done)
   })
-  it('gives the person tan and the agent grey-green, as the owner chose', () => {
+  it('gives the person tan and the agent grey-green, as ruled', () => {
     expect(QC).toEqual({ fill: '#faeeda', ink: '#633806', line: '#ba7517' })
     expect(AC).toEqual({ fill: '#bcc2c0', ink: '#28302e', line: '#576460' })
   })
@@ -204,23 +204,78 @@ describe("the answer's note and its pointer", () => {
     expect(Math.min(...notePath(r, null).map((p) => p.y))).toBeGreaterThan(170)
     expect(Math.min(...notePath(r, { x: 100, y: 250 }).map((p) => p.y))).toBeGreaterThan(170)
   })
-  it("reaches under the question's balloon as drawn, on the line between their centres, corners included", () => {
-    // the balloon is drawn round balloonBox, from (-16, -14) to (256, 84), its centre (120, 35)
-    const b = balloonBox({ x: 0, y: 0, width: 240, height: 70 })
-    const tip = pointerTip(b, r)
-    // the drawn edge is crossed at y = 84; the tip is POINTER_UNDER further in, at most half way to the centre
-    const edge = { x: 120 + (30 * 49) / 215, y: 84 }
-    expect(tip.y).toBeLessThan(84)
-    expect(Math.hypot(tip.x - edge.x, tip.y - edge.y)).toBeCloseTo(Math.min(POINTER_UNDER, Math.hypot(edge.x - 120, 49) / 2))
-    // towards a corner, the tip is inside the drawn rounded outline, not at the box's corner
-    const corner = pointerTip(b, { x: 430, y: 120, width: 100, height: 100 })
-    const rad = Math.min(48, 0.4 * Math.min(b.width, b.height))
-    const [R, B] = [b.x + b.width, b.y + b.height]
-    expect(corner.x).toBeGreaterThan(200)
-    const outside = corner.x > R - rad && corner.y > B - rad && Math.hypot(corner.x - (R - rad), corner.y - (B - rad)) > rad
-    expect(outside).toBe(false)
+  it("meets the question's balloon as drawn: no gap, not under its fill, never crossing itself, clear of its arm", () => {
+    const toPath = (pts, p) =>
+      Math.min(...pts.slice(1).map((a, i) => {
+        const c = pts[i]
+        const L = (a.x - c.x) ** 2 + (a.y - c.y) ** 2 || 1
+        const k = Math.max(0, Math.min(1, ((p.x - c.x) * (a.x - c.x) + (p.y - c.y) * (a.y - c.y)) / L))
+        return Math.hypot(p.x - (c.x + k * (a.x - c.x)), p.y - (c.y + k * (a.y - c.y)))
+      }))
+    const inside = (pts, p) => {
+      let n = false
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [a, c] = [pts[i], pts[j]]
+        if (a.y > p.y !== c.y > p.y && p.x < ((c.x - a.x) * (p.y - a.y)) / (c.y - a.y) + a.x) n = !n
+      }
+      return n
+    }
+    const cross = (p1, p2, p3, p4) => {
+      const o = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x))
+      return o(p1, p2, p3) * o(p1, p2, p4) < 0 && o(p3, p4, p1) * o(p3, p4, p2) < 0
+    }
+    // a one-line question (a question is made 240 wide, and never empty), a usual one, a tall one
+    // and a wide flat one; notes of two shapes
+    const balloons = [{ width: 240, height: 35 }, { width: 240, height: 70 }, { width: 240, height: 160 }, { width: 600, height: 20 }]
+    const notes = [{ width: 300, height: 70 }, { width: 300, height: 200 }]
+    let checked = 0
+    for (const size of balloons) {
+      const q = { x: 0, y: 0, ...size }
+      const b = balloonBox(q)
+      const outline = balloonPath(b, null)
+      const bc = { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+      for (const ns of notes) {
+        for (let deg = 0; deg < 360; deg += 10) {
+          for (const gap of [4, 14, 80]) {
+            // the note moved out from the balloon until `gap` lies between their boxes
+            const u = { x: Math.cos((deg * Math.PI) / 180), y: Math.sin((deg * Math.PI) / 180) }
+            let k = 0
+            let note
+            let o
+            do {
+              k += 2
+              note = { x: bc.x + u.x * k - ns.width / 2, y: bc.y + u.y * k - ns.height / 2, ...ns }
+              // measured to the box round the note's outline, as notes are placed
+              o = { x: note.x - NOTE_OUTSET.left, y: note.y - NOTE_OUTSET.top, width: note.width + NOTE_OUTSET.left + NOTE_OUTSET.right, height: note.height + NOTE_OUTSET.top + NOTE_OUTSET.bottom }
+            } while (!(o.x > b.x + b.width + gap || o.x + o.width < b.x - gap || o.y > b.y + b.height + gap || o.y + o.height < b.y - gap))
+            for (const arm of [null, { x: bc.x + 30, y: bc.y + 600 }, { x: bc.x + 30, y: bc.y - 600 }]) {
+              const tip = pointerTip(b, note, arm)
+              const drawn = balloonPath(b, arm)
+              const at = `${size.width}x${size.height}, note ${ns.height} at ${deg}° gap ${gap}, arm ${arm ? arm.y : 'none'}`
+              expect(tip, at).not.toBeNull()
+              // the end lies along the outline drawn with the arm: within its stroke, not in the arm's opening
+              for (const p of tip.end) expect(toPath(drawn, p), at).toBeLessThanOrEqual(1.6)
+              const path = notePath(note, tip)
+              // the pointer's sides never cross each other or the note
+              for (let i = 0; i < path.length - 1; i++)
+                for (let j = i + 2; j < path.length - 1; j++) if (!(i === 0 && j === path.length - 2)) expect(cross(path[i], path[i + 1], path[j], path[j + 1]), `${at}: segments ${i} and ${j}`).toBe(false)
+              // no point of the pointer lies more than 2 px under the balloon's fill
+              const from = path.findIndex((p) => p === tip.end[0] || p === tip.end[tip.end.length - 1])
+              const side = [path[from - 1], path[from], path[from + tip.end.length - 1], path[from + tip.end.length]]
+              for (const [s1, s2] of [[side[0], side[1]], [side[2], side[3]]])
+                for (let f = 0; f <= 1; f += 0.05) {
+                  const p = { x: s1.x + (s2.x - s1.x) * f, y: s1.y + (s2.y - s1.y) * f }
+                  if (inside(outline, p)) expect(toPath(outline, p), at).toBeLessThanOrEqual(2)
+                }
+              checked += 1
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBe(4 * 2 * 36 * 3 * 3)
     expect(pointerTip(null, r)).toBeNull()
-  })
+  }, 30000) // some 3,500 placements: about 4 s here, 9 s on a CI runner
 })
 
 describe('the faces of questions and answers', () => {
