@@ -108,7 +108,7 @@ describe('naming a shape for the person', () => {
   })
 })
 
-import { balloonPath, balloonBox, notePath, NOTE_OUTSET, pointerTip, POINTER_BASE, POINTER_TIP, POINTER_UNDER, exchangeChanges, withExchangeLook } from '../src/renderer/src/questions.js'
+import { balloonPath, balloonBox, notePath, NOTE_OUTSET, pointerTip, POINTER_BASE, POINTER_TIP, exchangeChanges, withExchangeLook } from '../src/renderer/src/questions.js'
 import { SEE_THROUGH, QC, AC, QUESTION_FONT, ANSWER_FONT } from '../src/renderer/src/look.js'
 
 describe('the see-through look of questions and answers', () => {
@@ -204,21 +204,38 @@ describe("the answer's note and its pointer", () => {
     expect(Math.min(...notePath(r, null).map((p) => p.y))).toBeGreaterThan(170)
     expect(Math.min(...notePath(r, { x: 100, y: 250 }).map((p) => p.y))).toBeGreaterThan(170)
   })
-  it("reaches under the question's balloon as drawn, on the line between their centres, corners included", () => {
-    // the balloon is drawn round balloonBox, from (-16, -14) to (256, 84), its centre (120, 35)
+  it("stops at the question's balloon as drawn, its end along the edge and under the outline, on the rounded corners too", () => {
     const b = balloonBox({ x: 0, y: 0, width: 240, height: 70 })
-    const tip = pointerTip(b, r)
-    // the drawn edge is crossed at y = 84; the tip is POINTER_UNDER further in, at most half way to the centre
-    const edge = { x: 120 + (30 * 49) / 215, y: 84 }
-    expect(tip.y).toBeLessThan(84)
-    expect(Math.hypot(tip.x - edge.x, tip.y - edge.y)).toBeCloseTo(Math.min(POINTER_UNDER, Math.hypot(edge.x - 120, 49) / 2))
-    // towards a corner, the tip is inside the drawn rounded outline, not at the box's corner
-    const corner = pointerTip(b, { x: 430, y: 120, width: 100, height: 100 })
-    const rad = Math.min(48, 0.4 * Math.min(b.width, b.height))
-    const [R, B] = [b.x + b.width, b.y + b.height]
-    expect(corner.x).toBeGreaterThan(200)
-    const outside = corner.x > R - rad && corner.y > B - rad && Math.hypot(corner.x - (R - rad), corner.y - (B - rad)) > rad
-    expect(outside).toBe(false)
+    const outline = balloonPath(b, null)
+    const inside = (p) => {
+      let n = false
+      for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+        const [a, c] = [outline[i], outline[j]]
+        if (a.y > p.y !== c.y > p.y && p.x < ((c.x - a.x) * (p.y - a.y)) / (c.y - a.y) + a.x) n = !n
+      }
+      return n
+    }
+    const toOutline = (p) =>
+      Math.min(...outline.slice(1).map((a, i) => {
+        const c = outline[i]
+        const L = (a.x - c.x) ** 2 + (a.y - c.y) ** 2 || 1
+        const k = Math.max(0, Math.min(1, ((p.x - c.x) * (a.x - c.x) + (p.y - c.y) * (a.y - c.y)) / L))
+        return Math.hypot(p.x - (c.x + k * (a.x - c.x)), p.y - (c.y + k * (a.y - c.y)))
+      }))
+    // notes all round the balloon: below, beside, above, and off each corner
+    for (let deg = 0; deg < 360; deg += 15) {
+      const a = (deg * Math.PI) / 180
+      const note = { x: 120 + 400 * Math.cos(a) - 150, y: 35 + 400 * Math.sin(a) - 50, width: 300, height: 100 }
+      const tip = pointerTip(b, note)
+      const path = notePath(note, tip)
+      const ends = path.filter((p) => Math.hypot(p.x - tip.x, p.y - tip.y) < POINTER_TIP / 2 + 0.01)
+      expect(ends.length, `at ${deg}°`).toBeGreaterThanOrEqual(2)
+      for (const p of [tip, ...ends]) {
+        // within the outline's width of the edge: no gap, and nothing deep under the see-through fill
+        expect(toOutline(p), `at ${deg}°`).toBeLessThanOrEqual(2.5)
+      }
+      expect(inside(tip), `at ${deg}°`).toBe(true)
+    }
     expect(pointerTip(null, r)).toBeNull()
   })
 })

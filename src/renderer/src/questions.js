@@ -50,8 +50,10 @@ export const balloonBox = (r) => ({ x: r.x - 16, y: r.y - 14, width: r.width + 3
 // filled element and one stroked element of the same path, so that a see-through
 // balloon has no seam where the arm meets it. Without an arm, the rectangle.
 const ARC = 6 // segments in a rounded corner
+// The radius of a balloon's rounded corners.
+export const balloonRadius = (r) => Math.min(48, 0.4 * Math.min(r.width, r.height))
 export function balloonPath(r, tip) {
-  const rad = Math.min(48, 0.4 * Math.min(r.width, r.height))
+  const rad = balloonRadius(r)
   const geo = tip && Number.isFinite(tip.x) && Number.isFinite(tip.y) ? armGeometry(r, tip, rad) : null
   const L = r.x
   const R = r.x + r.width
@@ -144,25 +146,58 @@ export function notePath(r, tip) {
     const along = (tip.x - p.x) * dir.x + (tip.y - p.y) * dir.y
     const c = lo <= hi ? clamp(along, lo, hi) : n / 2
     const at = (d) => ({ x: p.x + dir.x * d, y: p.y + dir.y * d })
+    // The end, POINTER_TIP wide, laid along the balloon's edge where the tip
+    // has one (else along the note's side), its two corners in the order that
+    // keeps the pointer's sides from crossing.
     const end = POINTER_TIP / 2
-    pts.push(at(c - half), { x: tip.x - dir.x * end, y: tip.y - dir.y * end }, { x: tip.x + dir.x * end, y: tip.y + dir.y * end }, at(c + half))
+    const t = tip.tangent ?? dir
+    let ends = [{ x: tip.x - t.x * end, y: tip.y - t.y * end }, { x: tip.x + t.x * end, y: tip.y + t.y * end }]
+    const from = at(c - half)
+    if (Math.hypot(ends[1].x - from.x, ends[1].y - from.y) < Math.hypot(ends[0].x - from.x, ends[0].y - from.y)) ends = [ends[1], ends[0]]
+    pts.push(from, ...ends, at(c + half))
   }
   return [...pts, pts[0]]
 }
 
-// The point of a question's balloon `b` an answer's pointer reaches: where
-// the line from the balloon's centre to the note's crosses the balloon's box,
-// taken POINTER_UNDER further in, so that the pointer runs under the balloon's
-// edge, round corners included, and the two are seen to meet.
-export const POINTER_UNDER = 18
+// The point of a question's balloon an answer's pointer reaches, `b` being the
+// box the balloon is drawn round (`balloonBox`): where the line from the
+// balloon's centre to the note's crosses the balloon's drawn edge, its rounded
+// corners included, with the edge's direction there (`tangent`), along which
+// the pointer's end is laid. The pointer stops at the edge and does not run
+// under the balloon, whose fill is see-through and would show it. Its end is
+// set in by POINTER_INSET on a straight side, and on a corner by the depth of
+// the curve over the end's width as well, so that the end lies under the
+// balloon's outline and no gap shows between the two.
+export const POINTER_INSET = 1
 export function pointerTip(b, note) {
   if (!b || !note) return null
   const q = centre(b)
   const e = edgePoint(b, centre(note))
-  const d = Math.hypot(e.x - q.x, e.y - q.y)
+  const ex = e.x - q.x
+  const ey = e.y - q.y
+  const d = Math.hypot(ex, ey)
   if (!d) return q
-  const under = Math.min(POINTER_UNDER, d / 2)
-  return { x: e.x + ((q.x - e.x) * under) / d, y: e.y + ((q.y - e.y) * under) / d }
+  const u = { x: ex / d, y: ey / d }
+  const rad = balloonRadius(b)
+  const hw = b.width / 2 - rad
+  const hh = b.height / 2 - rad
+  let at = e
+  let tangent = Math.abs(Math.abs(ex) - b.width / 2) < 1e-6 ? { x: 0, y: 1 } : { x: 1, y: 0 }
+  let inset = POINTER_INSET
+  if (rad > 0 && Math.abs(ex) > hw && Math.abs(ey) > hh) {
+    // On a rounded corner: where the line meets the corner's circle.
+    const c = { x: q.x + Math.sign(ex) * hw, y: q.y + Math.sign(ey) * hh }
+    const fx = q.x - c.x
+    const fy = q.y - c.y
+    const B = fx * u.x + fy * u.y
+    const t = -B + Math.sqrt(Math.max(0, B * B - (fx * fx + fy * fy - rad * rad)))
+    at = { x: q.x + u.x * t, y: q.y + u.y * t }
+    tangent = { x: -(at.y - c.y) / rad, y: (at.x - c.x) / rad }
+    const half = POINTER_TIP / 2
+    inset += rad - Math.sqrt(Math.max(0, rad * rad - half * half))
+  }
+  const back = Math.min(inset, Math.hypot(at.x - q.x, at.y - q.y) / 2)
+  return { x: at.x - u.x * back, y: at.y - u.y * back, tangent }
 }
 
 // A line element's position and points for scene coordinates.
@@ -279,7 +314,7 @@ export function moveAnswer(els, nid, spot) {
 // An answered question's exchange is one run, at the answer's place: the
 // answer's outline, rectangle and text, then the question's, with the handle
 // of its arm's tip last (over the balloon, where it is grabbed), so that the
-// answer's pointer runs under the question's balloon and nothing drawn between
+// answer's pointer ends under the question's outline and nothing drawn between
 // the two lies over one part of the note and under another. The elements are
 // the same, the array a new one only when something moved.
 export function orderPieces(els) {
