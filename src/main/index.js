@@ -933,9 +933,17 @@ function dragStep(point) {
   if (over !== d.over) {
     const was = wins.get(d.over)
     if (was && live(was.bar.webContents)) was.bar.webContents.send('tabs:hover', false)
-    const now = wins.get(over)
-    if (now) now.bar.webContents.send('tabs:hover', true)
     d.over = over
+    d.x = null
+    // The tab's own bar follows its pointer itself (true: only outlined).
+    if (over === t.win && live(wins.get(over).bar.webContents)) wins.get(over).bar.webContents.send('tabs:hover', true)
+  }
+  // A bar another window's tab is over learns where, to open a gap there.
+  const now = over !== t.win ? wins.get(over) : null
+  if (now && live(now.bar.webContents)) {
+    const x = Math.round(point.x - now.win.getContentBounds().x)
+    if (x !== d.x) now.bar.webContents.send('tabs:hover', { x })
+    d.x = x
   }
   if (!d.preview || d.preview.isDestroyed()) return
   if (over != null) {
