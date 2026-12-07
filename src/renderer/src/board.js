@@ -14,6 +14,7 @@ import { Excalidraw, convertToExcalidrawElements, restoreElements, getSceneVersi
 import { armGeometry, asLine, tipOf, orphanedExchanges } from './questions.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import { oneAtATime } from './queue.js'
+import { shapeSize, imageSize } from './sizing.js'
 import '@excalidraw/excalidraw/index.css'
 
 const SHAPES = new Set(['rectangle', 'ellipse', 'diamond'])
@@ -286,7 +287,7 @@ export function applyRequest(req, { fit = true } = {}) {
       api?.addFiles([{ id: fileId, dataURL: a.dataURL, mimeType: a.mimeType, created: Date.now() }])
       skeleton.push({ type: 'image', ...(a.id ? { id: String(a.id) } : {}), x, y, width: a.width, height: a.height, fileId })
     } else if (a.kind === 'text') skeleton.push({ type: 'text', ...(a.id ? { id: String(a.id) } : {}), x, y, text: String(a.text ?? ''), fontFamily: NORMAL_FONT })
-    else skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, width: a.width ?? size.width, height: a.height ?? size.height, ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}) })
+    else skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, ...shapeSize(a, size), ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}) })
   }
   if (skeleton.length) {
     const made = convertToExcalidrawElements(skeleton, { regenerateIds: false })
@@ -345,7 +346,7 @@ export function applyRequest(req, { fit = true } = {}) {
 }
 
 // An image an agent places keeps its own proportions, scaled down to at most
-// IMAGE_MAX on its longer side unless a width is given (garnet-scoping's).
+// IMAGE_MAX on its longer side unless a width or a height is given (garnet-scoping's).
 const IMAGE_MAX = 480
 async function sizeImages(req) {
   for (const a of Array.isArray(req?.add) ? req.add : []) {
@@ -356,9 +357,7 @@ async function sizeImages(req) {
       await img.decode()
       const w = img.naturalWidth || IMAGE_MAX
       const h = img.naturalHeight || IMAGE_MAX
-      const scale = Number.isFinite(a.width) ? a.width / w : Math.min(1, IMAGE_MAX / Math.max(w, h))
-      a.width = Math.round(w * scale)
-      a.height = Math.round(h * scale)
+      Object.assign(a, imageSize(w, h, a, IMAGE_MAX))
     } catch {
       a.error = 'the image could not be read'
     }
