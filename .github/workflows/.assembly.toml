@@ -4,5 +4,5 @@ dev = true
 
 [[slots]]
 job = "installers"
-reason = "no Windows installer is built: the ruling of 2026-12-05, the lab's workstations running macOS and Ubuntu only; to be looked at again when a Windows workstation joins the lab or the app is offered beyond it (docs/decisions.md)"
+reason = "no Windows installer is built: the ruling of 2026-12-05, Koinographa targeting macOS and Ubuntu only; to be looked at again if Koinographa is to support Windows (docs/decisions.md)"
 workflow = "both"
