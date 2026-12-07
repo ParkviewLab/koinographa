@@ -10,15 +10,15 @@
 
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET } from './questions.js'
-import { itemColours, markInks } from './colours.js'
+import { Excalidraw, Footer, CaptureUpdateAction, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
+import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, qidOfPiece, lostQuestions, removalFrom, applyRemoval, putBackPieces, keepRecords, syncKept, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET } from './questions.js'
+import { itemColours, markInks, strangeKeys, ADD_KEYS, STYLE_KEYS } from './colours.js'
 import { NORMAL_FONT, QUESTION_FONT, ANSWER_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, QC, AC, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import { placeNote, estimateNote, overlapsAny, boxesOf, viewFor } from './placing.js'
 import { loadFaces } from './faces.js'
 import { createSessionChip } from './sessionchip.js'
 import { connectionType, connectionHeads, kindOf } from './connections.js'
-import { agentNotice, nounOf } from './notices.js'
+import { agentNotice, nounOf, removalNotice } from './notices.js'
 import { oneAtATime } from './queue.js'
 import { shapeSize, imageSize } from './sizing.js'
 import '@excalidraw/excalidraw/index.css'
@@ -111,7 +111,7 @@ function showFromDisk(scene, from) {
   els = asRead(els, convertToExcalidrawElements, restoreElements)
   elements = els
   knownVersion = getSceneVersion(els)
-  api?.updateScene({ elements: els })
+  api?.updateScene({ elements: els, captureUpdate: CaptureUpdateAction.NEVER })
   savedSig = sceneSignature(els, currentFiles())
   rebase = true
   queueArms()
@@ -216,11 +216,33 @@ async function settleSidecar(choice) {
 // by the app (an answer placed, an outside edit), so that onChange can tell
 // the person's own edits from the app's.
 let knownVersion = -1
+// The records of the questions that left the side-car, by id, each with the
+// order the questions were in: kept for as long as the page lives, which is as
+// long as Excalidraw's undo history, whatever took them out (a removal of the
+// person's, an agent's, a reload). A question whose balloon is live again gets
+// its record back from it, and one whose balloon is gone has its record kept
+// (syncKept, on every change of the scene).
+let keptQuestions = new Map()
+// The questions whose balloon has been live on this page: only these are
+// taken out of the side-car when their balloon is gone.
+const seenQuestions = new Set()
+// What the removal of a question swept off the scene when the person had
+// deleted only some of its pieces (a Delete key's step in the history holds
+// no more than those), so that it can be put back with them: { lost, before }.
+let swept = []
 
-function replaceScene(next) {
+// The app's own changes (an agent's, an answer placed) are not steps of the
+// person's undo history (`NEVER`), so that Cmd-Z undoes the person's own work
+// and not the agent's; only a change made for the person, a removal of theirs,
+// is (`undoable`), and is one step of its own.
+function replaceScene(next, { undoable = false, defer = false } = {}) {
   elements = next
+  // Deferred: the scene is only prepared here, for a later replaceScene to give
+  // the editor in one update (Excalidraw takes each update into its history at
+  // once, so two updates would be two steps, or a step and a snapshot).
+  if (defer) return
   knownVersion = getSceneVersion(elements)
-  if (api) api.updateScene({ elements })
+  if (api) api.updateScene({ elements, captureUpdate: undoable ? CaptureUpdateAction.IMMEDIATELY : CaptureUpdateAction.NEVER })
   scheduleSave()
 }
 
@@ -262,7 +284,7 @@ function setState(next) {
 // Applies a change to the board in the form of the agent's requests (shapes
 // to add, relabel or remove, exchanges to remove); returns what it did. The
 // app places questions and answers through it.
-export function applyRequest(req, { fit = true, plainLines = false, font = NORMAL_FONT, ink = null } = {}) {
+export function applyRequest(req, { fit = true, plainLines = false, font = NORMAL_FONT, ink = null, defer = false } = {}) {
   const keepFace = new Set()
   // `added` counts what the person sees: a shape with its label is one shape.
   const done = { added: 0, relabelled: 0, removed: 0, restyled: 0, problems: [], seen: { added: {}, removedItems: {}, removedExchanges: 0, removedQuestions: 0, removedAnswers: 0 } }
@@ -301,6 +323,10 @@ export function applyRequest(req, { fit = true, plainLines = false, font = NORMA
     const c = itemColours(a, opts)
     for (const n of c.notes) done.problems.push(`${a.kind}${a.id ? ` ${a.id}` : ''}: ${n}`)
     return c
+  }
+  for (const a of adds) {
+    const odd = strangeKeys(a, ADD_KEYS)
+    if (odd) done.problems.push(`${a.kind ?? 'item'}${a.id ? ` ${a.id}` : ''}: ${odd}`)
   }
   for (const a of shapes) {
     if (a.id && find(a.id)) {
@@ -385,6 +411,8 @@ export function applyRequest(req, { fit = true, plainLines = false, font = NORMA
 
   // Recolouring shapes already on the board.
   for (const r of Array.isArray(req.style) ? req.style : []) {
+    const odd = strangeKeys(r, STYLE_KEYS)
+    if (odd) done.problems.push(`style ${r.id}: ${odd}`)
     const shape = find(String(r?.id))
     if (!shape) {
       done.problems.push(`style ${r?.id}: not on the board`)
@@ -426,8 +454,8 @@ export function applyRequest(req, { fit = true, plainLines = false, font = NORMA
     done.seen.removedItems[noun] = (done.seen.removedItems[noun] ?? 0) + 1
   }
 
-  replaceScene(restoreElements(straighten(els, keepFace), null, { refreshDimensions: true }))
-  if (api && done.added && fit) api.scrollToContent(undefined, { fitToContent: true, animate: true })
+  replaceScene(restoreElements(straighten(els, keepFace), null, { refreshDimensions: true }), { defer })
+  if (api && done.added && fit && !defer) api.scrollToContent(undefined, { fitToContent: true, animate: true })
   return done
 }
 
@@ -523,7 +551,13 @@ const HANDLE = 12 // the tip's handle, a small dot the person drags
 const placed = new Map() // handle id -> where the app last put it
 function updateArms() {
   const byId = new Map(live().map((e) => [e.id, e]))
-  // A question or answer the person deleted takes its whole exchange with it.
+  // A question or answer the person deleted is removed from its question, with
+  // the answer and the follow-ups, as the menu's item does.
+  const lost = lostQuestions(live())
+  if (lost.size) {
+    sweepLost(lost)
+    return
+  }
   const orphans = orphanedExchanges(live())
   if (orphans.size) {
     for (const x of orphans) removeExchange(x)
@@ -595,8 +629,8 @@ function showMenu(ev, items) {
   menuEl.hidden = false
 }
 
-// The right-click menu: Add question, and Remove this exchange on any piece
-// of one; "More…" opens the editor's own menu.
+// The right-click menu: Add question, and Remove from this question on any
+// piece of one; "More…" opens the editor's own menu.
 function onContextMenu(ev) {
   if (ev.koinographaPass || !api) return
   ev.preventDefault()
@@ -607,7 +641,10 @@ function onContextMenu(ev) {
   const items = []
   if (g?.role === 'answer') items.push(['Add question', () => typeQuestion(p, target, true)])
   else items.push(['Add question', () => typeQuestion(p, target, false)])
-  if (g?.exchange) items.push(['Remove this exchange', () => removeExchange(g.exchange)])
+  if (g?.exchange) {
+    const qid = qidOfPiece(target, elements) ?? (boardState.questions ?? []).find((q) => q.exchange === g.exchange && !q.follows)?.id
+    if (qid) items.push(['Remove from this question', () => removeFromQuestion(qid)])
+  }
   items.push([
     'More…',
     () => {
@@ -670,7 +707,7 @@ async function askQuestion(text, anchor, p, target, follow) {
   const qid = uid('q')
   const bid = `b-${qid}`
   const tip = follow ? { target: target.id, edge: true } : target ? { target: target.id, fx: (p.x - target.x) / (target.width || 1), fy: (p.y - target.y) / (target.height || 1) } : { x: p.x, y: p.y }
-  applyRequest({ add: [{ id: bid, kind: 'rectangle', text, x: anchor.x, y: anchor.y, width: 240, height: 70 }] }, { fit: false, font: QUESTION_FONT, ink: QC.ink })
+  applyRequest({ add: [{ id: bid, kind: 'rectangle', text, x: anchor.x, y: anchor.y, width: 240, height: 70 }] }, { fit: false, font: QUESTION_FONT, ink: QC.ink, defer: true })
   const made = new Map(live().map((e) => [e.id, e]))
   const textId = (made.get(bid)?.boundElements ?? []).find((b) => b.type === 'text')?.id
   const arms = convertToExcalidrawElements(
@@ -689,7 +726,12 @@ async function askQuestion(text, anchor, p, target, follow) {
       : { strokeColor: QC.ink, ...tagged({ role: 'question-text', exchange }) }
   // The balloon is tagged first, since only a tagged balloon has its arm's
   // pieces put just under it, so that its text is drawn over them.
-  replaceScene(orderPieces(elements.map((e) => (e.id === bid || e.id === textId ? bump(e, look(e)) : e)).concat(arms)))
+  // Adding a question is the person's own change: one step of the undo history.
+  // The balloon made just above was only prepared (deferred), so that it reaches
+  // the editor in this one update with its look and arm: Excalidraw captures each
+  // updateScene at once, and a balloon given to it separately would be left
+  // behind, bare, by Cmd/Ctrl-Z. Cmd/Ctrl-Shift-Z puts the whole question back.
+  replaceScene(orderPieces(elements.map((e) => (e.id === bid || e.id === textId ? bump(e, look(e)) : e)).concat(arms)), { undoable: true })
   updateArms()
   const about = follow ? `your answer to ${g.qid}` : target ? describeShape(target) : `a spot on the board at (${Math.round(p.x)}, ${Math.round(p.y)})`
   await pictureOf(areaOf(tip, target), qid)
@@ -818,12 +860,68 @@ function placeAnswers(state) {
   }
 }
 
-// Removes every balloon, answer and link of an exchange at once.
+// A person's removal: the question `qid`, its answer and every follow-up after
+// it in its chain, with their answers and links; earlier questions of the
+// chain stay, and so does any drawing of the person's (an arrow bound to a
+// balloon is left where it is, unbound). No confirmation: it is one step of
+// the undo history, and Cmd/Ctrl-Z brings it all back, the side-car's records
+// of those questions included.
+function removeFromQuestion(qid) {
+  const plan = removalFrom(elements, boardState.questions, qid)
+  if (!plan.ids.size) return 0
+  keptQuestions = keepRecords(keptQuestions, plan.records, boardState.questions)
+  replaceScene(applyRemoval(elements, plan).elements, { undoable: true })
+  setState({ questions: (boardState.questions ?? []).filter((q) => !plan.qids.has(q.id)) })
+  setStatus(removalNotice(plan.records.length || plan.qids.size, plan.records.filter((q) => q.status === 'answered' && q.answer).length))
+  return plan.ids.size
+}
+
+// The person deleted a balloon or an answer (the Delete key makes its own step
+// of the history, of that piece alone): the rest of its question, its answer
+// and its follow-ups go with it, and are put back with it when Cmd/Ctrl-Z
+// brings the piece back (restoreSwept).
+function sweepLost(lost) {
+  let els = elements
+  let questions = boardState.questions ?? []
+  const records = []
+  for (const qid of lost) {
+    const plan = removalFrom(els, questions, qid)
+    if (!plan.ids.size) continue
+    const gone = [`b-${qid}`, `a-${qid}`].filter((id) => els.some((e) => e.id === id && e.isDeleted))
+    const res = applyRemoval(els, plan)
+    els = res.elements
+    swept.push({ lost: gone.length ? gone : [`b-${qid}`], before: res.before })
+    records.push(...plan.records)
+    keptQuestions = keepRecords(keptQuestions, plan.records, questions)
+    questions = questions.filter((q) => !plan.qids.has(q.id))
+  }
+  if (els === elements) return
+  replaceScene(els)
+  setState({ questions })
+  // A record the sync had already taken out is counted from what is kept.
+  const all = new Map(records.map((r) => [r.id, r]))
+  for (const qid of lost) if (!all.has(qid) && keptQuestions.get(qid)) all.set(qid, keptQuestions.get(qid).record)
+  if (all.size) setStatus(removalNotice(all.size, [...all.values()].filter((q) => q.status === 'answered' && q.answer).length))
+}
+
+// What a sweep took, put back when the piece the person deleted is live again
+// (Cmd/Ctrl-Z): the pieces are given back as they were, newer than their
+// deleted copies.
+function restoreSwept(els) {
+  const back = swept.filter((s) => s.lost.every((id) => els.some((e) => e.id === id && !e.isDeleted)))
+  if (!back.length) return
+  swept = swept.filter((s) => !back.includes(s))
+  replaceScene(back.reduce((now, { before }) => putBackPieces(now, before), els))
+}
+
+// Removes every balloon, answer and link of an exchange at once (an agent's
+// removal, or an exchange that lost a piece), not undoable.
 function removeExchange(exchange, { byAgent = false } = {}) {
   const gone = new Set(live().filter((e) => tag(e)?.exchange === exchange).map((e) => e.id))
   for (const e of live()) if (e.containerId && gone.has(e.containerId)) gone.add(e.id)
   if (!gone.size) return 0
   replaceScene(elements.map((e) => (gone.has(e.id) ? bump(e, { isDeleted: true }) : e)))
+  keptQuestions = keepRecords(keptQuestions, (boardState.questions ?? []).filter((q) => q.exchange === exchange), boardState.questions)
   setState({ questions: (boardState.questions ?? []).filter((q) => q.exchange !== exchange) })
   if (!byAgent) setStatus('Exchange removed.')
   return gone.size
@@ -1041,6 +1139,7 @@ export async function mountBoard(container) {
   // The questions and answers take the see-through look as the board is read, so
   // that opening a board does not write it (nor mark it changed).
   elements = asRead(elements, convertToExcalidrawElements, restoreElements)
+  for (const e of elements) if (!e.isDeleted && tag(e)?.role === 'question') seenQuestions.add(tag(e).qid)
   // The scene as read is the scene saved, so that opening writes nothing.
   savedSig = sceneSignature(elements, initialFiles)
   rebase = true
@@ -1080,6 +1179,17 @@ export async function mountBoard(container) {
         }
         // Pasted elements may come in another style; they are given the board's.
         if (els.some((e) => !e.isDeleted && offStyle(e))) queueMicrotask(() => replaceScene(restoreElements(straighten(elements), null, { refreshDimensions: true })))
+        // What a removal swept off comes back with the piece the person deleted.
+        if (swept.length) restoreSwept(els)
+        // Every question whose balloon is live has its record in the side-car,
+        // the kept one if it was out; one whose balloon is gone has it kept.
+        const liveQids = new Set(elements.filter((e) => !e.isDeleted && tag(e)?.role === 'question').map((e) => tag(e).qid))
+        const r = syncKept(boardState.questions, keptQuestions, liveQids, seenQuestions)
+        for (const qid of liveQids) seenQuestions.add(qid)
+        if (r.kept !== keptQuestions || r.questions !== (boardState.questions ?? r.questions)) {
+          keptQuestions = r.kept
+          setState({ questions: r.questions })
+        }
         queueArms()
         scheduleSave()
       },

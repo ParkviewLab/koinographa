@@ -3,7 +3,7 @@
 //
 // The colours an agent gives, and the board's look pass keeping them.
 import { describe, it, expect } from 'vitest'
-import { colour, itemColours } from '../src/renderer/src/colours.js'
+import { colour, itemColours, strangeKeys, ADD_KEYS, STYLE_KEYS } from '../src/renderer/src/colours.js'
 import { offStyle, straighten, EXPLICIT, INK } from '../src/renderer/src/look.js'
 import { rendition } from '../src/main/board.js'
 import { TOOLS } from '../src/plugin/tools.js'
@@ -28,6 +28,26 @@ describe('hex colours an agent gives', () => {
     expect(t.fill).toBeNull()
     expect(t.notes).toHaveLength(1)
     expect(itemColours({ color: 'nope' }, { fillable: true }).notes[0]).toContain('color "nope" was not taken')
+  })
+})
+
+describe('keys the tool does not take', () => {
+  it('names a key an add or a style item carries and the tool does not take, with those it takes', () => {
+    const odd = strangeKeys({ id: 'a', kind: 'rectangle', backgroundColor: '#112233' }, ADD_KEYS)
+    expect(odd).toContain('"backgroundColor" is a key this item does not take')
+    expect(odd).toContain(`it takes ${ADD_KEYS.join(', ')}`)
+    expect(strangeKeys({ id: 'a', backgroundColor: '#112233', stroke: 1 }, STYLE_KEYS)).toContain('"backgroundColor", "stroke" are keys')
+    expect(strangeKeys({ id: 'a', backgroundColor: '#112233' }, STYLE_KEYS)).toContain(`it takes ${STYLE_KEYS.join(', ')}`)
+  })
+  it('says nothing of the keys the tool takes, nor of those the app puts on an image', () => {
+    expect(strangeKeys({ id: 'a', kind: 'rectangle', text: 't', x: 1, y: 2, width: 3, height: 4, color: '#112233', fill: '#445566' }, ADD_KEYS)).toBeNull()
+    expect(strangeKeys({ kind: 'image', path: '/p.png', dataURL: 'data:', mimeType: 'image/png', sizeNotes: [], error: 'e' }, ADD_KEYS)).toBeNull()
+    expect(strangeKeys(null, ADD_KEYS)).toBeNull()
+  })
+  it('leaves the rest of the item to be applied as it is', () => {
+    const item = { id: 'a', kind: 'rectangle', color: '#112233', backgroundColor: '#445566' }
+    expect(strangeKeys(item, ADD_KEYS)).not.toBeNull()
+    expect(itemColours(item, { fillable: true })).toEqual({ color: '#112233', fill: null, notes: [] })
   })
 })
 
