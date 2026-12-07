@@ -42,14 +42,14 @@ export const TOOLS = [
   {
     name: 'board_change',
     description:
-      "Changes a Koinographa board's drawing: add shapes, text, images and connections; relabel or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or why the change waits. Koinographa opens each board in a tab: for a change the person asked for, it opens the board in a tab in front, or brings its tab to the front; for one that is your own initiative (say unasked), it opens the board in a tab behind the one in use, or makes the change where the board is. A change waits only when Koinographa is not running, when another board of the same name is open there, or when the person must first choose between their edits and the copy on disk. Without a board, acts on the one board attached to this session. To make a new board, give newBoard, a name that says what the board is for. " + KOINO,
+      "Changes a Koinographa board's drawing: add shapes, text, images and connections (a shape takes an optional width and height: equal width and height make a circle from an ellipse and a square from a rectangle; with neither, the default size); relabel or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or why the change waits. Koinographa opens each board in a tab: for a change the person asked for, it opens the board in a tab in front, or brings its tab to the front; for one that is your own initiative (say unasked), it opens the board in a tab behind the one in use, or makes the change where the board is. A change waits only when Koinographa is not running, when another board of the same name is open there, or when the person must first choose between their edits and the copy on disk. Without a board, acts on the one board attached to this session. To make a new board, give newBoard, a name that says what the board is for. " + KOINO,
     inputSchema: {
       type: 'object',
       properties: {
         board: BOARD,
         newBoard: { type: 'string', description: "A name for a new Koinographa board, saying what it is for; numbered if another board has it. The board is made for this session as a draft in Koinographa, opened in a tab (in front, or behind when unasked), and the change is made on it. Give it in place of board." },
         unasked: { type: 'boolean', description: 'True when the person did not ask for this change and it is your own initiative: Koinographa then brings nothing to the front, opening a board that is not open in a tab behind the one in use; with Koinographa not running, the change waits until the board is next opened. Leave it out for a change the person asked for: Koinographa then opens the board in a tab in front, or brings its tab to the front (at its next start, when it is not running).' },
-        add: { type: 'array', description: 'Items: { id?, kind: rectangle|ellipse|diamond|text|image|arrow|line, text?, x?, y?, path? (image: an absolute path to a png, jpg, gif, webp or svg), width?, from?, to? (arrow, line: shape ids) }', items: { type: 'object' } },
+        add: { type: 'array', description: 'Items: { id?, kind: rectangle|ellipse|diamond|text|image|arrow|line, text?, x?, y?, path? (image: an absolute path to a png, jpg, gif, webp or svg), width?, height? (rectangle, ellipse, diamond, image: in board units, at most 20000 a side; a value that is not a number above 0 is not taken, and one over 20000 is cut to it, each said under Problems in the reply; give both and equal for a circle or a square; an image given one of the two keeps its proportions, given both is drawn at exactly that size and may be distorted), from?, to? (arrow, line: shape ids) }', items: { type: 'object' } },
         relabel: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } } } },
         remove: { type: 'array', items: { type: 'string' } },
         removeExchange: { type: 'array', description: 'Exchange ids (x…) of settled questions to remove from the board, with every balloon, answer and link in them; say in the conversation which and why.', items: { type: 'string' } },
@@ -281,9 +281,17 @@ export function createTools({ context, waitMs = 4000 }) {
     // Where the board is, said after the change from the app's state then.
     let where = ''
     if (opening === 'start') where = 'Koinographa opens it, in front, when it next starts.'
-    else if (opening) {
-      const e = await openEntry(await appState(), t.board)
-      where = !e ? 'Koinographa was asked to open it, and has not yet.' : e.front ? 'Koinographa has it open, in front.' : 'Koinographa has it open, in a tab behind the one in use.'
+    else if (opening || (!asked && has)) {
+      const app = await appState()
+      const e = await openEntry(app, t.board)
+      // In front of its own window, but not in the window in use: the person is not looking at it.
+      const apart = Boolean(e && e.front && app.board && resolve(app.board) !== resolve(e.board))
+      if (opening) {
+        where = !e ? 'Koinographa was asked to open it, and has not yet.' : e.front ? 'Koinographa has it open, in front.' : 'Koinographa has it open, in a tab behind the one in use.'
+        if (e && !asked && !e.front) where = `Koinographa ${opening === 'behind' ? 'opened' : 'has'} it in a tab behind the one in use; the board was not brought to the front, so tell the person that it is there.`
+        else if (e && !asked && apart) where = `Koinographa ${opening === 'behind' ? 'opened' : 'has'} it in front of a window that is not the one in use; the board was not brought to the front, so tell the person that it is there.`
+      } else if (e && !e.front) where = 'The board was not brought to the front: it is open in a tab behind the one in use, so tell the person that it is there.'
+      else if (apart) where = 'The board was not brought to the front: it is in front in a window that is not the one in use, so tell the person that it is there.'
     }
     const madeLine = made ? `Made a new board for this session, ${pairOf(t.board).name}: a draft in Koinographa's folder (${t.board}) until the person saves it elsewhere.${where ? ` ${where}` : ''}\n` : where ? `${where}\n` : ''
     return `${header(t.board)}\n${madeLine}${result}${reported}`

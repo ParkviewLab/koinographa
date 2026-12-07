@@ -263,7 +263,7 @@ describe('the board tools, with several boards open', () => {
       expect(reg.front()).toBe(reg.byDrawing(front).id)
       // Unasked: made where the board is.
       const own = await t.call('board_change', { board: 'Behind', unasked: true, add: [{ kind: 'text', text: 'x' }] })
-      expect(own).toMatch(/^Koinographa board: Behind \(.*\)\nDone: added 1\.$/)
+      expect(own).toMatch(/^Koinographa board: Behind \(.*\)\nThe board was not brought to the front: it is open in a tab behind the one in use, so tell the person that it is there\.\nDone: added 1\.$/)
       expect(reg.front()).toBe(reg.byDrawing(front).id)
       // Asked: made, and its tab brought to the front.
       const asked = await t.call('board_change', { board: 'Behind', add: [{ kind: 'text', text: 'y' }] })
@@ -273,6 +273,28 @@ describe('the board tools, with several boards open', () => {
       await t.call('board_read', { board: 'Front' })
       await wait(100)
       expect(reg.front()).toBe(reg.byDrawing(behind).id)
+    } finally {
+      await end()
+    }
+  })
+
+  it('say an unasked change did not bring forward a board in front only in a window that is not the one in use', async () => {
+    const a = await makeBoard('Here')
+    const b = await makeBoard('There')
+    const reg = createRegistry()
+    const w1 = reg.addWindow()
+    const w2 = reg.addWindow()
+    reg.addTab(w1, a)
+    reg.addTab(w2, b)
+    reg.focus(w1)
+    await writeAppMarker(reg.record())
+    const end = standIn(reg)
+    try {
+      const t = tools()
+      const own = await t.call('board_change', { board: 'There', unasked: true, add: [{ kind: 'text', text: 'x' }] })
+      expect(own).toMatch(/\nThe board was not brought to the front: it is in front in a window that is not the one in use, so tell the person that it is there\.\nDone: added 1\.$/)
+      const here = await t.call('board_change', { board: 'Here', unasked: true, add: [{ kind: 'text', text: 'y' }] })
+      expect(here).not.toContain('not brought')
     } finally {
       await end()
     }
@@ -290,13 +312,13 @@ describe('the board tools, with several boards open', () => {
     try {
       const t = tools()
       const own = await t.call('board_change', { board: closedB, unasked: true, add: [{ kind: 'text', text: 'x' }] })
-      expect(own).toMatch(/\nKoinographa has it open, in a tab behind the one in use\.\nDone: added 1\.$/)
+      expect(own).toMatch(/\nKoinographa opened it in a tab behind the one in use; the board was not brought to the front, so tell the person that it is there\.\nDone: added 1\.$/)
       expect(reg.front()).toBe(reg.byDrawing(front).id)
       const asked = await t.call('board_change', { board: closedA, add: [{ kind: 'text', text: 'y' }] })
       expect(asked).toMatch(/\nKoinographa has it open, in front\.\nDone: added 1\.$/)
       expect(reg.front()).toBe(reg.byDrawing(closedA).id)
       const madeBehind = await t.call('board_change', { newBoard: 'Quiet', unasked: true })
-      expect(madeBehind).toMatch(/Made a new board for this session, Quiet: .* Koinographa has it open, in a tab behind the one in use\.\nNothing to change\.$/)
+      expect(madeBehind).toMatch(/Made a new board for this session, Quiet: .* Koinographa opened it in a tab behind the one in use; the board was not brought to the front, so tell the person that it is there\.\nNothing to change\.$/)
       expect(reg.front()).toBe(reg.byDrawing(closedA).id)
       const madeFront = await t.call('board_change', { newBoard: 'Loud', add: [{ kind: 'ellipse' }] })
       expect(madeFront).toMatch(/Made a new board for this session, Loud: .* Koinographa has it open, in front\.\nDone: added 1\.$/)

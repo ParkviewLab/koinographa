@@ -39,7 +39,7 @@ A board's changes are saved as they are made; there is no step to remember. To s
 
 ## Drawing, asking and reviewing
 
-The board is Excalidraw's editor, with its full set of tools; its documentation describes drawing. Images that one pastes or drops onto the board are kept inside the drawing file, as Excalidraw keeps them, and so travel with it. The header above the drawing carries the signals and the board's name and place.
+The board is Excalidraw's editor, with its full set of tools; its documentation describes drawing. Images that one pastes or drops onto the board are kept inside the drawing file, as Excalidraw keeps them, and so travel with it. The header above the drawing carries the signals (Editing, Review, Notes) and the board's name and place.
 
 **Questions.** A right-click on a shape, or on empty space, offers Add question. A question is typed in a balloon over the board and added with Return (Shift-Return starts a new line; Escape, or a click elsewhere, discards it). The balloon has an arm that points at what it concerns, and the arm's tip can be moved. A question added waits, as a draft, until one presses Review, which sends it. When an agent answers, the answer is placed on the board beside the question, joined to it, and reads "Agent: …"; a right-click on an answer offers Add question again, which asks a follow-up, so that an exchange grows as a chain. Remove this exchange, in the same menu, takes away a question with its answer and follow-ups. More… opens Excalidraw's own context menu.
 
@@ -47,9 +47,9 @@ The board is Excalidraw's editor, with its full set of tools; its documentation 
 
 **Review.** The Review button asks the agent to read the board now, and sends the questions added since the last review. Pressing it unchecks Editing. The button stays pressed until the agent has read the board and replied; pressing it again withdraws the request. A Review reaches an agent only if the board is attached to that agent's session (see below).
 
-**Notes from the agent.** An agent may pin a one-line note to a shape, stating something it assumed instead of stopping to ask. Notes are listed under the Notes button, which appears when there are any and shows how many are open. A note offers Confirm, Correct… (type the correction, then Return) and Dismiss; the answer reaches the agent as a signal. Clicking a note shows and selects the shape it is pinned to.
+**Notes from the agent.** An agent may pin a one-line note to a shape, stating something it assumed instead of stopping to ask. Notes are listed under the Notes button, which appears when there are any and shows how many are open. A note offers Confirm, Correct… (type the correction, then Return) and Dismiss; the answer reaches the agent as a signal. A note names its shape by the shape's label, or by its kind when it has none. Clicking a note shows and selects the shape it is pinned to.
 
-**Fit** (or Shift-1) zooms to show the whole drawing. The View menu has Toggle Full Screen and Toggle Developer Tools; zooming is Excalidraw's own.
+**Fit** (or Shift-1) zooms to show the whole drawing; its button stands beside the zoom and undo controls at the bottom left of the board, and at the top right, in the toolbar's row, when the board's area is small (the editor then draws no zoom controls). The View menu has Toggle Full Screen and Toggle Developer Tools; zooming is Excalidraw's own.
 
 ## Tabs and windows
 
@@ -136,7 +136,7 @@ To an agent, a board is a "Koinographa board", in full, because other applicatio
 A change to an open board is made at once, whether or not its tab is in front. What becomes of the board's tab depends on who asked for the change.
 
 - A change that one asked for opens the board, if it is not open, in a new tab in front, or brings its tab to the front. With no window open (macOS), a new window is made; for a change the agent chose to make, the new window is shown without taking the focus.
-- A change that the agent chose to make, without being asked, is marked "unasked": it brings nothing to the front, and opens a board that is not open in a tab behind the one in use.
+- A change that the agent chose to make, without being asked, is marked "unasked": it brings nothing to the front, and opens a board that is not open in a tab behind the one in use. The agent's reply says that the board was not brought to the front, so that it can tell the person where it is.
 - A change waits, and the agent's reply says why, when Koinographa is not running (a change one asked for then opens its board, in front, at the next start; an unasked one waits until the board is next opened); when another board of the same name is open; when the board's drawing is held while one decides between one's changes and the copy on disk; and briefly when Koinographa is opening the board, is closing it, or has not answered within the tools' four seconds. A waiting change is kept and made when it can be.
 - Reading a board and answering on one never open or bring forward anything. An answer is written to the board's side-car at once when the board is not open in Koinographa. When it is open, Koinographa places the answer; if the side-car is held (it changed on disk under one's unsaved changes, or cannot be read), the answer is held with one's changes until one settles them.
 

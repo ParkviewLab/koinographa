@@ -35,6 +35,8 @@ describe('the licences page', () => {
     const dir = mkdtempSync(join(tmpdir(), 'koinographa-legal-'))
     writeFileSync(join(dir, 'oss-licenses.json'), JSON.stringify([{ name: 'react', version: '18.3.1', license: 'MIT', repository: 'https://github.com/facebook/react' }, { name: '<b>x', version: '1', license: 'ISC', repository: null }]))
     const html = licensesPage(dir)
+    expect(html).toContain('color-scheme:dark')
+    expect(html).toContain('<meta name="color-scheme" content="dark">')
     expect(html).toContain('All bundled packages (2)')
     expect(html).toContain('&lt;b&gt;x')
     expect(html).not.toContain('<b>x')

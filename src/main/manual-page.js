@@ -85,7 +85,7 @@ export function manualHtml(markdown) {
 }
 
 const STYLE = `
-  :root{--bg:#17181a;--panel:#1e1f22;--fg:#dcddde;--muted:#8b8e94;--line:#2f3237;--accent:#e8899a}
+  :root{color-scheme:dark;--bg:#17181a;--panel:#1e1f22;--fg:#dcddde;--muted:#8b8e94;--line:#2f3237;--accent:#e8899a}
   *{box-sizing:border-box}
   html,body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.65 system-ui,sans-serif}
   main{max-width:46rem;margin:0 auto;padding:8px 28px 56px;-webkit-user-select:text}
@@ -96,7 +96,7 @@ const STYLE = `
   pre{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:10px 14px;overflow-x:auto} pre code{background:none;padding:0}`
 
 export function manualPage(markdown) {
-  return `<!doctype html><meta charset="utf-8"><title>Koinographa Manual</title><style>${STYLE}</style>
+  return `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="dark"><title>Koinographa Manual</title><style>${STYLE}</style>
 <main>${manualHtml(markdown)}</main>
 <script>addEventListener('keydown', (e) => { if (e.key === 'Escape') window.close() })</script>`
 }

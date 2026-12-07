@@ -180,6 +180,25 @@ input {
   --theme-filter: none;
 }
 
+/* Fit, beside the editor's zoom and undo controls (and in the compact layout's
+   top bar): the footer buttons' height, radius, ground and hover in the dark
+   theme. */
+.board-canvas .excalidraw .koino-fit {
+  box-sizing: border-box;
+  height: var(--lg-button-size);
+  padding: 0 0.875rem;
+  margin-inline-start: 0.5rem;
+  border: 0;
+  border-radius: var(--border-radius-lg);
+  background: var(--color-surface-low);
+  box-shadow: 0 0 0 1px var(--color-surface-lowest);
+  color: var(--text-primary-color);
+  font: 0.875rem var(--ui-font);
+  cursor: pointer;
+}
+.board-canvas .excalidraw .koino-fit:hover {
+  background: var(--button-hover-bg);
+}
 /* ---- questions on the board ---- */
 .board-menu {
   position: absolute;

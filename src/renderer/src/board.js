@@ -10,10 +10,13 @@
 
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import { Excalidraw, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, asLine, tipOf, orphanedExchanges } from './questions.js'
+import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
+import { armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds, shapeName } from './questions.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
+import { connectionType, connectionHeads, kindOf } from './connections.js'
+import { agentNotice, nounOf } from './notices.js'
 import { oneAtATime } from './queue.js'
+import { shapeSize, imageSize } from './sizing.js'
 import '@excalidraw/excalidraw/index.css'
 
 const SHAPES = new Set(['rectangle', 'ellipse', 'diamond'])
@@ -40,11 +43,14 @@ let base = null
 let rebase = false
 let saveTimer = null
 let statusEl = null
+// The notice shown is the one about a question added and waiting for Review.
+let draftNotice = false
 
 const live = () => elements.filter((e) => !e.isDeleted)
 
 function setStatus(text, isError = false) {
   if (!statusEl) return
+  draftNotice = false
   statusEl.textContent = text
   statusEl.classList.toggle('error', isError)
 }
@@ -217,8 +223,21 @@ let boardState = { editing: false, review: false, questions: [], notes: [] }
 let editingBox = null
 let reviewButton = null
 
+// Fit: zooms and scrolls so that the whole drawing is in view.
+const FIT_TITLE = 'Zoom to fit the whole board (Shift+1)'
+const fitBoard = () => api?.scrollToContent(undefined, { fitToContent: true, animate: true })
+// The editor draws its footer, with the zoom controls, only in its full layout;
+// in its compact layout (the editor's own box under 730 px wide, or under 500
+// px high and under 1000 px wide) its top bar's right-hand slot,
+// `renderTopRightUI`, is where Fit stands; in the full layout that slot is left empty.
+const fitButton = (compact) =>
+  React.createElement('button', { type: 'button', className: 'koino-fit', title: FIT_TITLE, 'data-ui': compact ? 'board-fit-compact' : 'board-fit', onClick: fitBoard }, 'Fit')
+
 function showState(s) {
   boardState = s
+  // The notice about a draft question goes with the draft: when Review sends
+  // it, or it is discarded or removed.
+  if (draftNotice && !draftNoticeHolds(s.questions)) setStatus('')
   queueMicrotask(() => placeAnswers(s))
   if (editingBox) editingBox.checked = s.editing
   if (reviewButton) {
@@ -249,9 +268,21 @@ const centre = (e) => ({ x: e.x + e.width / 2, y: e.y + e.height / 2 })
 // Applies a change to the board in the form of the agent's requests (shapes
 // to add, relabel or remove, exchanges to remove); returns what it did. The
 // app places questions and answers through it.
-export function applyRequest(req, { fit = true } = {}) {
-  const done = { added: 0, relabelled: 0, removed: 0, problems: [] }
-  for (const x of Array.isArray(req.removeExchange) ? req.removeExchange : []) done.removed += removeExchange(String(x), { byAgent: true })
+export function applyRequest(req, { fit = true, plainLines = false } = {}) {
+  // `added` counts what the person sees: a shape with its label is one shape.
+  const done = { added: 0, relabelled: 0, removed: 0, problems: [], seen: { added: {}, removedItems: {}, removedExchanges: 0, removedQuestions: 0, removedAnswers: 0 } }
+  const sawAdded = (kind, n = 1) => (done.seen.added[nounOf(kind)] = (done.seen.added[nounOf(kind)] ?? 0) + n)
+  for (const x of Array.isArray(req.removeExchange) ? req.removeExchange : []) {
+    // What the exchange held, counted before it goes: a follow-up joins its
+    // parent's exchange, so one may hold several questions.
+    const asked = (boardState.questions ?? []).filter((q) => q.exchange === String(x))
+    if (removeExchange(String(x), { byAgent: true })) {
+      done.removed += 1
+      done.seen.removedExchanges += 1
+      done.seen.removedQuestions += asked.length
+      done.seen.removedAnswers += asked.filter((q) => q.status === 'answered' && q.answer).length
+    }
+  }
   let els = [...elements]
   const find = (id) => els.find((e) => e.id === id && !e.isDeleted)
 
@@ -283,15 +314,21 @@ export function applyRequest(req, { fit = true } = {}) {
         continue
       }
       const fileId = `img${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}`
+      for (const n of a.sizeNotes ?? []) done.problems.push(`image ${a.id ?? a.path ?? ''}: ${n}`.replace('image : ', 'image: '))
       api?.addFiles([{ id: fileId, dataURL: a.dataURL, mimeType: a.mimeType, created: Date.now() }])
       skeleton.push({ type: 'image', ...(a.id ? { id: String(a.id) } : {}), x, y, width: a.width, height: a.height, fileId })
     } else if (a.kind === 'text') skeleton.push({ type: 'text', ...(a.id ? { id: String(a.id) } : {}), x, y, text: String(a.text ?? ''), fontFamily: NORMAL_FONT })
-    else skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, width: a.width ?? size.width, height: a.height ?? size.height, ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}) })
+    else {
+      const dims = shapeSize(a, size)
+      for (const n of dims.notes) done.problems.push(`${a.kind}${a.id ? ` ${a.id}` : ''}: ${n}`)
+      skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, width: dims.width, height: dims.height, ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}) })
+    }
   }
   if (skeleton.length) {
     const made = convertToExcalidrawElements(skeleton, { regenerateIds: false })
     els = els.concat(made)
     done.added += skeleton.length
+    for (const k of skeleton.map((x) => x.type)) sawAdded(k)
   }
 
   // Connections, bound to the shapes they join.
@@ -305,13 +342,14 @@ export function applyRequest(req, { fit = true } = {}) {
     const p = edgePoint(from, centre(to))
     const q = edgePoint(to, centre(from))
     const [arrow, ...label] = convertToExcalidrawElements(
-      [{ type: a.kind, ...PLAIN, x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y, points: [[0, 0], [q.x - p.x, q.y - p.y]], ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}), ...(a.kind === 'arrow' ? { endArrowhead: 'arrow' } : {}) }],
+      [{ type: connectionType(a.kind, plainLines), ...PLAIN, x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y, points: [[0, 0], [q.x - p.x, q.y - p.y]], ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}), ...connectionHeads(a.kind, plainLines) }],
       { regenerateIds: true },
     )
     const bound = { ...arrow, startBinding: { elementId: from.id, focus: 0, gap: 4 }, endBinding: { elementId: to.id, focus: 0, gap: 4 } }
     els = els.map((e) => (e.id === from.id || e.id === to.id ? bump(e, { boundElements: [...(e.boundElements ?? []), { id: arrow.id, type: 'arrow' }] }) : e))
     els.push(bound, ...label)
     done.added += 1
+    sawAdded(a.kind)
   }
 
   for (const r of Array.isArray(req.relabel) ? req.relabel : []) {
@@ -337,6 +375,8 @@ export function applyRequest(req, { fit = true } = {}) {
     for (const e of els) if (e.containerId && gone.has(e.containerId)) gone.add(e.id)
     els = els.map((e) => (gone.has(e.id) && !e.isDeleted ? bump(e, { isDeleted: true }) : e))
     done.removed += 1
+    const noun = nounOf(kindOf(target))
+    done.seen.removedItems[noun] = (done.seen.removedItems[noun] ?? 0) + 1
   }
 
   replaceScene(restoreElements(straighten(els), null, { refreshDimensions: true }))
@@ -345,7 +385,7 @@ export function applyRequest(req, { fit = true } = {}) {
 }
 
 // An image an agent places keeps its own proportions, scaled down to at most
-// IMAGE_MAX on its longer side unless a width is given (garnet-scoping's).
+// IMAGE_MAX on its longer side unless a width or a height is given (garnet-scoping's).
 const IMAGE_MAX = 480
 async function sizeImages(req) {
   for (const a of Array.isArray(req?.add) ? req.add : []) {
@@ -356,9 +396,8 @@ async function sizeImages(req) {
       await img.decode()
       const w = img.naturalWidth || IMAGE_MAX
       const h = img.naturalHeight || IMAGE_MAX
-      const scale = Number.isFinite(a.width) ? a.width / w : Math.min(1, IMAGE_MAX / Math.max(w, h))
-      a.width = Math.round(w * scale)
-      a.height = Math.round(h * scale)
+      const { notes, ...size } = imageSize(w, h, a, IMAGE_MAX)
+      Object.assign(a, size, { sizeNotes: notes })
     } catch {
       a.error = 'the image could not be read'
     }
@@ -382,8 +421,7 @@ async function takeRequest({ seq, id, request }) {
     await sizeImages(request)
     if (conflict) return kg.requestDone(seq, waiting).catch(() => {})
     d = applyRequest(request ?? {})
-    const did = [d.added && `added ${d.added}`, d.relabelled && `relabelled ${d.relabelled}`, d.removed && `removed ${d.removed}`].filter(Boolean).join(', ')
-    setStatus(`The agent ${did || 'changed nothing'}.${d.problems.length ? ` Problems: ${d.problems.join('; ')}.` : ''}`, d.problems.length > 0)
+    setStatus(agentNotice({ added: d.seen.added, relabelled: d.relabelled, removedItems: d.seen.removedItems, removedExchanges: d.seen.removedExchanges, removedQuestions: d.seen.removedQuestions, removedAnswers: d.seen.removedAnswers, problems: d.problems }), d.problems.length > 0)
   } catch (err) {
     d = { added: 0, relabelled: 0, removed: 0, problems: [err.message] }
   }
@@ -616,12 +654,20 @@ async function askQuestion(text, anchor, p, target, follow) {
   const q = { id: qid, exchange, text, about, follows: follow ? g.qid : null, at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), status: 'draft' }
   setState({ questions: [...(boardState.questions ?? []), q], editing: true })
   setStatus('Question added. Press Review when you are done, to send it to the agent.')
+  draftNotice = true
 }
 
+// The words a shape is named by for the person, never its id.
+function shapeLabel(e) {
+  const textEl = e.type === 'text' ? e : (e.boundElements ?? []).map((b) => elements.find((x) => x.id === b.id)).find((x) => x?.type === 'text')
+  return shapeName(kindOf(e), textEl ? (textEl.originalText ?? textEl.text) : '')
+}
+
+// The shape as the agent is told of it, with its id.
 function describeShape(e) {
   const textEl = (e.boundElements ?? []).map((b) => elements.find((x) => x.id === b.id)).find((x) => x?.type === 'text')
   const words = textEl ? ` "${(textEl.originalText ?? textEl.text).replace(/\n/g, ' ').slice(0, 80)}"` : ''
-  return `[${e.id}] ${e.type}${words}`
+  return `[${e.id}] ${kindOf(e)}${words}`
 }
 
 // The area a question points at: the shape (or the answer it follows), or
@@ -667,7 +713,7 @@ function placeAnswers(state) {
     const b = live().find((e) => tag(e)?.role === 'question' && tag(e).qid === q.id)
     if (!b) continue
     const nid = `a-${q.id}`
-    applyRequest({ add: [{ id: nid, kind: 'rectangle', text: `Agent: ${q.answer}`, x: b.x + 40, y: b.y + b.height + 40, width: 260, height: 70 }, { kind: 'line', from: b.id, to: nid }] }, { fit: false })
+    applyRequest({ add: [{ id: nid, kind: 'rectangle', text: `Agent: ${q.answer}`, x: b.x + 40, y: b.y + b.height + 40, width: 260, height: 70 }, { kind: 'line', from: b.id, to: nid }] }, { fit: false, plainLines: true })
     const link = live().find((e) => e.type === 'line' && e.startBinding?.elementId === b.id && e.endBinding?.elementId === nid)
     const note = live().find((e) => e.id === nid)
     const textId = (note?.boundElements ?? []).find((x) => x.type === 'text')?.id
@@ -734,7 +780,7 @@ function noteItem(n) {
   const item = el('div', `note-item ${n.status}`)
   item.dataset.ui = 'note'
   const shape = live().find((e) => e.id === n.shape)
-  item.append(el('div', 'note-from', 'From the agent'), el('div', 'note-text', n.text), el('div', 'note-meta', shape ? describeShape(shape) : `[${n.shape}], no longer on the board`))
+  item.append(el('div', 'note-from', 'From the agent'), el('div', 'note-text', n.text), el('div', 'note-meta', shape ? shapeLabel(shape) : 'A shape that is no longer on the board'))
   if (n.status === 'open') {
     const row = el('div', 'note-actions')
     const confirm = el('button', null, 'Confirm')
@@ -838,12 +884,6 @@ export async function mountBoard(container) {
   reviewButton.addEventListener('click', () =>
     setState(boardState.review ? { review: false } : { review: true, editing: false, questions: (boardState.questions ?? []).map((q) => (q.status === 'draft' ? { ...q, status: 'open' } : q)) }),
   )
-  // Fit: zooms and scrolls so that the whole drawing is in view.
-  const fit = el('button', 'board-fit', 'Fit')
-  fit.type = 'button'
-  fit.dataset.ui = 'board-fit'
-  fit.title = 'Zoom to fit the whole board (Shift+1)'
-  fit.addEventListener('click', () => api?.scrollToContent(undefined, { fitToContent: true, animate: true }))
   notesButton = el('button', 'board-notes-button', 'Notes')
   notesButton.type = 'button'
   notesButton.dataset.ui = 'board-notes'
@@ -854,7 +894,7 @@ export async function mountBoard(container) {
     requestAnimationFrame(() => api?.refresh())
   })
   const signals = el('span', 'board-signals')
-  signals.append(editing, reviewButton, fit, notesButton)
+  signals.append(editing, reviewButton, notesButton)
   head.append(signals, placeBox, statusEl)
   const holder = el('div', 'board-canvas')
   holder.dataset.ui = 'board-canvas'
@@ -912,7 +952,9 @@ export async function mountBoard(container) {
   kg.onExternal(() => onChangedOnDisk())
 
   createRoot(holder).render(
-    React.createElement(Excalidraw, {
+    React.createElement(
+      Excalidraw,
+      {
       excalidrawAPI: (a) => {
         const first = !api
         api = a
@@ -926,6 +968,7 @@ export async function mountBoard(container) {
       },
       initialData: { elements, files: initialFiles, appState: { theme: 'dark', viewBackgroundColor: GROUND, ...PLAIN_APP_STATE }, scrollToContent: true },
       theme: 'dark',
+      renderTopRightUI: (isMobile) => (isMobile ? fitButton(true) : null),
       onChange: (els) => {
         elements = els
         // A change the app did not make is the person's: they are editing.
@@ -946,6 +989,9 @@ export async function mountBoard(container) {
       // The board's own controls: no style choices beyond colour, stroke and
       // edges, and no loading or saving of files, which the File menu does.
       UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, export: false, toggleTheme: false }, tools: { image: true } },
-    }),
+      },
+      // Fit stands beside the editor's zoom and undo controls, at the bottom left.
+      React.createElement(Footer, null, fitButton(false)),
+    ),
   )
 }
