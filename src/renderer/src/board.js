@@ -12,7 +12,8 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
 import { armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds, shapeName } from './questions.js'
-import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
+import { itemColours } from './colours.js'
+import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import { createSessionChip } from './sessionchip.js'
 import { connectionType, connectionHeads, kindOf } from './connections.js'
 import { agentNotice, nounOf } from './notices.js'
@@ -267,12 +268,30 @@ function edgePoint(e, to) {
 }
 const centre = (e) => ({ x: e.x + e.width / 2, y: e.y + e.height / 2 })
 
+// Marks the elements an agent gave a colour (and the labels bound to them), so
+// that the board's look pass keeps it, black included. `made` is what
+// convertToExcalidrawElements answered for the skeleton items whose colours
+// are `inks`: one element for each item, followed by its bound label, if any.
+function markInks(made, inks) {
+  const out = []
+  let i = -1
+  let marked = false
+  for (const e of made) {
+    if (!(e.type === 'text' && e.containerId)) {
+      i += 1
+      marked = Boolean(inks[i])
+    }
+    out.push(marked ? { ...e, customData: { ...e.customData, ...EXPLICIT } } : e)
+  }
+  return out
+}
+
 // Applies a change to the board in the form of the agent's requests (shapes
 // to add, relabel or remove, exchanges to remove); returns what it did. The
 // app places questions and answers through it.
 export function applyRequest(req, { fit = true, plainLines = false } = {}) {
   // `added` counts what the person sees: a shape with its label is one shape.
-  const done = { added: 0, relabelled: 0, removed: 0, problems: [], seen: { added: {}, removedItems: {}, removedExchanges: 0, removedQuestions: 0, removedAnswers: 0 } }
+  const done = { added: 0, relabelled: 0, removed: 0, restyled: 0, problems: [], seen: { added: {}, removedItems: {}, removedExchanges: 0, removedQuestions: 0, removedAnswers: 0 } }
   const sawAdded = (kind, n = 1) => (done.seen.added[nounOf(kind)] = (done.seen.added[nounOf(kind)] ?? 0) + n)
   for (const x of Array.isArray(req.removeExchange) ? req.removeExchange : []) {
     // What the exchange held, counted before it goes: a follow-up joins its
@@ -302,6 +321,13 @@ export function applyRequest(req, { fit = true, plainLines = false } = {}) {
   const adds = Array.isArray(req.add) ? req.add : []
   const shapes = adds.filter((a) => a && (SHAPES.has(a.kind) || a.kind === 'text' || a.kind === 'image'))
   const skeleton = []
+  const inks = [] // the explicit colour of each skeleton item, or null
+  // The colours an item asks for; what is not taken is said in the problems.
+  const colourOf = (a, opts) => {
+    const c = itemColours(a, opts)
+    for (const n of c.notes) done.problems.push(`${a.kind}${a.id ? ` ${a.id}` : ''}: ${n}`)
+    return c
+  }
   for (const a of shapes) {
     if (a.id && find(a.id)) {
       done.problems.push(`id "${a.id}" is already on the board`)
@@ -319,15 +345,22 @@ export function applyRequest(req, { fit = true, plainLines = false } = {}) {
       for (const n of a.sizeNotes ?? []) done.problems.push(`image ${a.id ?? a.path ?? ''}: ${n}`.replace('image : ', 'image: '))
       api?.addFiles([{ id: fileId, dataURL: a.dataURL, mimeType: a.mimeType, created: Date.now() }])
       skeleton.push({ type: 'image', ...(a.id ? { id: String(a.id) } : {}), x, y, width: a.width, height: a.height, fileId })
-    } else if (a.kind === 'text') skeleton.push({ type: 'text', ...(a.id ? { id: String(a.id) } : {}), x, y, text: String(a.text ?? ''), fontFamily: NORMAL_FONT })
+      inks.push(null)
+    } else if (a.kind === 'text') {
+      const c = colourOf(a, { fillable: false })
+      skeleton.push({ type: 'text', ...(a.id ? { id: String(a.id) } : {}), x, y, text: String(a.text ?? ''), fontFamily: NORMAL_FONT, ...(c.color ? { strokeColor: c.color } : {}) })
+      inks.push(c.color)
+    }
     else {
       const dims = shapeSize(a, size)
       for (const n of dims.notes) done.problems.push(`${a.kind}${a.id ? ` ${a.id}` : ''}: ${n}`)
-      skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, width: dims.width, height: dims.height, ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}) })
+      const c = colourOf(a, { fillable: true })
+      skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, width: dims.width, height: dims.height, ...(c.color ? { strokeColor: c.color } : {}), ...(c.fill ? { backgroundColor: c.fill, fillStyle: 'solid' } : {}), ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT, ...(c.color ? { strokeColor: c.color } : {}) } } : {}) })
+      inks.push(c.color)
     }
   }
   if (skeleton.length) {
-    const made = convertToExcalidrawElements(skeleton, { regenerateIds: false })
+    const made = markInks(convertToExcalidrawElements(skeleton, { regenerateIds: false }), inks)
     els = els.concat(made)
     done.added += skeleton.length
     for (const k of skeleton.map((x) => x.type)) sawAdded(k)
@@ -343,9 +376,13 @@ export function applyRequest(req, { fit = true, plainLines = false } = {}) {
     }
     const p = edgePoint(from, centre(to))
     const q = edgePoint(to, centre(from))
-    const [arrow, ...label] = convertToExcalidrawElements(
-      [{ type: connectionType(a.kind, plainLines), ...PLAIN, x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y, points: [[0, 0], [q.x - p.x, q.y - p.y]], ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}), ...connectionHeads(a.kind, plainLines) }],
+    const c = colourOf(a, { fillable: false })
+    const [arrow, ...label] = markInks(
+      convertToExcalidrawElements(
+      [{ type: connectionType(a.kind, plainLines), ...PLAIN, ...(c.color ? { strokeColor: c.color } : {}), x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y, points: [[0, 0], [q.x - p.x, q.y - p.y]], ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT, ...(c.color ? { strokeColor: c.color } : {}) } } : {}), ...connectionHeads(a.kind, plainLines) }],
       { regenerateIds: true },
+      ),
+      [c.color],
     )
     const bound = { ...arrow, startBinding: { elementId: from.id, focus: 0, gap: 4 }, endBinding: { elementId: to.id, focus: 0, gap: 4 } }
     els = els.map((e) => (e.id === from.id || e.id === to.id ? bump(e, { boundElements: [...(e.boundElements ?? []), { id: arrow.id, type: 'arrow' }] }) : e))
@@ -363,6 +400,25 @@ export function applyRequest(req, { fit = true, plainLines = false } = {}) {
     }
     els = els.map((e) => (e.id === textId ? bump(e, { text: String(r.text ?? ''), originalText: String(r.text ?? '') }) : e))
     done.relabelled += 1
+  }
+
+  // Recolouring shapes already on the board.
+  for (const r of Array.isArray(req.style) ? req.style : []) {
+    const shape = find(String(r?.id))
+    if (!shape) {
+      done.problems.push(`style ${r?.id}: not on the board`)
+      continue
+    }
+    const c = itemColours(r ?? {}, { fillable: ['rectangle', 'ellipse', 'diamond'].includes(shape.type) })
+    for (const n of c.notes) done.problems.push(`style ${r.id}: ${n}`)
+    if (!c.color && !c.fill) continue
+    const textIds = new Set((shape.boundElements ?? []).filter((b) => b.type === 'text').map((b) => b.id))
+    els = els.map((e) => {
+      if (e.id === shape.id) return bump(e, { ...(c.color ? { strokeColor: c.color, customData: { ...e.customData, ...EXPLICIT } } : {}), ...(c.fill ? { backgroundColor: c.fill, fillStyle: 'solid' } : {}) })
+      if (c.color && textIds.has(e.id)) return bump(e, { strokeColor: c.color, customData: { ...e.customData, ...EXPLICIT } })
+      return e
+    })
+    done.restyled += 1
   }
 
   for (const id of Array.isArray(req.remove) ? req.remove.map(String) : []) {
@@ -423,7 +479,7 @@ async function takeRequest({ seq, id, request }) {
     await sizeImages(request)
     if (conflict) return kg.requestDone(seq, waiting).catch(() => {})
     d = applyRequest(request ?? {})
-    setStatus(agentNotice({ added: d.seen.added, relabelled: d.relabelled, removedItems: d.seen.removedItems, removedExchanges: d.seen.removedExchanges, removedQuestions: d.seen.removedQuestions, removedAnswers: d.seen.removedAnswers, problems: d.problems }), d.problems.length > 0)
+    setStatus(agentNotice({ added: d.seen.added, relabelled: d.relabelled, restyled: d.restyled, removedItems: d.seen.removedItems, removedExchanges: d.seen.removedExchanges, removedQuestions: d.seen.removedQuestions, removedAnswers: d.seen.removedAnswers, problems: d.problems }), d.problems.length > 0)
   } catch (err) {
     d = { added: 0, relabelled: 0, removed: 0, problems: [err.message] }
   }

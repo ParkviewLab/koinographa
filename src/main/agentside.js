@@ -123,7 +123,7 @@ export async function readBoard(drawingPath) {
 
 
 const STATE_PARTS = ['answers', 'reviewed', 'notes']
-const DRAWING_PARTS = ['add', 'relabel', 'remove', 'removeExchange']
+const DRAWING_PARTS = ['add', 'relabel', 'style', 'remove', 'removeExchange']
 const has = (req, keys) => keys.some((k) => (k === 'reviewed' ? req[k] === true : Array.isArray(req[k]) && req[k].length))
 
 // The app's side of the request files: carries out the requests waiting for
@@ -146,7 +146,7 @@ export async function carryOutRequests({ board, askWindow, current = () => true,
       continue
     }
     const before = request.partial && typeof request.partial === 'object' ? request.partial : {}
-    const outcome = { added: 0, relabelled: 0, removed: 0, answered: 0, reviewed: false, pinned: 0, notesRefused: 0, ...before, problems: Array.isArray(before.problems) ? [...before.problems] : [] }
+    const outcome = { added: 0, relabelled: 0, restyled: 0, removed: 0, answered: 0, reviewed: false, pinned: 0, notesRefused: 0, ...before, problems: Array.isArray(before.problems) ? [...before.problems] : [] }
     let rest = request
     // The request left to be carried out later, with what was done so far.
     const leave = async () => {
@@ -182,7 +182,7 @@ export async function carryOutRequests({ board, askWindow, current = () => true,
           }
           return
         }
-        for (const k of ['added', 'relabelled', 'removed']) outcome[k] += Number(d?.[k]) || 0
+        for (const k of ['added', 'relabelled', 'restyled', 'removed']) outcome[k] += Number(d?.[k]) || 0
         outcome.problems.push(...(Array.isArray(d?.problems) ? d.problems.map(String) : []))
       }
     } catch (err) {

@@ -12,7 +12,7 @@ export const NORMAL_FONT = 2 // Helvetica, in the file format's font numbering
 export const GROUND = '#0b1226'
 export const INK = '#f7f0d2'
 // Black, and an earlier, deeper yellow, are replaced by the board's ink.
-const DEFAULT_INKS = new Set(['#1e1e1e', '#000000', '#f2e2a0'])
+export const DEFAULT_INKS = new Set(['#1e1e1e', '#000000', '#f2e2a0'])
 export const PLAIN = { roughness: 0, roundness: null }
 export const PLAIN_APP_STATE = { currentItemStrokeColor: INK, currentItemRoughness: 0, currentItemFontFamily: NORMAL_FONT, currentItemRoundness: 'sharp', currentItemArrowType: 'sharp' }
 
@@ -23,9 +23,13 @@ export const bump = (e, changes) => ({ ...e, ...changes, version: (e.version ?? 
 // The board has one look: straight lines, Helvetica and yellow ink. A rough
 // line, another face or black ink (from a drawing made elsewhere, a paste, or
 // an edit made outside) is brought to it.
-export const offStyle = (e) => Boolean(e.roughness || DEFAULT_INKS.has(e.strokeColor) || (e.type === 'text' && e.fontFamily !== NORMAL_FONT))
+// A colour an agent gave explicitly (even black) is kept: such an element
+// carries `customData.explicitInk`.
+export const EXPLICIT = { explicitInk: true }
+const plainInk = (e) => DEFAULT_INKS.has(e.strokeColor) && !e.customData?.explicitInk
+export const offStyle = (e) => Boolean(e.roughness || plainInk(e) || (e.type === 'text' && e.fontFamily !== NORMAL_FONT))
 export const straighten = (els) =>
-  els.map((e) => (offStyle(e) ? bump(e, { roughness: 0, ...(DEFAULT_INKS.has(e.strokeColor) ? { strokeColor: INK } : {}), ...(e.type === 'text' ? { fontFamily: NORMAL_FONT } : {}) }) : e))
+  els.map((e) => (offStyle(e) ? bump(e, { roughness: 0, ...(plainInk(e) ? { strokeColor: INK } : {}), ...(e.type === 'text' ? { fontFamily: NORMAL_FONT } : {}) }) : e))
 
 // The pieces of a question's exchange (balloon, arm, tip, answer, link) carry
 // their role in the element's customData, under Koinographa's name; a board
