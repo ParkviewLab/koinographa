@@ -15,6 +15,23 @@ export function colour(name, v) {
   return { value: v.trim().toLowerCase(), note: null }
 }
 
+// The keys an item of `add` and of `style` takes (the tool's descriptions in
+// src/plugin/tools.js), and those the app itself puts on an image item when it
+// reads and sizes the file.
+export const ADD_KEYS = ['id', 'kind', 'text', 'x', 'y', 'path', 'width', 'height', 'color', 'fill', 'from', 'to']
+export const STYLE_KEYS = ['id', 'color', 'fill']
+const APP_KEYS = ['dataURL', 'mimeType', 'error', 'sizeNotes']
+
+// The note for the keys of `item` that the tool does not take (an agent that
+// passed `backgroundColor` for `fill`), saying which it does; null when every
+// key is taken. The item is applied as it is, whatever the note.
+export function strangeKeys(item, taken) {
+  if (!item || typeof item !== 'object') return null
+  const odd = Object.keys(item).filter((k) => !taken.includes(k) && !APP_KEYS.includes(k))
+  if (!odd.length) return null
+  return `${odd.map((k) => `"${k}"`).join(', ')} ${odd.length === 1 ? 'is a key' : 'are keys'} this item does not take and ${odd.length === 1 ? 'was' : 'were'} ignored; it takes ${taken.join(', ')}`
+}
+
 // The ink and fill an item asks for, with the notes for what is not taken.
 // `fillable`: whether the item has an inside (rectangle, ellipse, diamond).
 export function itemColours(a, { fillable }) {

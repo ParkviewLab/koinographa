@@ -12,7 +12,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
 import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET } from './questions.js'
-import { itemColours, markInks } from './colours.js'
+import { itemColours, markInks, strangeKeys, ADD_KEYS, STYLE_KEYS } from './colours.js'
 import { NORMAL_FONT, QUESTION_FONT, ANSWER_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, QC, AC, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import { placeNote, estimateNote, overlapsAny, boxesOf, viewFor } from './placing.js'
 import { loadFaces } from './faces.js'
@@ -302,6 +302,10 @@ export function applyRequest(req, { fit = true, plainLines = false, font = NORMA
     for (const n of c.notes) done.problems.push(`${a.kind}${a.id ? ` ${a.id}` : ''}: ${n}`)
     return c
   }
+  for (const a of adds) {
+    const odd = strangeKeys(a, ADD_KEYS)
+    if (odd) done.problems.push(`${a.kind ?? 'item'}${a.id ? ` ${a.id}` : ''}: ${odd}`)
+  }
   for (const a of shapes) {
     if (a.id && find(a.id)) {
       done.problems.push(`id "${a.id}" is already on the board`)
@@ -385,6 +389,8 @@ export function applyRequest(req, { fit = true, plainLines = false, font = NORMA
 
   // Recolouring shapes already on the board.
   for (const r of Array.isArray(req.style) ? req.style : []) {
+    const odd = strangeKeys(r, STYLE_KEYS)
+    if (odd) done.problems.push(`style ${r.id}: ${odd}`)
     const shape = find(String(r?.id))
     if (!shape) {
       done.problems.push(`style ${r?.id}: not on the board`)
