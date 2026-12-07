@@ -14,6 +14,7 @@ import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSc
 import { armGeometry, tipOf, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, withExchangeLook } from './questions.js'
 import { itemColours } from './colours.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, QC, AC, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
+import { placeNote, estimateNote, overlapsAny, viewFor } from './placing.js'
 import { createSessionChip } from './sessionchip.js'
 import { connectionType, connectionHeads, kindOf } from './connections.js'
 import { agentNotice, nounOf } from './notices.js'
@@ -764,7 +765,28 @@ function placeAnswers(state) {
     const b = live().find((e) => tag(e)?.role === 'question' && tag(e).qid === q.id)
     if (!b) continue
     const nid = `a-${q.id}`
-    applyRequest({ add: [{ id: nid, kind: 'rectangle', text: `Agent: ${q.answer}`, x: b.x + 40, y: b.y + b.height + 40, width: 260, height: 70 }, { kind: 'line', from: b.id, to: nid }] }, { fit: false, plainLines: true })
+    const text = `Agent: ${q.answer}`
+    // The note goes in the nearest free space beside its question. Its size is
+    // known only once the text is laid out, so it is placed with an estimate,
+    // and, if its real size makes it cover something, once more with the real
+    // size (the first is then taken off and made again).
+    const others = live().filter((e) => !e.containerId && e.id !== b.id).map((e) => ({ x: e.x, y: e.y, width: e.width, height: e.height }))
+    const make = (spot, size) => applyRequest({ add: [{ id: nid, kind: 'rectangle', text, x: spot.x, y: spot.y, width: size.width, height: size.height }, { kind: 'line', from: b.id, to: nid }] }, { fit: false, plainLines: true })
+    let size = estimateNote(text)
+    let spot = placeNote({ balloon: b, size, others })
+    make(spot, size)
+    const made = live().find((e) => e.id === nid)
+    if (made && (made.height > size.height + 1 || made.width > size.width + 1)) {
+      const real = { width: made.width, height: made.height }
+      if (overlapsAny({ x: made.x, y: made.y, ...real }, others, 8)) {
+        const gone = new Set([nid, ...(made.boundElements ?? []).map((x) => x.id)])
+        for (const e of live()) if (e.startBinding?.elementId === nid || e.endBinding?.elementId === nid || (e.containerId && gone.has(e.containerId))) gone.add(e.id)
+        replaceScene(elements.map((e) => (gone.has(e.id) ? bump(e, { isDeleted: true }) : e)))
+        size = real
+        spot = placeNote({ balloon: b, size, others })
+        make(spot, size)
+      }
+    }
     const link = live().find((e) => e.type === 'line' && e.startBinding?.elementId === b.id && e.endBinding?.elementId === nid)
     const note = live().find((e) => e.id === nid)
     const textId = (note?.boundElements ?? []).find((x) => x.type === 'text')?.id
@@ -775,6 +797,14 @@ function placeAnswers(state) {
           ? { strokeColor: AC.ink, ...tagged({ role: 'answer-text', exchange: q.exchange }) }
           : { strokeColor: AC.line, strokeWidth: 2, ...tagged({ role: 'link', exchange: q.exchange, qid: q.id }) },
     )
+    // The question and its answer are brought wholly into view, by the least
+    // movement of the view (zooming out only when both cannot fit).
+    const shown = live().find((e) => e.id === nid)
+    if (shown) {
+      const st = api.getAppState()
+      const v = viewFor({ view: { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, width: st.width, height: st.height }, boxes: [b, shown] })
+      if (v) api.updateScene({ appState: { scrollX: v.scrollX, scrollY: v.scrollY, zoom: { value: v.zoom } } })
+    }
   }
 }
 
