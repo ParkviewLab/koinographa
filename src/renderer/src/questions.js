@@ -93,6 +93,11 @@ export function balloonPath(r, tip) {
 // with the tip inside the note), the shape alone.
 export const POINTER_BASE = 45
 export const POINTER_TIP = 20
+// How far the note's outline (the pointer apart) stands out from its rectangle
+// at most, on each side: the corners below, the top right one raised by the
+// lift, at most 12. An answer is placed by this box, so that its outline is
+// kept clear of what is round it.
+export const NOTE_OUTSET = { left: 14, top: 22, right: 16, bottom: 12 }
 const NOTE_CORNER = 8
 export function notePath(r, tip) {
   const L = r.x
@@ -269,24 +274,35 @@ export function moveAnswer(els, nid, spot) {
 }
 
 // The pieces of each question and answer laid in the order they are drawn:
-// its outline's fill and its outline come just before its rectangle, so that
-// its text (which is drawn straight after the rectangle) lies over them, and
-// not under them; an answer's come just before its question's, so that its
-// pointer runs under the question's balloon. The elements are the same, the
-// array a new one only when something moved.
+// a piece's outline's fill and its outline come just before its rectangle, so
+// that its text (which is drawn straight after the rectangle) lies over them.
+// An answered question's exchange is one run, at the answer's place: the
+// answer's outline, rectangle and text, then the question's, with the handle
+// of its arm's tip last (over the balloon, where it is grabbed), so that the
+// answer's pointer runs under the question's balloon and nothing drawn between
+// the two lies over one part of the note and under another. The elements are
+// the same, the array a new one only when something moved.
 export function orderPieces(els) {
   let out = els
-  for (const b of els) {
-    const g = tag(b)
-    if (b.isDeleted || (g?.role !== 'question' && g?.role !== 'answer')) continue
-    const want = [out.find((e) => e.id === `${b.id}-wedge`), out.find((e) => e.id === `${b.id}-sides`)].filter(Boolean)
-    const under = g.role === 'answer' ? out.find((e) => e.id === `b-${g.qid}-wedge` && !e.isDeleted) : null
-    const anchor = under ?? b
-    const at = out.indexOf(anchor)
-    if (want.length && want.every((w, i) => out[at - want.length + i] === w)) continue
-    const rest = out.filter((e) => !want.includes(e))
-    const j = rest.indexOf(anchor)
-    out = [...rest.slice(0, j), ...want, ...rest.slice(j)]
+  // `run` put in one piece where `at` is, unless it is so already.
+  const put = (run, at) => {
+    const i = out.indexOf(run[0])
+    if (run.every((w, k) => out[i + k] === w)) return
+    const j = out.slice(0, out.indexOf(at)).filter((e) => !run.includes(e)).length
+    const rest = out.filter((e) => !run.includes(e))
+    out = [...rest.slice(0, j), ...run, ...rest.slice(j)]
+  }
+  const own = (x) => [out.find((e) => e.id === `${x.id}-wedge`), out.find((e) => e.id === `${x.id}-sides`)].filter(Boolean)
+  const texts = (x) => out.filter((e) => e.type === 'text' && e.containerId === x.id)
+  const handle = (x) => out.filter((e) => e.id === `${x.id}-tip`)
+  const liveRole = (role, qid) => out.find((e) => !e.isDeleted && tag(e)?.role === role && tag(e).qid === qid)
+  for (const x of els) {
+    const g = tag(x)
+    if (x.isDeleted || (g?.role !== 'question' && g?.role !== 'answer')) continue
+    const a = g.role === 'answer' ? x : liveRole('answer', g.qid)
+    const b = g.role === 'question' ? x : liveRole('question', g.qid)
+    if (a && b) put([...own(a), a, ...texts(a), ...own(b), b, ...texts(b), ...handle(b)], a)
+    else if (own(x).length) put([...own(x), x], x)
   }
   return out
 }
@@ -322,7 +338,9 @@ export function exchangeChanges(els) {
       if (g.tip) outline(e, balloonPath(balloonBox(e), tipPoint(e, byId)), QC)
     } else if (g?.role === 'answer') {
       set(e, { strokeColor: 'transparent', backgroundColor: `${AC.fill}01`, fillStyle: 'solid', opacity: 100 })
-      outline(e, notePath(e, pointerTip(byId.get(`b-${g.qid}`), e)), AC)
+      // The pointer reaches under the balloon as drawn, round its rectangle.
+      const qb = byId.get(`b-${g.qid}`)
+      outline(e, notePath(e, pointerTip(qb ? balloonBox(qb) : null, e)), AC)
     } else if (g?.role === 'question-text') set(e, { strokeColor: QC.ink, opacity: 100 })
     else if (g?.role === 'answer-text') set(e, { strokeColor: AC.ink, opacity: 100 })
     else if (g?.role === 'link') set(e, { isDeleted: true })
@@ -401,6 +419,16 @@ export function withExchangeFaces(els, convert) {
 // convertToExcalidrawElements, passed in so that this module loads without the
 // editor.
 export const inExchangeLook = (els, convert) => withExchangeLook(withOutlines(withExchangeFaces(els, convert), convert))
+
+// A drawing as the board reads it: in the exchanges' look, and then through
+// Excalidraw's `restoreElements` (passed in as `restore`), which gives the
+// elements that were added or moved (an answer's outline, a run put in order)
+// the drawing-order indices their places call for. The editor makes the same
+// repair as it takes the scene in, raising the version of each element it
+// repairs; made here first, it leaves the editor nothing to repair, so the
+// scene's version as read is the version the editor shows, and opening a board
+// neither marks it changed nor writes it.
+export const asRead = (els, convert, restore) => restore(inExchangeLook(els, convert), null)
 
 // A piece of a question's exchange (balloon, arm, tip, answer, link, their
 // texts) is changed through board_answer and removeExchange, never by id.

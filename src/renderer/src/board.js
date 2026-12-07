@@ -11,7 +11,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, withExchangeLook, withOutlines, inExchangeLook, balloonBox } from './questions.js'
+import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET } from './questions.js'
 import { itemColours, markInks } from './colours.js'
 import { NORMAL_FONT, QUESTION_FONT, ANSWER_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, QC, AC, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import { placeNote, estimateNote, overlapsAny, boxesOf, viewFor } from './placing.js'
@@ -108,7 +108,7 @@ function showFromDisk(scene, from) {
   if (scene.files && api) api.addFiles(Object.values(scene.files))
   let els = restoreElements(scene.elements ?? [], null)
   if (els.some(offStyle)) els = restoreElements(straighten(els), null, { refreshDimensions: true })
-  els = inExchangeLook(els, convertToExcalidrawElements)
+  els = asRead(els, convertToExcalidrawElements, restoreElements)
   elements = els
   knownVersion = getSceneVersion(els)
   api?.updateScene({ elements: els })
@@ -767,8 +767,16 @@ function placeAnswers(state) {
     const others = live().filter((e) => !e.containerId && e.id !== b.id).flatMap((e) => boxesOf(e))
     const before = new Set(elements.map((e) => e.id))
     const make = (spot, size) => applyRequest({ add: [{ id: nid, kind: 'rectangle', text, x: spot.x, y: spot.y, width: size.width, height: size.height }] }, { fit: false, font: ANSWER_FONT, ink: AC.ink })
+    // It is placed by the box round its outline, and kept clear of the
+    // balloon as drawn.
+    const O = NOTE_OUTSET
+    const outer = (s) => ({ width: s.width + O.left + O.right, height: s.height + O.top + O.bottom })
+    const placeFor = (s) => {
+      const p = placeNote({ balloon: balloonBox(b), size: outer(s), others })
+      return { x: p.x + O.left, y: p.y + O.top }
+    }
     const size = estimateNote(text)
-    let spot = placeNote({ balloon: balloonBox(b), size, others })
+    let spot = placeFor(size)
     make(spot, size)
     let made = live().find((e) => e.id === nid)
     if (!made) {
@@ -784,8 +792,8 @@ function placeAnswers(state) {
     // it is never taken off and made again.
     if (made.height > size.height + 1 || made.width > size.width + 1) {
       const real = { width: made.width, height: made.height }
-      if (overlapsAny({ x: made.x, y: made.y, ...real }, others, 8)) {
-        spot = placeNote({ balloon: balloonBox(b), size: real, others })
+      if (overlapsAny({ x: made.x - O.left, y: made.y - O.top, ...outer(real) }, others, 8)) {
+        spot = placeFor(real)
         replaceScene(moveAnswer(elements, nid, spot))
       }
     }
@@ -1032,7 +1040,7 @@ export async function mountBoard(container) {
   if (elements.some(offStyle)) elements = restoreElements(straighten(elements), null, { refreshDimensions: true })
   // The questions and answers take the see-through look as the board is read, so
   // that opening a board does not write it (nor mark it changed).
-  elements = inExchangeLook(elements, convertToExcalidrawElements)
+  elements = asRead(elements, convertToExcalidrawElements, restoreElements)
   // The scene as read is the scene saved, so that opening writes nothing.
   savedSig = sceneSignature(elements, initialFiles)
   rebase = true

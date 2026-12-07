@@ -108,7 +108,7 @@ describe('naming a shape for the person', () => {
   })
 })
 
-import { balloonPath, balloonBox, notePath, pointerTip, POINTER_BASE, POINTER_TIP, POINTER_UNDER, exchangeChanges, withExchangeLook } from '../src/renderer/src/questions.js'
+import { balloonPath, balloonBox, notePath, NOTE_OUTSET, pointerTip, POINTER_BASE, POINTER_TIP, POINTER_UNDER, exchangeChanges, withExchangeLook } from '../src/renderer/src/questions.js'
 import { SEE_THROUGH, QC, AC, QUESTION_FONT, ANSWER_FONT } from '../src/renderer/src/look.js'
 
 describe('the see-through look of questions and answers', () => {
@@ -185,26 +185,39 @@ describe("the answer's note and its pointer", () => {
     expect((ends[0].x + ends[1].x) / 2).toBeCloseTo(120)
     expect((ends[0].y + ends[1].y) / 2).toBeCloseTo(70)
     // its top rises to the right: the top right corner is above the top left
-    const top = path.filter((p) => p.y < 200 + 5 && p.y > 150)
-    expect(Math.min(...top.map((p) => p.y))).toBeLessThan(200)
+    const plain = notePath(r, null)
+    const topAt = (pts) => Math.min(...pts.map((p) => p.y))
+    expect(topAt(plain.filter((p) => p.x > r.x + r.width))).toBeLessThan(topAt(plain.filter((p) => p.x < r.x)) - 5)
     expect(POINTER_BASE).toBe(45)
+  })
+  it('stands out from its rectangle by no more than NOTE_OUTSET, by which it is placed', () => {
+    for (const box of [r, { x: 0, y: 0, width: 300, height: 70 }, { x: 0, y: 0, width: 300, height: 400 }]) {
+      for (const p of notePath(box, null)) {
+        expect(p.x).toBeGreaterThanOrEqual(box.x - NOTE_OUTSET.left)
+        expect(p.x).toBeLessThanOrEqual(box.x + box.width + NOTE_OUTSET.right)
+        expect(p.y).toBeGreaterThanOrEqual(box.y - NOTE_OUTSET.top)
+        expect(p.y).toBeLessThanOrEqual(box.y + box.height + NOTE_OUTSET.bottom)
+      }
+    }
   })
   it('has no pointer without a tip, or with the tip inside the note', () => {
     expect(Math.min(...notePath(r, null).map((p) => p.y))).toBeGreaterThan(170)
     expect(Math.min(...notePath(r, { x: 100, y: 250 }).map((p) => p.y))).toBeGreaterThan(170)
   })
-  it("reaches under the question's balloon, on the line between their centres, corners included", () => {
-    const b = { x: 0, y: 0, width: 240, height: 70 }
+  it("reaches under the question's balloon as drawn, on the line between their centres, corners included", () => {
+    // the balloon is drawn round balloonBox, from (-16, -14) to (256, 84), its centre (120, 35)
+    const b = balloonBox({ x: 0, y: 0, width: 240, height: 70 })
     const tip = pointerTip(b, r)
-    // the edge is crossed at y = 70; the tip is POINTER_UNDER further in, at most half way to the centre
-    const edge = { x: 120 + (30 * 35) / 215, y: 70 }
-    expect(tip.y).toBeLessThan(70)
-    expect(Math.hypot(tip.x - edge.x, tip.y - edge.y)).toBeCloseTo(Math.min(POINTER_UNDER, Math.hypot(edge.x - 120, 35) / 2))
-    // towards a corner, the tip is inside the rounded outline, not at the box's corner
-    const corner = pointerTip(b, { x: 430, y: 90, width: 100, height: 100 })
-    const rad = 0.4 * 70
+    // the drawn edge is crossed at y = 84; the tip is POINTER_UNDER further in, at most half way to the centre
+    const edge = { x: 120 + (30 * 49) / 215, y: 84 }
+    expect(tip.y).toBeLessThan(84)
+    expect(Math.hypot(tip.x - edge.x, tip.y - edge.y)).toBeCloseTo(Math.min(POINTER_UNDER, Math.hypot(edge.x - 120, 49) / 2))
+    // towards a corner, the tip is inside the drawn rounded outline, not at the box's corner
+    const corner = pointerTip(b, { x: 430, y: 120, width: 100, height: 100 })
+    const rad = Math.min(48, 0.4 * Math.min(b.width, b.height))
+    const [R, B] = [b.x + b.width, b.y + b.height]
     expect(corner.x).toBeGreaterThan(200)
-    const outside = corner.x > 240 - rad && corner.y > 70 - rad && Math.hypot(corner.x - (240 - rad), corner.y - (70 - rad)) > rad
+    const outside = corner.x > R - rad && corner.y > B - rad && Math.hypot(corner.x - (R - rad), corner.y - (B - rad)) > rad
     expect(outside).toBe(false)
     expect(pointerTip(null, r)).toBeNull()
   })
@@ -222,7 +235,18 @@ describe('the faces of questions and answers', () => {
 describe('the faces loaded before a board is read', () => {
   it('are files of the Excalidraw the app carries', () => {
     for (const f of FACES) expect(existsSync(join('node_modules/@excalidraw/excalidraw/dist/prod', f.file)), f.file).toBe(true)
-    expect(FACES.map((f) => f.family)).toEqual(['Nunito', 'Cascadia'])
+    expect(FACES.map((f) => f.family)).toEqual(['Nunito', 'Nunito', 'Nunito', 'Nunito', 'Nunito', 'Cascadia'])
+    // Nunito in its five parts, each for its range, as Excalidraw registers them
+    expect(FACES.filter((f) => f.family === 'Nunito').every((f) => f.descriptors.weight === '500' && f.descriptors.unicodeRange)).toBe(true)
+  })
+})
+
+describe("a question's or answer's text straightened for another reason", () => {
+  it('keeps its face, as when the person gives the note a black stroke', () => {
+    const t = { id: 'n', type: 'text', fontFamily: 3, strokeColor: '#1e1e1e', roughness: 0, version: 1, customData: { koinographa: { role: 'answer-text' } } }
+    const [s] = straighten([t])
+    expect(s.fontFamily).toBe(3)
+    expect(s.strokeColor).not.toBe('#1e1e1e')
   })
 })
 

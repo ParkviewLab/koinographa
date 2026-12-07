@@ -6,7 +6,7 @@
 // Excalidraw's own `restoreElements` and `convertToExcalidrawElements`.
 import { describe, it, expect, beforeAll } from 'vitest'
 import { loadExcalidraw } from './helpers/excalidraw.js'
-import { balloonPath, asLine, exchangeChanges, withExchangeLook, orderPieces, orphanedExchanges, moveAnswer, tipPoint, isPiece, inExchangeLook } from '../src/renderer/src/questions.js'
+import { balloonPath, asLine, exchangeChanges, withExchangeLook, orderPieces, orphanedExchanges, moveAnswer, tipPoint, isPiece, inExchangeLook, asRead } from '../src/renderer/src/questions.js'
 import { markInks } from '../src/renderer/src/colours.js'
 import { boxesOf, placeNote } from '../src/renderer/src/placing.js'
 import { EXPLICIT, QC, AC, INK, straighten, QUESTION_FONT, ANSWER_FONT } from '../src/renderer/src/look.js'
@@ -43,10 +43,9 @@ describe('the order the pieces are drawn in', () => {
   it('draws each text over its outline, never under it, and takes the old link off', () => {
     const after = inExchangeLook(restore(oldExchange()), X.convertToExcalidrawElements)
     const order = ids(after)
-    // fill and outline just before the rectangle; the text straight after it
-    // the answer's outline goes just under its question's, so that its pointer runs under the balloon
-    expect(order.slice(order.indexOf('b-q1') - 4, order.indexOf('b-q1') + 2)).toEqual(['a-q1-wedge', 'a-q1-sides', 'b-q1-wedge', 'b-q1-sides', 'b-q1', 't1'])
-    expect(order.indexOf('a-q1') + 1).toBe(order.indexOf('t2'))
+    // fill and outline just before the rectangle, the text straight after it;
+    // the answer's run just before its question's, so that its pointer runs under the balloon
+    expect(order.slice(order.indexOf('a-q1-wedge'), order.indexOf('a-q1-wedge') + 8)).toEqual(['a-q1-wedge', 'a-q1-sides', 'a-q1', 't2', 'b-q1-wedge', 'b-q1-sides', 'b-q1', 't1'])
     expect(order).not.toContain('l1')
     expect(order.indexOf('b-q1-tip')).toBeGreaterThan(order.indexOf('t1'))
   })
@@ -86,6 +85,23 @@ describe('the order the pieces are drawn in', () => {
     // the answer can still be removed whole: its outline goes with it
     const noAnswer = again.filter((e) => e.id !== 'a-q1')
     expect([...orphanedExchanges(noAnswer.filter((e) => !e.isDeleted))]).toEqual(['x1'])
+  })
+  it('keeps an answered exchange in one run, at the answer\'s place, with what was drawn between under it all', () => {
+    // a shape drawn whilst the question waited, between it and its answer
+    const old = oldExchange()
+    const s2 = { ...old.find((e) => e.id === 's1'), id: 's2' }
+    const at = old.findIndex((e) => e.id === 'a-q1')
+    const order = ids(inExchangeLook(restore([...old.slice(0, at), s2, ...old.slice(at)]), X.convertToExcalidrawElements))
+    expect(order.indexOf('s2')).toBeLessThan(order.indexOf('a-q1-wedge'))
+    expect(order.indexOf('b-q1-tip')).toBe(order.indexOf('t1') + 1)
+    expect(order.slice(order.indexOf('a-q1-wedge'), order.indexOf('a-q1-wedge') + 8)).toEqual(['a-q1-wedge', 'a-q1-sides', 'a-q1', 't2', 'b-q1-wedge', 'b-q1-sides', 'b-q1', 't1'])
+  })
+  it('read as the board reads it, leaves the editor nothing to repair, so that opening marks nothing changed', () => {
+    const read = asRead(restore(oldExchange()), X.convertToExcalidrawElements, X.restoreElements)
+    const version = (els) => els.reduce((n, e) => n + e.version, 0)
+    const v = version(read)
+    // what Excalidraw does as it takes in the initial scene
+    expect(version(X.restoreElements(read, null, { repairBindings: true }))).toBe(v)
   })
   it('puts a new question\'s arm under its balloon as askQuestion appends it', () => {
     const [s1, b, t1, wedge, sides, handle] = oldExchange({ withAnswer: false })
