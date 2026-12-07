@@ -43,8 +43,8 @@ export function agentNotice(d) {
 }
 
 // The notice after a person's removal of questions: what went, and that
-// Cmd-Z brings it back.
+// Cmd/Ctrl-Z brings it back.
 export function removalNotice(questions, answered) {
   const one = questions === 1
-  return `${exchangeWords(1, questions, answered)} removed. Cmd-Z brings ${one ? 'it' : 'them'} back.`
+  return `${exchangeWords(1, questions, answered)} removed. Cmd/Ctrl-Z brings ${one ? 'it' : 'them'} back.`
 }
