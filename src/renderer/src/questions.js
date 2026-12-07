@@ -93,7 +93,7 @@ export function balloonPath(r, tip) {
 // with the tip inside the note), the shape alone.
 export const POINTER_BASE = 45
 export const POINTER_TIP = 20
-const NOTE_CORNER = 12
+const NOTE_CORNER = 8
 export function notePath(r, tip) {
   const L = r.x
   const R = r.x + r.width
