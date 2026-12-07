@@ -53,7 +53,7 @@ describe('where an answer goes', () => {
     expect(hits(p, balloon)).toBe(false)
   })
   it('estimates the size of a note from its text', () => {
-    expect(estimateNote('Short')).toEqual({ width: 260, height: 70 })
+    expect(estimateNote('Short')).toEqual({ width: 300, height: 70 })
     expect(estimateNote('x'.repeat(600)).height).toBeGreaterThan(200)
     expect(estimateNote('a\nb\nc\nd\ne').height).toBe(5 * 25 + 28)
   })

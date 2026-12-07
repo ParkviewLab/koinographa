@@ -11,10 +11,11 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, withExchangeLook } from './questions.js'
+import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET } from './questions.js'
 import { itemColours, markInks } from './colours.js'
-import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, QC, AC, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
+import { NORMAL_FONT, QUESTION_FONT, ANSWER_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, QC, AC, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import { placeNote, estimateNote, overlapsAny, boxesOf, viewFor } from './placing.js'
+import { loadFaces } from './faces.js'
 import { createSessionChip } from './sessionchip.js'
 import { connectionType, connectionHeads, kindOf } from './connections.js'
 import { agentNotice, nounOf } from './notices.js'
@@ -107,7 +108,7 @@ function showFromDisk(scene, from) {
   if (scene.files && api) api.addFiles(Object.values(scene.files))
   let els = restoreElements(scene.elements ?? [], null)
   if (els.some(offStyle)) els = restoreElements(straighten(els), null, { refreshDimensions: true })
-  els = withExchangeLook(els)
+  els = asRead(els, convertToExcalidrawElements, restoreElements)
   elements = els
   knownVersion = getSceneVersion(els)
   api?.updateScene({ elements: els })
@@ -261,7 +262,8 @@ function setState(next) {
 // Applies a change to the board in the form of the agent's requests (shapes
 // to add, relabel or remove, exchanges to remove); returns what it did. The
 // app places questions and answers through it.
-export function applyRequest(req, { fit = true, plainLines = false } = {}) {
+export function applyRequest(req, { fit = true, plainLines = false, font = NORMAL_FONT, ink = null } = {}) {
+  const keepFace = new Set()
   // `added` counts what the person sees: a shape with its label is one shape.
   const done = { added: 0, relabelled: 0, removed: 0, restyled: 0, problems: [], seen: { added: {}, removedItems: {}, removedExchanges: 0, removedQuestions: 0, removedAnswers: 0 } }
   const sawAdded = (kind, n = 1) => (done.seen.added[nounOf(kind)] = (done.seen.added[nounOf(kind)] ?? 0) + n)
@@ -327,12 +329,14 @@ export function applyRequest(req, { fit = true, plainLines = false } = {}) {
       const dims = shapeSize(a, size)
       for (const n of dims.notes) done.problems.push(`${a.kind}${a.id ? ` ${a.id}` : ''}: ${n}`)
       const c = colourOf(a, { fillable: true })
-      skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, width: dims.width, height: dims.height, ...(c.color ? { strokeColor: c.color } : {}), ...(c.fill ? { backgroundColor: c.fill, fillStyle: 'solid' } : {}), ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT, ...(c.color ? { strokeColor: c.color } : {}) } } : {}) })
+      skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, width: dims.width, height: dims.height, ...(c.color ? { strokeColor: c.color } : {}), ...(c.fill ? { backgroundColor: c.fill, fillStyle: 'solid' } : {}), ...(a.text ? { label: { text: String(a.text), fontFamily: font, ...(c.color ? { strokeColor: c.color } : ink ? { strokeColor: ink } : {}) } } : {}) })
       inks.push(c.color)
     }
   }
   if (skeleton.length) {
     const made = markInks(convertToExcalidrawElements(skeleton, { regenerateIds: false }), inks, EXPLICIT)
+    // A label made in a face of its own (a question's or an answer's) keeps it.
+    if (font !== NORMAL_FONT) for (const e of made) if (e.type === 'text' && e.containerId) keepFace.add(e.id)
     els = els.concat(made)
     done.added += skeleton.length
     for (const k of skeleton.map((x) => x.type)) sawAdded(k)
@@ -422,7 +426,7 @@ export function applyRequest(req, { fit = true, plainLines = false } = {}) {
     done.seen.removedItems[noun] = (done.seen.removedItems[noun] ?? 0) + 1
   }
 
-  replaceScene(restoreElements(straighten(els), null, { refreshDimensions: true }))
+  replaceScene(restoreElements(straighten(els, keepFace), null, { refreshDimensions: true }))
   if (api && done.added && fit) api.scrollToContent(undefined, { fitToContent: true, animate: true })
   return done
 }
@@ -666,7 +670,7 @@ async function askQuestion(text, anchor, p, target, follow) {
   const qid = uid('q')
   const bid = `b-${qid}`
   const tip = follow ? { target: target.id, edge: true } : target ? { target: target.id, fx: (p.x - target.x) / (target.width || 1), fy: (p.y - target.y) / (target.height || 1) } : { x: p.x, y: p.y }
-  applyRequest({ add: [{ id: bid, kind: 'rectangle', text, x: anchor.x, y: anchor.y, width: 240, height: 70 }] }, { fit: false })
+  applyRequest({ add: [{ id: bid, kind: 'rectangle', text, x: anchor.x, y: anchor.y, width: 240, height: 70 }] }, { fit: false, font: QUESTION_FONT, ink: QC.ink })
   const made = new Map(live().map((e) => [e.id, e]))
   const textId = (made.get(bid)?.boundElements ?? []).find((b) => b.type === 'text')?.id
   const arms = convertToExcalidrawElements(
@@ -679,13 +683,13 @@ async function askQuestion(text, anchor, p, target, follow) {
   // The tip's handle: the one piece of the arm the person moves.
   const [handle] = convertToExcalidrawElements([{ type: 'ellipse', id: `${bid}-tip`, x: p.x - HANDLE / 2, y: p.y - HANDLE / 2, width: HANDLE, height: HANDLE, strokeColor: QC.line, backgroundColor: QC.line, fillStyle: 'solid', ...PLAIN }], { regenerateIds: false })
   arms.push({ ...handle, ...tagged({ role: 'tip', of: bid, exchange }) })
-  // The arm's pieces go just under the balloon, so that its text is drawn over them.
-  elements = orderPieces(elements.concat(arms))
-  patch(new Set([bid, textId]), (e) =>
+  const look = (e) =>
     e.id === bid
       ? { strokeColor: QC.line, backgroundColor: QC.fill, fillStyle: 'solid', strokeWidth: 2, roundness: { type: 3 }, ...tagged({ role: 'question', qid, exchange, tip }) }
-      : { strokeColor: QC.ink, ...tagged({ role: 'question-text', exchange }) },
-  )
+      : { strokeColor: QC.ink, ...tagged({ role: 'question-text', exchange }) }
+  // The balloon is tagged first, since only a tagged balloon has its arm's
+  // pieces put just under it, so that its text is drawn over them.
+  replaceScene(orderPieces(elements.map((e) => (e.id === bid || e.id === textId ? bump(e, look(e)) : e)).concat(arms)))
   updateArms()
   const about = follow ? `your answer to ${g.qid}` : target ? describeShape(target) : `a spot on the board at (${Math.round(p.x)}, ${Math.round(p.y)})`
   await pictureOf(areaOf(tip, target), qid)
@@ -762,9 +766,17 @@ function placeAnswers(state) {
     // its real size fits (see below).
     const others = live().filter((e) => !e.containerId && e.id !== b.id).flatMap((e) => boxesOf(e))
     const before = new Set(elements.map((e) => e.id))
-    const make = (spot, size) => applyRequest({ add: [{ id: nid, kind: 'rectangle', text, x: spot.x, y: spot.y, width: size.width, height: size.height }, { kind: 'line', from: b.id, to: nid }] }, { fit: false, plainLines: true })
+    const make = (spot, size) => applyRequest({ add: [{ id: nid, kind: 'rectangle', text, x: spot.x, y: spot.y, width: size.width, height: size.height }] }, { fit: false, font: ANSWER_FONT, ink: AC.ink })
+    // It is placed by the box round its outline, and kept clear of the
+    // balloon as drawn.
+    const O = NOTE_OUTSET
+    const outer = (s) => ({ width: s.width + O.left + O.right, height: s.height + O.top + O.bottom })
+    const placeFor = (s) => {
+      const p = placeNote({ balloon: balloonBox(b), size: outer(s), others })
+      return { x: p.x + O.left, y: p.y + O.top }
+    }
     const size = estimateNote(text)
-    let spot = placeNote({ balloon: b, size, others })
+    let spot = placeFor(size)
     make(spot, size)
     let made = live().find((e) => e.id === nid)
     if (!made) {
@@ -776,27 +788,25 @@ function placeAnswers(state) {
       continue
     }
     // The note grows to its text: its real size may now cover something, and
-    // then the note itself (with its text, and its own id and tags) is moved,
-    // and its link redrawn; it is never taken off and made again.
+    // then the note itself (with its text, and its own id and tags) is moved;
+    // it is never taken off and made again.
     if (made.height > size.height + 1 || made.width > size.width + 1) {
       const real = { width: made.width, height: made.height }
-      if (overlapsAny({ x: made.x, y: made.y, ...real }, others, 8)) {
-        spot = placeNote({ balloon: b, size: real, others })
-        replaceScene(moveAnswer(elements, nid, spot, b))
+      if (overlapsAny({ x: made.x - O.left, y: made.y - O.top, ...outer(real) }, others, 8)) {
+        spot = placeFor(real)
+        replaceScene(moveAnswer(elements, nid, spot))
       }
     }
-    const link = live().find((e) => e.type === 'line' && e.startBinding?.elementId === b.id && e.endBinding?.elementId === nid)
     const note = live().find((e) => e.id === nid)
     const textId = (note?.boundElements ?? []).find((x) => x.type === 'text')?.id
-    patch(new Set([nid, link?.id, textId].filter(Boolean)), (e) =>
+    patch(new Set([nid, textId].filter(Boolean)), (e) =>
       e.id === nid
         ? { strokeColor: AC.line, backgroundColor: AC.fill, fillStyle: 'solid', strokeWidth: 2, ...tagged({ role: 'answer', qid: q.id, exchange: q.exchange }) }
-        : e.id === textId
-          ? { strokeColor: AC.ink, ...tagged({ role: 'answer-text', exchange: q.exchange }) }
-          : { strokeColor: AC.line, strokeWidth: 2, ...tagged({ role: 'link', exchange: q.exchange, qid: q.id }) },
+        : { strokeColor: AC.ink, ...tagged({ role: 'answer-text', exchange: q.exchange }) },
     )
-    // The link goes just under the balloon, with its arm, so that no text lies under it.
-    replaceScene(orderPieces(elements))
+    // The note's outline and its pointer to the question, laid just under the
+    // note, so that its text lies over them.
+    replaceScene(withExchangeLook(withOutlines(elements, convertToExcalidrawElements)))
     // The question and its answer are brought wholly into view, by the least
     // movement of the view (zooming out only when both cannot fit).
     const shown = live().find((e) => e.id === nid)
@@ -937,7 +947,7 @@ function promptRename() {
 }
 
 export async function mountBoard(container) {
-  const info = await kg.open()
+  const [info] = await Promise.all([kg.open(), loadFaces()])
   if (!info || info.error) {
     container.replaceChildren(el('p', 'board-error', info?.error ? `This board could not be opened: ${info.error}` : 'No board is open.'))
     return
@@ -1030,7 +1040,7 @@ export async function mountBoard(container) {
   if (elements.some(offStyle)) elements = restoreElements(straighten(elements), null, { refreshDimensions: true })
   // The questions and answers take the see-through look as the board is read, so
   // that opening a board does not write it (nor mark it changed).
-  elements = withExchangeLook(elements)
+  elements = asRead(elements, convertToExcalidrawElements, restoreElements)
   // The scene as read is the scene saved, so that opening writes nothing.
   savedSig = sceneSignature(elements, initialFiles)
   rebase = true

@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Questions on the board: the geometry of a speech balloon whose arm is
-// part of its outline, drawn as the balloon (a rounded rectangle) and two
-// locked line elements over its edge: a filled wedge that covers the
-// rectangle's border where the arm leaves it, and the arm's two sides.
+// Questions and answers on the board. A question is a speech balloon whose
+// arm is part of its outline; an answer is a note with a pointer to its
+// question. Each is a nearly invisible rectangle that holds its text, and two
+// locked line elements that draw it: `-wedge`, the filled outline, and
+// `-sides`, the stroked outline, both following one closed path.
 
-import { tag, bump, QC, AC, SEE_THROUGH, LINK_WIDTH } from './look.js'
+import { tag, tagged, bump, QC, AC, SEE_THROUGH, PLAIN, QUESTION_FONT, ANSWER_FONT } from './look.js'
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const HALF = 12 // half the width of the arm where it leaves the balloon
@@ -38,6 +39,11 @@ export function armGeometry(r, tip, radius = 16) {
   return { side, sides: [a, tip, b], wedge: [at(c - HALF, inward), tip, at(c + HALF, inward), at(c - HALF, inward)] }
 }
 
+// The box a question's balloon is drawn round: its rectangle with a margin,
+// 16 px each side and 14 above and below, so that the rounded corners stand
+// clear of the text's lines (which run to within 5 px of the rectangle).
+export const balloonBox = (r) => ({ x: r.x - 16, y: r.y - 14, width: r.width + 32, height: r.height + 28 })
+
 // The outline of a balloon with its arm, as one closed path (the first point
 // repeated at the end): the rectangle's rounded border, going clockwise, with
 // the arm's base, tip and base put in where the arm leaves it. Drawn as one
@@ -45,7 +51,7 @@ export function armGeometry(r, tip, radius = 16) {
 // balloon has no seam where the arm meets it. Without an arm, the rectangle.
 const ARC = 6 // segments in a rounded corner
 export function balloonPath(r, tip) {
-  const rad = Math.min(32, 0.25 * Math.min(r.width, r.height))
+  const rad = Math.min(48, 0.4 * Math.min(r.width, r.height))
   const geo = tip && Number.isFinite(tip.x) && Number.isFinite(tip.y) ? armGeometry(r, tip, rad) : null
   const L = r.x
   const R = r.x + r.width
@@ -76,6 +82,87 @@ export function balloonPath(r, tip) {
     ...arc(L + rad, T + rad, 180),
   ]
   return [...pts, pts[0]]
+}
+
+// The outline of an answer's note with its pointer, as one closed path: a
+// four-sided shape a little out of square round the rectangle `r` (its top
+// rising to the right, its sides leaning in towards the foot), clear of the
+// rectangle by 8 px or more along each side (the text has 5 px more inside
+// it), with rounded corners, and a pointer from the side facing `tip` to `tip`, POINTER_BASE wide
+// where it leaves the note and POINTER_TIP wide at its end. Without a tip (or
+// with the tip inside the note), the shape alone.
+export const POINTER_BASE = 45
+export const POINTER_TIP = 20
+// How far the note's outline (the pointer apart) stands out from its rectangle
+// at most, on each side: the corners below, the top right one raised by the
+// lift, at most 12. An answer is placed by this box, so that its outline is
+// kept clear of what is round it.
+export const NOTE_OUTSET = { left: 14, top: 22, right: 16, bottom: 12 }
+const NOTE_CORNER = 8
+export function notePath(r, tip) {
+  const L = r.x
+  const R = r.x + r.width
+  const T = r.y
+  const B = r.y + r.height
+  const lift = Math.min(12, 0.1 * r.height)
+  // The corners, clockwise from the top left.
+  const C = [
+    { x: L - 14, y: T - 10 },
+    { x: R + 16, y: T - 10 - lift },
+    { x: R + 10, y: B + 12 },
+    { x: L - 8, y: B + 12 },
+  ]
+  const side = tip && Number.isFinite(tip.x) && Number.isFinite(tip.y) ? armSide(r, tip) : null
+  const which = { top: 0, right: 1, bottom: 2, left: 3 }[side]
+  const len = (a, b) => Math.hypot(b.x - a.x, b.y - a.y)
+  const toward = (a, b, d) => {
+    const n = len(a, b) || 1
+    return { x: a.x + ((b.x - a.x) * d) / n, y: a.y + ((b.y - a.y) * d) / n }
+  }
+  const pts = []
+  for (let i = 0; i < 4; i++) {
+    const p = C[i]
+    const prev = C[(i + 3) % 4]
+    const next = C[(i + 1) % 4]
+    const rad = Math.min(NOTE_CORNER, len(p, prev) / 3, len(p, next) / 3)
+    // The rounded corner, as a curve from the edge before it to the edge after.
+    const a = toward(p, prev, rad)
+    const b = toward(p, next, rad)
+    for (let k = 0; k <= ARC; k++) {
+      const t = k / ARC
+      const u = 1 - t
+      pts.push({ x: u * u * a.x + 2 * u * t * p.x + t * t * b.x, y: u * u * a.y + 2 * u * t * p.y + t * t * b.y })
+    }
+    if (i !== which) continue
+    // The pointer, on the edge from this corner to the next: its base centred
+    // where the tip is nearest along the edge, kept clear of the corners.
+    const n = len(p, next) || 1
+    const dir = { x: (next.x - p.x) / n, y: (next.y - p.y) / n }
+    const half = POINTER_BASE / 2
+    const lo = rad + half + 4
+    const hi = n - Math.min(NOTE_CORNER, n / 3) - half - 4
+    const along = (tip.x - p.x) * dir.x + (tip.y - p.y) * dir.y
+    const c = lo <= hi ? clamp(along, lo, hi) : n / 2
+    const at = (d) => ({ x: p.x + dir.x * d, y: p.y + dir.y * d })
+    const end = POINTER_TIP / 2
+    pts.push(at(c - half), { x: tip.x - dir.x * end, y: tip.y - dir.y * end }, { x: tip.x + dir.x * end, y: tip.y + dir.y * end }, at(c + half))
+  }
+  return [...pts, pts[0]]
+}
+
+// The point of a question's balloon `b` an answer's pointer reaches: where
+// the line from the balloon's centre to the note's crosses the balloon's box,
+// taken POINTER_UNDER further in, so that the pointer runs under the balloon's
+// edge, round corners included, and the two are seen to meet.
+export const POINTER_UNDER = 18
+export function pointerTip(b, note) {
+  if (!b || !note) return null
+  const q = centre(b)
+  const e = edgePoint(b, centre(note))
+  const d = Math.hypot(e.x - q.x, e.y - q.y)
+  if (!d) return q
+  const under = Math.min(POINTER_UNDER, d / 2)
+  return { x: e.x + ((q.x - e.x) * under) / d, y: e.y + ((q.y - e.y) * under) / d }
 }
 
 // A line element's position and points for scene coordinates.
@@ -175,71 +262,88 @@ export function edgePoint(e, to) {
 export const centre = (e) => ({ x: e.x + e.width / 2, y: e.y + e.height / 2 })
 
 // The answer's note `nid` and its text moved to `spot` (its own id and tags
-// kept, so that its exchange stays whole), and the link between it and the
-// question's balloon `b` redrawn between their edges.
-export function moveAnswer(els, nid, spot, b) {
+// kept, so that its exchange stays whole); its outline follows when the
+// exchange's look is next applied.
+export function moveAnswer(els, nid, spot) {
   const note = els.find((e) => e.id === nid && !e.isDeleted)
   if (!note) return els
   const dx = spot.x - note.x
   const dy = spot.y - note.y
-  const moved = { ...note, x: spot.x, y: spot.y }
   const ids = new Set([nid, ...(note.boundElements ?? []).filter((x) => x.type === 'text').map((x) => x.id)])
-  const line = asLine([edgePoint(b, centre(moved)), edgePoint(moved, centre(b))])
-  return els.map((e) => {
-    if (e.isDeleted) return e
-    if (ids.has(e.id)) return bump(e, { x: e.x + dx, y: e.y + dy })
-    if (e.type === 'line' && e.startBinding?.elementId === b.id && e.endBinding?.elementId === nid) return bump(e, line)
-    return e
-  })
+  return els.map((e) => (!e.isDeleted && ids.has(e.id) ? bump(e, { x: e.x + dx, y: e.y + dy }) : e))
 }
 
-// The pieces of each question laid in the order they are drawn: its arm's
-// fill, its arm's outline and its links come just before the balloon, so that
-// the balloon's text (which is drawn straight after its rectangle) lies over
-// them, and not under them. The elements are the same, the array a new one only
-// when something moved.
+// The pieces of each question and answer laid in the order they are drawn:
+// a piece's outline's fill and its outline come just before its rectangle, so
+// that its text (which is drawn straight after the rectangle) lies over them.
+// An answered question's exchange is one run, at the answer's place: the
+// answer's outline, rectangle and text, then the question's, with the handle
+// of its arm's tip last (over the balloon, where it is grabbed), so that the
+// answer's pointer runs under the question's balloon and nothing drawn between
+// the two lies over one part of the note and under another. The elements are
+// the same, the array a new one only when something moved.
 export function orderPieces(els) {
   let out = els
-  for (const b of els) {
-    const g = tag(b)
-    if (b.isDeleted || g?.role !== 'question') continue
-    const want = [out.find((e) => e.id === `${b.id}-wedge`), out.find((e) => e.id === `${b.id}-sides`), ...out.filter((e) => !e.isDeleted && tag(e)?.role === 'link' && tag(e)?.qid === g.qid)].filter(Boolean)
-    const at = out.indexOf(b)
-    if (want.length && want.every((w, i) => out[at - want.length + i] === w)) continue
-    const rest = out.filter((e) => !want.includes(e))
-    const j = rest.indexOf(b)
-    out = [...rest.slice(0, j), ...want, ...rest.slice(j)]
+  // `run` put in one piece where `at` is, unless it is so already.
+  const put = (run, at) => {
+    const i = out.indexOf(run[0])
+    if (run.every((w, k) => out[i + k] === w)) return
+    const j = out.slice(0, out.indexOf(at)).filter((e) => !run.includes(e)).length
+    const rest = out.filter((e) => !run.includes(e))
+    out = [...rest.slice(0, j), ...run, ...rest.slice(j)]
+  }
+  const own = (x) => [out.find((e) => e.id === `${x.id}-wedge`), out.find((e) => e.id === `${x.id}-sides`)].filter(Boolean)
+  const texts = (x) => out.filter((e) => e.type === 'text' && e.containerId === x.id)
+  const handle = (x) => out.filter((e) => e.id === `${x.id}-tip`)
+  const liveRole = (role, qid) => out.find((e) => !e.isDeleted && tag(e)?.role === role && tag(e).qid === qid)
+  for (const x of els) {
+    const g = tag(x)
+    if (x.isDeleted || (g?.role !== 'question' && g?.role !== 'answer')) continue
+    const a = g.role === 'answer' ? x : liveRole('answer', g.qid)
+    const b = g.role === 'question' ? x : liveRole('question', g.qid)
+    if (a && b) put([...own(a), a, ...texts(a), ...own(b), b, ...texts(b), ...handle(b)], a)
+    else if (own(x).length) put([...own(x), x], x)
   }
   return out
 }
 
 // What the pieces of the questions and answers are to look like, among the
 // live elements `els`: a Map of id to the properties that differ from what
-// each has now. The question's rectangle holds the text and is nearly
+// each has now. A question's or answer's rectangle holds the text and is nearly
 // invisible (its fill has an alpha of 1/255, so that it can still be picked up
-// from inside); the balloon is drawn by its `-wedge` element (the fill) and
-// its `-sides` element (the outline), both following the one path of
-// `balloonPath`, with the arm's tip where the question's `tip` says. Everything
-// but the text is SEE_THROUGH opaque; the link is LINK_WIDTH thick.
+// from inside); it is drawn by its `-wedge` element (the fill) and its `-sides`
+// element (the outline), both following one path: the balloon of
+// `balloonPath`, with the arm's tip where the question's `tip` says, or the
+// note of `notePath`, its pointer reaching the question's balloon. Everything
+// but the text is SEE_THROUGH opaque. The link that once joined an answer to
+// its question is taken off: the answer's pointer stands in its place. A text's
+// face is not set here: a new face needs the text laid out again, which the
+// board does as it is read.
 export function exchangeChanges(els) {
   const byId = new Map(els.map((e) => [e.id, e]))
   const want = new Map()
   const set = (e, props) => {
     if (e) want.set(e.id, { ...want.get(e.id), ...props })
   }
+  const outline = (e, path, c) => {
+    const line = asLine(path)
+    set(byId.get(`${e.id}-wedge`), { ...line, strokeColor: 'transparent', backgroundColor: c.fill, fillStyle: 'solid', strokeWidth: 2, opacity: SEE_THROUGH })
+    set(byId.get(`${e.id}-sides`), { ...line, strokeColor: c.line, backgroundColor: 'transparent', strokeWidth: 2, opacity: SEE_THROUGH })
+  }
   for (const e of els) {
     const g = tag(e)
     if (g?.role === 'question') {
       set(e, { strokeColor: 'transparent', backgroundColor: `${QC.fill}01`, fillStyle: 'solid', opacity: 100 })
-      set(byId.get(`${e.id}-tip`), { opacity: SEE_THROUGH })
-      if (g.tip) {
-        const line = asLine(balloonPath(e, tipPoint(e, byId)))
-        set(byId.get(`${e.id}-wedge`), { ...line, strokeColor: 'transparent', backgroundColor: QC.fill, fillStyle: 'solid', strokeWidth: 2, opacity: SEE_THROUGH })
-        set(byId.get(`${e.id}-sides`), { ...line, strokeColor: QC.line, backgroundColor: 'transparent', strokeWidth: 2, opacity: SEE_THROUGH })
-      }
-    } else if (g?.role === 'question-text' || g?.role === 'answer-text') set(e, { opacity: 100 })
-    else if (g?.role === 'answer') set(e, { strokeColor: AC.line, backgroundColor: AC.fill, opacity: SEE_THROUGH })
-    else if (g?.role === 'link') set(e, { strokeWidth: LINK_WIDTH, opacity: SEE_THROUGH })
+      set(byId.get(`${e.id}-tip`), { strokeColor: QC.line, backgroundColor: QC.line, opacity: SEE_THROUGH })
+      if (g.tip) outline(e, balloonPath(balloonBox(e), tipPoint(e, byId)), QC)
+    } else if (g?.role === 'answer') {
+      set(e, { strokeColor: 'transparent', backgroundColor: `${AC.fill}01`, fillStyle: 'solid', opacity: 100 })
+      // The pointer reaches under the balloon as drawn, round its rectangle.
+      const qb = byId.get(`b-${g.qid}`)
+      outline(e, notePath(e, pointerTip(qb ? balloonBox(qb) : null, e)), AC)
+    } else if (g?.role === 'question-text') set(e, { strokeColor: QC.ink, opacity: 100 })
+    else if (g?.role === 'answer-text') set(e, { strokeColor: AC.ink, opacity: 100 })
+    else if (g?.role === 'link') set(e, { isDeleted: true })
   }
   const same = (k, a, b) => (k === 'points' ? JSON.stringify(a.map((q) => q.map(Math.round))) === JSON.stringify(b.map((q) => q.map(Math.round))) : typeof a === 'number' && typeof b === 'number' && ['x', 'y', 'width', 'height'].includes(k) ? Math.abs(a - b) < 0.5 : a === b)
   const out = new Map()
@@ -258,6 +362,73 @@ export const withExchangeLook = (els) => {
   const changes = exchangeChanges(els.filter((e) => !e.isDeleted))
   return orderPieces(changes.size ? els.map((e) => (changes.has(e.id) ? bump(e, changes.get(e.id)) : e)) : els)
 }
+
+// The two locked line elements that draw a question's or answer's outline
+// (`-wedge`, its fill, and `-sides`, its outline), for each answer that has
+// none: one placed before answers had a pointer had a link instead. Their
+// path is set by the exchange's look.
+export function withOutlines(els, convert) {
+  const ids = new Set(els.filter((e) => !e.isDeleted).map((e) => e.id))
+  const add = []
+  for (const e of els) {
+    const g = tag(e)
+    if (e.isDeleted || g?.role !== 'answer' || (ids.has(`${e.id}-wedge`) && ids.has(`${e.id}-sides`))) continue
+    const made = convert(
+      [
+        { type: 'line', id: `${e.id}-wedge`, x: e.x, y: e.y, points: [[0, 0], [1, 1], [0, 0]], strokeColor: 'transparent', backgroundColor: AC.fill, fillStyle: 'solid', ...PLAIN },
+        { type: 'line', id: `${e.id}-sides`, x: e.x, y: e.y, points: [[0, 0], [1, 1]], strokeColor: AC.line, strokeWidth: 2, ...PLAIN },
+      ].filter((x) => !ids.has(x.id)),
+      { regenerateIds: false },
+    )
+    add.push(...made.map((x) => ({ ...x, locked: true, ...tagged({ role: 'arm', of: e.id, exchange: g.exchange }) })))
+  }
+  return add.length ? els.concat(add) : els
+}
+
+// A question's text in Nunito and an answer's in Cascadia: every such text is
+// measured again in its face, within its note's width, as the board is read,
+// and taken as measured wherever it differs (a text made before the faces
+// were set, or measured whilst its face was not loaded, in a stand-in face
+// whose width the stored one records), the note made taller if the text needs
+// it.
+// Excalidraw neither does this when a drawing is read nor when a face loads.
+export function withExchangeFaces(els, convert) {
+  const want = { 'question-text': QUESTION_FONT, 'answer-text': ANSWER_FONT }
+  const byId = new Map(els.map((e) => [e.id, e]))
+  const changed = new Map()
+  for (const t of els) {
+    const face = want[tag(t)?.role]
+    const box = t.containerId ? byId.get(t.containerId) : null
+    if (t.isDeleted || t.type !== 'text' || !face || !box) continue
+    const made = convert([{ type: 'rectangle', x: box.x, y: box.y, width: box.width, height: box.height, label: { text: t.originalText ?? t.text, fontFamily: face, fontSize: t.fontSize, strokeColor: t.strokeColor } }])
+    const r = made.find((e) => e.type === 'rectangle')
+    const n = made.find((e) => e.type === 'text')
+    if (!r || !n) continue
+    // As measured already: left as it is.
+    if (t.fontFamily === face && t.text === n.text && Math.abs(t.width - n.width) < 0.5 && Math.abs(t.height - n.height) < 0.5 && r.height <= box.height) continue
+    const height = Math.max(box.height, r.height)
+    changed.set(box.id, { height })
+    changed.set(t.id, { fontFamily: face, text: n.text, width: n.width, height: n.height, lineHeight: n.lineHeight, x: n.x, y: box.y + (height - n.height) / 2 })
+  }
+  return changed.size ? els.map((e) => (changed.has(e.id) ? bump(e, changed.get(e.id)) : e)) : els
+}
+
+// The questions and answers of a drawing as it is read, in their look: their
+// faces, their outlines (made where an answer has none), and the link that
+// once joined an answer to its question taken off. `convert` is Excalidraw's
+// convertToExcalidrawElements, passed in so that this module loads without the
+// editor.
+export const inExchangeLook = (els, convert) => withExchangeLook(withOutlines(withExchangeFaces(els, convert), convert))
+
+// A drawing as the board reads it: in the exchanges' look, and then through
+// Excalidraw's `restoreElements` (passed in as `restore`), which gives the
+// elements that were added or moved (an answer's outline, a run put in order)
+// the drawing-order indices their places call for. The editor makes the same
+// repair as it takes the scene in, raising the version of each element it
+// repairs; made here first, it leaves the editor nothing to repair, so the
+// scene's version as read is the version the editor shows, and opening a board
+// neither marks it changed nor writes it.
+export const asRead = (els, convert, restore) => restore(inExchangeLook(els, convert), null)
 
 // A piece of a question's exchange (balloon, arm, tip, answer, link, their
 // texts) is changed through board_answer and removeExchange, never by id.

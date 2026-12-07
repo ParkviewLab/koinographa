@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, it, expect } from 'vitest'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { FACES } from '../src/renderer/src/faces.js'
 import { offStyle, straighten, bump, tag, tagged, INK, NORMAL_FONT } from '../src/renderer/src/look.js'
 import { armSide, armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds, shapeName } from '../src/renderer/src/questions.js'
 
@@ -105,13 +108,13 @@ describe('naming a shape for the person', () => {
   })
 })
 
-import { balloonPath, exchangeChanges, withExchangeLook } from '../src/renderer/src/questions.js'
-import { SEE_THROUGH, LINK_WIDTH, QC, AC } from '../src/renderer/src/look.js'
+import { balloonPath, balloonBox, notePath, NOTE_OUTSET, pointerTip, POINTER_BASE, POINTER_TIP, POINTER_UNDER, exchangeChanges, withExchangeLook } from '../src/renderer/src/questions.js'
+import { SEE_THROUGH, QC, AC, QUESTION_FONT, ANSWER_FONT } from '../src/renderer/src/look.js'
 
 describe('the see-through look of questions and answers', () => {
   const rect = (id, role, extra = {}) => ({ id, type: 'rectangle', x: 0, y: 0, width: 240, height: 70, strokeColor: '#1d9e75', backgroundColor: '#e1f5ee', opacity: 100, strokeWidth: 2, version: 1, customData: { koinographa: { role, qid: 'q1', exchange: 'x1', tip: { x: 400, y: 35 }, ...extra } } })
   const piece = (id, role, extra = {}) => ({ id, type: 'line', x: 0, y: 0, width: 1, height: 1, points: [[0, 0], [1, 1]], strokeColor: '#000', backgroundColor: 'transparent', opacity: 100, strokeWidth: 2, version: 1, customData: { koinographa: { role, exchange: 'x1', ...extra } } })
-  const exchange = () => [rect('b-q1', 'question'), piece('b-q1-wedge', 'arm', { of: 'b-q1' }), piece('b-q1-sides', 'arm', { of: 'b-q1' }), { ...piece('b-q1-tip', 'tip'), type: 'ellipse' }, rect('a-q1', 'answer'), piece('l1', 'link', { qid: 'q1' })]
+  const exchange = () => [rect('b-q1', 'question'), piece('b-q1-wedge', 'arm', { of: 'b-q1' }), piece('b-q1-sides', 'arm', { of: 'b-q1' }), { ...piece('b-q1-tip', 'tip'), type: 'ellipse' }, { ...rect('a-q1', 'answer'), y: 200 }, piece('a-q1-wedge', 'arm', { of: 'a-q1' }), piece('a-q1-sides', 'arm', { of: 'a-q1' }), piece('l1', 'link', { qid: 'q1' })]
 
   it('draws a balloon and its arm as one closed path, the arm reaching the tip', () => {
     const path = balloonPath({ x: 0, y: 0, width: 240, height: 70 }, { x: 400, y: 35 })
@@ -125,7 +128,7 @@ describe('the see-through look of questions and answers', () => {
     const plain = balloonPath({ x: 0, y: 0, width: 240, height: 70 }, { x: 100, y: 30 })
     expect(Math.max(...plain.map((p) => p.x))).toBe(240)
   })
-  it('asks for opacity, thickness and the one-path balloon, and for nothing already so', () => {
+  it('asks for opacity, the one-path balloon and the pointed note, takes the link off, and asks nothing already so', () => {
     const els = exchange()
     const ch = exchangeChanges(els)
     expect(ch.get('b-q1')).toMatchObject({ strokeColor: 'transparent', backgroundColor: `${QC.fill}01` })
@@ -133,20 +136,126 @@ describe('the see-through look of questions and answers', () => {
     expect(ch.get('b-q1-wedge')).toMatchObject({ strokeColor: 'transparent', backgroundColor: QC.fill, opacity: SEE_THROUGH })
     expect(ch.get('b-q1-sides')).toMatchObject({ strokeColor: QC.line, opacity: SEE_THROUGH })
     expect(ch.get('b-q1-wedge').points.length).toBeGreaterThan(10)
-    expect(ch.get('b-q1-tip')).toEqual({ opacity: SEE_THROUGH })
-    expect(ch.get('a-q1')).toEqual({ strokeColor: AC.line, backgroundColor: AC.fill, opacity: SEE_THROUGH })
-    expect(ch.get('l1')).toEqual({ strokeWidth: LINK_WIDTH, opacity: SEE_THROUGH })
+    expect(ch.get('b-q1-tip')).toEqual({ strokeColor: QC.line, backgroundColor: QC.line, opacity: SEE_THROUGH })
+    // the answer: a nearly invisible rectangle, drawn by its own wedge and sides
+    expect(ch.get('a-q1')).toMatchObject({ strokeColor: 'transparent', backgroundColor: `${AC.fill}01` })
+    expect(ch.get('a-q1-wedge')).toMatchObject({ strokeColor: 'transparent', backgroundColor: AC.fill, opacity: SEE_THROUGH })
+    expect(ch.get('a-q1-sides')).toMatchObject({ strokeColor: AC.line, opacity: SEE_THROUGH })
+    expect(ch.get('l1')).toEqual({ isDeleted: true })
     expect(SEE_THROUGH).toBe(85)
-    expect(LINK_WIDTH).toBe(4)
     // done once, nothing is asked again
     const done = withExchangeLook(els)
-    expect(done.find((e) => e.id === 'l1')).toMatchObject({ opacity: 85, strokeWidth: 4, version: 2 })
-    expect(exchangeChanges(done).size).toBe(0)
+    expect(done.find((e) => e.id === 'l1')).toMatchObject({ isDeleted: true, version: 2 })
+    expect(exchangeChanges(done.filter((e) => !e.isDeleted)).size).toBe(0)
     expect(withExchangeLook(done)).toBe(done)
   })
-  it('leaves the text at full strength', () => {
-    const t = { id: 't', type: 'text', opacity: 100, version: 1, customData: { koinographa: { role: 'answer-text', exchange: 'x1' } } }
+  it('gives the person tan and the agent grey-green, as the owner chose', () => {
+    expect(QC).toEqual({ fill: '#faeeda', ink: '#633806', line: '#ba7517' })
+    expect(AC).toEqual({ fill: '#bcc2c0', ink: '#28302e', line: '#576460' })
+  })
+  it("leaves the text at full strength, in its side's ink", () => {
+    const t = { id: 't', type: 'text', opacity: 100, strokeColor: AC.ink, version: 1, customData: { koinographa: { role: 'answer-text', exchange: 'x1' } } }
     expect(exchangeChanges([t]).size).toBe(0)
     expect(exchangeChanges([{ ...t, opacity: 85 }]).get('t')).toEqual({ opacity: 100 })
+    expect(exchangeChanges([{ ...t, strokeColor: '#633806' }]).get('t')).toEqual({ strokeColor: AC.ink })
   })
 })
+
+describe("a question's balloon round its text", () => {
+  it('keeps its rounded corners clear of the corners of the text, 5 px inside the rectangle', () => {
+    for (const r of [{ x: 0, y: 0, width: 240, height: 70 }, { x: 0, y: 0, width: 240, height: 100 }, { x: 0, y: 0, width: 300, height: 160 }]) {
+      const pts = balloonPath(balloonBox(r), null)
+      for (const c of [{ x: 5, y: 5 }, { x: r.width - 5, y: 5 }, { x: r.width - 5, y: r.height - 5 }, { x: 5, y: r.height - 5 }]) {
+        expect(Math.min(...pts.map((p) => Math.hypot(p.x - c.x, p.y - c.y)))).toBeGreaterThanOrEqual(8)
+      }
+    }
+  })
+})
+
+describe("the answer's note and its pointer", () => {
+  const r = { x: 0, y: 200, width: 300, height: 100 }
+  it('is one closed path, out of square round the note, with a pointer to the tip', () => {
+    const tip = { x: 120, y: 70 }
+    const path = notePath(r, tip)
+    expect(path[0]).toEqual(path[path.length - 1])
+    // the pointer's end is POINTER_TIP wide, centred on the tip
+    const ends = path.filter((p) => Math.hypot(p.x - 120, p.y - 70) < POINTER_TIP)
+    expect(ends).toHaveLength(2)
+    expect(Math.hypot(ends[0].x - ends[1].x, ends[0].y - ends[1].y)).toBeCloseTo(POINTER_TIP)
+    expect((ends[0].x + ends[1].x) / 2).toBeCloseTo(120)
+    expect((ends[0].y + ends[1].y) / 2).toBeCloseTo(70)
+    // its top rises to the right: the top right corner is above the top left
+    const plain = notePath(r, null)
+    const topAt = (pts) => Math.min(...pts.map((p) => p.y))
+    expect(topAt(plain.filter((p) => p.x > r.x + r.width))).toBeLessThan(topAt(plain.filter((p) => p.x < r.x)) - 5)
+    expect(POINTER_BASE).toBe(45)
+  })
+  it('stands out from its rectangle by no more than NOTE_OUTSET, by which it is placed', () => {
+    for (const box of [r, { x: 0, y: 0, width: 300, height: 70 }, { x: 0, y: 0, width: 300, height: 400 }]) {
+      for (const p of notePath(box, null)) {
+        expect(p.x).toBeGreaterThanOrEqual(box.x - NOTE_OUTSET.left)
+        expect(p.x).toBeLessThanOrEqual(box.x + box.width + NOTE_OUTSET.right)
+        expect(p.y).toBeGreaterThanOrEqual(box.y - NOTE_OUTSET.top)
+        expect(p.y).toBeLessThanOrEqual(box.y + box.height + NOTE_OUTSET.bottom)
+      }
+    }
+  })
+  it('has no pointer without a tip, or with the tip inside the note', () => {
+    expect(Math.min(...notePath(r, null).map((p) => p.y))).toBeGreaterThan(170)
+    expect(Math.min(...notePath(r, { x: 100, y: 250 }).map((p) => p.y))).toBeGreaterThan(170)
+  })
+  it("reaches under the question's balloon as drawn, on the line between their centres, corners included", () => {
+    // the balloon is drawn round balloonBox, from (-16, -14) to (256, 84), its centre (120, 35)
+    const b = balloonBox({ x: 0, y: 0, width: 240, height: 70 })
+    const tip = pointerTip(b, r)
+    // the drawn edge is crossed at y = 84; the tip is POINTER_UNDER further in, at most half way to the centre
+    const edge = { x: 120 + (30 * 49) / 215, y: 84 }
+    expect(tip.y).toBeLessThan(84)
+    expect(Math.hypot(tip.x - edge.x, tip.y - edge.y)).toBeCloseTo(Math.min(POINTER_UNDER, Math.hypot(edge.x - 120, 49) / 2))
+    // towards a corner, the tip is inside the drawn rounded outline, not at the box's corner
+    const corner = pointerTip(b, { x: 430, y: 120, width: 100, height: 100 })
+    const rad = Math.min(48, 0.4 * Math.min(b.width, b.height))
+    const [R, B] = [b.x + b.width, b.y + b.height]
+    expect(corner.x).toBeGreaterThan(200)
+    const outside = corner.x > R - rad && corner.y > B - rad && Math.hypot(corner.x - (R - rad), corner.y - (B - rad)) > rad
+    expect(outside).toBe(false)
+    expect(pointerTip(null, r)).toBeNull()
+  })
+})
+
+describe('the faces of questions and answers', () => {
+  it("are Nunito and Cascadia, and the board's own look leaves them so", () => {
+    expect([QUESTION_FONT, ANSWER_FONT]).toEqual([6, 3])
+    const q = { id: 't', type: 'text', fontFamily: QUESTION_FONT, strokeColor: QC.ink, roughness: 0, customData: { koinographa: { role: 'question-text', exchange: 'x1' } } }
+    expect(offStyle(q)).toBe(false)
+    expect(offStyle({ ...q, customData: {} })).toBe(true)
+  })
+})
+
+describe('the faces loaded before a board is read', () => {
+  it('are files of the Excalidraw the app carries', () => {
+    for (const f of FACES) expect(existsSync(join('node_modules/@excalidraw/excalidraw/dist/prod', f.file)), f.file).toBe(true)
+    expect(FACES.map((f) => f.family)).toEqual(['Nunito', 'Nunito', 'Nunito', 'Nunito', 'Nunito', 'Cascadia'])
+    // Nunito in its five parts, each for its range, as Excalidraw registers them
+    expect(FACES.filter((f) => f.family === 'Nunito').every((f) => f.descriptors.weight === '500' && f.descriptors.unicodeRange)).toBe(true)
+  })
+})
+
+describe("a question's or answer's text straightened for another reason", () => {
+  it('keeps its face, as when the person gives the note a black stroke', () => {
+    const t = { id: 'n', type: 'text', fontFamily: 3, strokeColor: '#1e1e1e', roughness: 0, version: 1, customData: { koinographa: { role: 'answer-text' } } }
+    const [s] = straighten([t])
+    expect(s.fontFamily).toBe(3)
+    expect(s.strokeColor).not.toBe('#1e1e1e')
+  })
+})
+
+describe('a text just made in a face of its own', () => {
+  it("keeps its face through the board's look, before it carries its tag", () => {
+    const t = { id: 'n', type: 'text', fontFamily: 6, strokeColor: '#633806', roughness: 0, version: 1 }
+    expect(straighten([t])[0].fontFamily).toBe(NORMAL_FONT)
+    expect(straighten([t], new Set(['n']))[0]).toBe(t)
+    expect(straighten([{ ...t, roughness: 1 }], new Set(['n']))[0]).toMatchObject({ fontFamily: 6, roughness: 0 })
+  })
+})
+
