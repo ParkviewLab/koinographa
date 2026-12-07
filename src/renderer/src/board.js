@@ -13,6 +13,7 @@ import { createRoot } from 'react-dom/client'
 import { Excalidraw, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
 import { armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds, shapeName } from './questions.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
+import { connectionType, connectionHeads } from './connections.js'
 import { agentNotice, nounOf } from './notices.js'
 import { oneAtATime } from './queue.js'
 import { shapeSize, imageSize } from './sizing.js'
@@ -257,7 +258,7 @@ const centre = (e) => ({ x: e.x + e.width / 2, y: e.y + e.height / 2 })
 // Applies a change to the board in the form of the agent's requests (shapes
 // to add, relabel or remove, exchanges to remove); returns what it did. The
 // app places questions and answers through it.
-export function applyRequest(req, { fit = true } = {}) {
+export function applyRequest(req, { fit = true, plainLines = false } = {}) {
   // `added` counts what the person sees: a shape with its label is one shape.
   const done = { added: 0, relabelled: 0, removed: 0, problems: [], seen: { added: {}, removedShapes: 0, removedExchanges: 0 } }
   const sawAdded = (kind, n = 1) => (done.seen.added[nounOf(kind)] = (done.seen.added[nounOf(kind)] ?? 0) + n)
@@ -320,7 +321,7 @@ export function applyRequest(req, { fit = true } = {}) {
     const p = edgePoint(from, centre(to))
     const q = edgePoint(to, centre(from))
     const [arrow, ...label] = convertToExcalidrawElements(
-      [{ type: a.kind, ...PLAIN, x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y, points: [[0, 0], [q.x - p.x, q.y - p.y]], ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}), ...(a.kind === 'arrow' ? { endArrowhead: 'arrow' } : {}) }],
+      [{ type: connectionType(a.kind, plainLines), ...PLAIN, x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y, points: [[0, 0], [q.x - p.x, q.y - p.y]], ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}), ...connectionHeads(a.kind, plainLines) }],
       { regenerateIds: true },
     )
     const bound = { ...arrow, startBinding: { elementId: from.id, focus: 0, gap: 4 }, endBinding: { elementId: to.id, focus: 0, gap: 4 } }
@@ -689,7 +690,7 @@ function placeAnswers(state) {
     const b = live().find((e) => tag(e)?.role === 'question' && tag(e).qid === q.id)
     if (!b) continue
     const nid = `a-${q.id}`
-    applyRequest({ add: [{ id: nid, kind: 'rectangle', text: `Agent: ${q.answer}`, x: b.x + 40, y: b.y + b.height + 40, width: 260, height: 70 }, { kind: 'line', from: b.id, to: nid }] }, { fit: false })
+    applyRequest({ add: [{ id: nid, kind: 'rectangle', text: `Agent: ${q.answer}`, x: b.x + 40, y: b.y + b.height + 40, width: 260, height: 70 }, { kind: 'line', from: b.id, to: nid }] }, { fit: false, plainLines: true })
     const link = live().find((e) => e.type === 'line' && e.startBinding?.elementId === b.id && e.endBinding?.elementId === nid)
     const note = live().find((e) => e.id === nid)
     const textId = (note?.boundElements ?? []).find((x) => x.type === 'text')?.id

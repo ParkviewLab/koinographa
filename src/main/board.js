@@ -145,7 +145,8 @@ export function rendition(elements, { title = null, state = NO_STATE, imagePath 
     const from = e.startBinding?.elementId
     const to = e.endBinding?.elementId
     const t = textOf(e)
-    const arrow = e.type === 'arrow' ? '→' : '—'
+    // An arrow without arrowheads is a line: a line an agent draws between shapes is stored so.
+    const arrow = e.type === 'arrow' && !(e.startArrowhead === null && e.endArrowhead === null) ? '→' : '—'
     lines.push(`- [${e.id}] ${from ? label(from) : '(unattached)'} ${arrow} ${to ? label(to) : '(unattached)'}${t ? ` labelled "${t.replace(/\n/g, ' ')}"` : ''}`)
   }
   if (!links.length) lines.push('- (none)')
