@@ -79,10 +79,11 @@ export function placeNote({ balloon, size, others, margin = MARGIN, limit = LIMI
 }
 
 // The size an answer's note will have for its text, before it is laid out:
-// 260 wide, as tall as its lines need (about 7.5 px for a character at the
-// board's text size, 25 px a line, a margin round it), at least 70.
-export function estimateNote(text, width = 260) {
-  const perLine = Math.max(8, Math.floor((width - 24) / 11))
+// 300 wide, as tall as its lines need (12 px for a character of Cascadia, a
+// fixed-width face, at the board's text size, 25 px a line, a margin round
+// it), at least 70.
+export function estimateNote(text, width = 300) {
+  const perLine = Math.max(8, Math.floor((width - 24) / 12))
   const lines = String(text ?? '')
     .split('\n')
     .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / perLine)), 0)
