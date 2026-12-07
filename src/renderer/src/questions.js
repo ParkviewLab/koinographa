@@ -39,6 +39,11 @@ export function armGeometry(r, tip, radius = 16) {
   return { side, sides: [a, tip, b], wedge: [at(c - HALF, inward), tip, at(c + HALF, inward), at(c - HALF, inward)] }
 }
 
+// The box a question's balloon is drawn round: its rectangle with a margin,
+// 16 px each side and 14 above and below, so that the rounded corners stand
+// clear of the text's lines (which run to within 5 px of the rectangle).
+export const balloonBox = (r) => ({ x: r.x - 16, y: r.y - 14, width: r.width + 32, height: r.height + 28 })
+
 // The outline of a balloon with its arm, as one closed path (the first point
 // repeated at the end): the rectangle's rounded border, going clockwise, with
 // the arm's base, tip and base put in where the arm leaves it. Drawn as one
@@ -314,7 +319,7 @@ export function exchangeChanges(els) {
     if (g?.role === 'question') {
       set(e, { strokeColor: 'transparent', backgroundColor: `${QC.fill}01`, fillStyle: 'solid', opacity: 100 })
       set(byId.get(`${e.id}-tip`), { strokeColor: QC.line, backgroundColor: QC.line, opacity: SEE_THROUGH })
-      if (g.tip) outline(e, balloonPath(e, tipPoint(e, byId)), QC)
+      if (g.tip) outline(e, balloonPath(balloonBox(e), tipPoint(e, byId)), QC)
     } else if (g?.role === 'answer') {
       set(e, { strokeColor: 'transparent', backgroundColor: `${AC.fill}01`, fillStyle: 'solid', opacity: 100 })
       outline(e, notePath(e, pointerTip(byId.get(`b-${g.qid}`), e)), AC)

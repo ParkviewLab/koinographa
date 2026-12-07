@@ -108,7 +108,7 @@ describe('naming a shape for the person', () => {
   })
 })
 
-import { balloonPath, notePath, pointerTip, POINTER_BASE, POINTER_TIP, POINTER_UNDER, exchangeChanges, withExchangeLook } from '../src/renderer/src/questions.js'
+import { balloonPath, balloonBox, notePath, pointerTip, POINTER_BASE, POINTER_TIP, POINTER_UNDER, exchangeChanges, withExchangeLook } from '../src/renderer/src/questions.js'
 import { SEE_THROUGH, QC, AC, QUESTION_FONT, ANSWER_FONT } from '../src/renderer/src/look.js'
 
 describe('the see-through look of questions and answers', () => {
@@ -158,6 +158,17 @@ describe('the see-through look of questions and answers', () => {
     expect(exchangeChanges([t]).size).toBe(0)
     expect(exchangeChanges([{ ...t, opacity: 85 }]).get('t')).toEqual({ opacity: 100 })
     expect(exchangeChanges([{ ...t, strokeColor: '#633806' }]).get('t')).toEqual({ strokeColor: AC.ink })
+  })
+})
+
+describe("a question's balloon round its text", () => {
+  it('keeps its rounded corners clear of the corners of the text, 5 px inside the rectangle', () => {
+    for (const r of [{ x: 0, y: 0, width: 240, height: 70 }, { x: 0, y: 0, width: 240, height: 100 }, { x: 0, y: 0, width: 300, height: 160 }]) {
+      const pts = balloonPath(balloonBox(r), null)
+      for (const c of [{ x: 5, y: 5 }, { x: r.width - 5, y: 5 }, { x: r.width - 5, y: r.height - 5 }, { x: 5, y: r.height - 5 }]) {
+        expect(Math.min(...pts.map((p) => Math.hypot(p.x - c.x, p.y - c.y)))).toBeGreaterThanOrEqual(8)
+      }
+    }
   })
 })
 

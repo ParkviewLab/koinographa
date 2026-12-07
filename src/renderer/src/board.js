@@ -11,7 +11,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, withExchangeLook, withOutlines, inExchangeLook } from './questions.js'
+import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, withExchangeLook, withOutlines, inExchangeLook, balloonBox } from './questions.js'
 import { itemColours, markInks } from './colours.js'
 import { NORMAL_FONT, QUESTION_FONT, ANSWER_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, QC, AC, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import { placeNote, estimateNote, overlapsAny, boxesOf, viewFor } from './placing.js'
@@ -768,7 +768,7 @@ function placeAnswers(state) {
     const before = new Set(elements.map((e) => e.id))
     const make = (spot, size) => applyRequest({ add: [{ id: nid, kind: 'rectangle', text, x: spot.x, y: spot.y, width: size.width, height: size.height }] }, { fit: false, font: ANSWER_FONT, ink: AC.ink })
     const size = estimateNote(text)
-    let spot = placeNote({ balloon: b, size, others })
+    let spot = placeNote({ balloon: balloonBox(b), size, others })
     make(spot, size)
     let made = live().find((e) => e.id === nid)
     if (!made) {
@@ -785,7 +785,7 @@ function placeAnswers(state) {
     if (made.height > size.height + 1 || made.width > size.width + 1) {
       const real = { width: made.width, height: made.height }
       if (overlapsAny({ x: made.x, y: made.y, ...real }, others, 8)) {
-        spot = placeNote({ balloon: b, size: real, others })
+        spot = placeNote({ balloon: balloonBox(b), size: real, others })
         replaceScene(moveAnswer(elements, nid, spot))
       }
     }
