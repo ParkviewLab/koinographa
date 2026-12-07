@@ -49,7 +49,7 @@ The board is Excalidraw's editor, with its full set of tools; its documentation 
 
 **Notes from the agent.** An agent may pin a one-line note to a shape, stating something it assumed instead of stopping to ask. Notes are listed under the Notes button, which appears when there are any and shows how many are open. A note offers Confirm, Correct… (type the correction, then Return) and Dismiss; the answer reaches the agent as a signal. A note names its shape by the shape's label, or by its kind when it has none. Clicking a note shows and selects the shape it is pinned to.
 
-**Fit** (or Shift-1) zooms to show the whole drawing; its button stands beside the zoom and undo controls at the bottom left of the board, and at the top right when the window is narrower than 730 pixels, where the editor draws no zoom controls. The View menu has Toggle Full Screen and Toggle Developer Tools; zooming is Excalidraw's own.
+**Fit** (or Shift-1) zooms to show the whole drawing; its button stands beside the zoom and undo controls at the bottom left of the board, and at the top right, in the toolbar's row, when the board's area is small (the editor then draws no zoom controls). The View menu has Toggle Full Screen and Toggle Developer Tools; zooming is Excalidraw's own.
 
 ## Tabs and windows
 

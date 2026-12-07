@@ -226,17 +226,12 @@ let reviewButton = null
 // Fit: zooms and scrolls so that the whole drawing is in view.
 const FIT_TITLE = 'Zoom to fit the whole board (Shift+1)'
 const fitBoard = () => api?.scrollToContent(undefined, { fitToContent: true, animate: true })
-// The editor's footer, with its zoom controls, is not drawn in its compact
-// layout (a window under 730 px wide); Fit is then this button, at the top
-// right, where the editor puts nothing.
-function compactFit() {
-  const b = el('button', 'koino-fit koino-fit-compact', 'Fit')
-  b.type = 'button'
-  b.dataset.ui = 'board-fit-compact'
-  b.title = FIT_TITLE
-  b.addEventListener('click', fitBoard)
-  return b
-}
+// The editor draws its footer, with the zoom controls, only in its full layout;
+// in its compact layout (the editor's own box under 730 px wide, or under 500
+// px high and under 1000 px wide) its top bar's right-hand slot,
+// `renderTopRightUI`, is where Fit stands; in the full layout that slot is left empty.
+const fitButton = (compact) =>
+  React.createElement('button', { type: 'button', className: 'koino-fit', title: FIT_TITLE, 'data-ui': compact ? 'board-fit-compact' : 'board-fit', onClick: fitBoard }, 'Fit')
 
 function showState(s) {
   boardState = s
@@ -950,11 +945,7 @@ export async function mountBoard(container) {
 
   kg.onExternal(() => onChangedOnDisk())
 
-  // The editor has a root of its own, so that the Fit button that stands in
-  // for it in a compact window is not a child of the editor's container.
-  const canvasRoot = el('div', 'board-canvas-root')
-  holder.append(canvasRoot, compactFit())
-  createRoot(canvasRoot).render(
+  createRoot(holder).render(
     React.createElement(
       Excalidraw,
       {
@@ -971,6 +962,7 @@ export async function mountBoard(container) {
       },
       initialData: { elements, files: initialFiles, appState: { theme: 'dark', viewBackgroundColor: GROUND, ...PLAIN_APP_STATE }, scrollToContent: true },
       theme: 'dark',
+      renderTopRightUI: (isMobile) => (isMobile ? fitButton(true) : null),
       onChange: (els) => {
         elements = els
         // A change the app did not make is the person's: they are editing.
@@ -993,7 +985,7 @@ export async function mountBoard(container) {
       UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, export: false, toggleTheme: false }, tools: { image: true } },
       },
       // Fit stands beside the editor's zoom and undo controls, at the bottom left.
-      React.createElement(Footer, null, React.createElement('button', { type: 'button', className: 'koino-fit', title: FIT_TITLE, 'data-ui': 'board-fit', onClick: fitBoard }, 'Fit')),
+      React.createElement(Footer, null, fitButton(false)),
     ),
   )
 }

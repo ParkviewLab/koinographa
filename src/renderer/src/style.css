@@ -180,13 +180,9 @@ input {
   --theme-filter: none;
 }
 
-/* The editor has a root of its own beside the compact Fit button. */
-.board-canvas-root {
-  position: absolute;
-  inset: 0;
-}
-/* Fit, beside the editor's zoom and undo controls: the footer buttons' height,
-   radius, ground and hover in the dark theme. */
+/* Fit, beside the editor's zoom and undo controls (and in the compact layout's
+   top bar): the footer buttons' height, radius, ground and hover in the dark
+   theme. */
 .board-canvas .excalidraw .koino-fit {
   box-sizing: border-box;
   height: var(--lg-button-size);
@@ -203,27 +199,6 @@ input {
 .board-canvas .excalidraw .koino-fit:hover {
   background: var(--button-hover-bg);
 }
-/* In the compact layout the editor draws no footer: Fit is this button. */
-.board-canvas .koino-fit-compact {
-  display: none;
-  position: absolute;
-  top: 1rem;
-  right: 1rem;
-  z-index: 5;
-  height: 2.5rem;
-  padding: 0 0.875rem;
-  border: 0;
-  border-radius: 8px;
-  background: #232329;
-  color: #ced4da;
-}
-.board-canvas .koino-fit-compact:hover {
-  background: #31303b;
-}
-.board-canvas:has(.excalidraw--mobile) .koino-fit-compact {
-  display: block;
-}
-
 /* ---- questions on the board ---- */
 .board-menu {
   position: absolute;
