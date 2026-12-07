@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { lockDown } from './links.js'
 import { manualPage } from './manual-page.js'
+import { ICON } from './icon.js'
 
 // Among the app's resources when packaged (electron-builder.yml, extraResources),
 // else in the project's docs/.
@@ -24,7 +25,7 @@ export function openManualWindow() {
   } catch (err) {
     md = `# Koinographa manual\n\nThe manual could not be read: ${err.message}`
   }
-  win = new BrowserWindow({ width: 820, height: 760, minWidth: 460, minHeight: 360, backgroundColor: '#17181a', title: 'Koinographa Manual', webPreferences: { contextIsolation: true, sandbox: true } })
+  win = new BrowserWindow({ width: 820, height: 760, minWidth: 460, minHeight: 360, backgroundColor: '#17181a', title: 'Koinographa Manual', icon: ICON, webPreferences: { contextIsolation: true, sandbox: true } })
   lockDown(win)
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(manualPage(md)))
   win.on('closed', () => {

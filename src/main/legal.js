@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { SOURCE_URL, licensesPage } from './licenses-page.js'
 import { lockDown } from './links.js'
 import { openManualWindow } from './manual.js'
+import { ICON } from './icon.js'
 
 // The bundle is in the app's resources when packaged, and at the project's
 // root (made by `npm run legal`) when run from source.
@@ -28,6 +29,7 @@ export function openLicensesWindow() {
     minHeight: 360,
     backgroundColor: '#17181a',
     title: 'Open Source Licenses',
+    icon: ICON,
     webPreferences: { contextIsolation: true, sandbox: true },
   })
   lockDown(licWin)
