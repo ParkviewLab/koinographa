@@ -39,7 +39,7 @@ The idea: each board's zoom and scroll are written to its side-car, `Name.board.
 
 To weigh before deciding: how often the view is written (each pan and zoom would otherwise be a write, and a sync tool's change); whether a view saved on one machine suits another with a different window size; and whether a board torn out into its own window keeps one view or one per window.
 
-Origin: raised by the owner on 2026-12-06, during the second hand trial, on reopening Trial in the installed app; to take up after the trial.
+Origin: raised on 2026-12-06, during the second hand trial, on reopening a board in the installed app.
 
 
 ## A sound when an agent changes an open board
@@ -52,4 +52,4 @@ The sound is chosen: a kalimba turn of four notes, C5, E5, G5, E5 (523, 659, 784
 
 To weigh before deciding: whether it also plays when the board is in front and its window has the focus, where the notice is already seen.
 
-Origin: raised by the owner on 2026-12-06, during the second hand trial ("it should make a sound whenever an agents makes a visual change to an open board"). The owner rejected a beep, a pluck and a tick as not identifiable as Koinographa, narrowed eleven synthesised candidates to two, and chose the kalimba turn ("G"); to take up after the trial.
+Origin: raised on 2026-12-06, during the second hand trial. A beep, a pluck and a tick were set aside as not identifiable as Koinographa; eleven synthesised candidates were narrowed to two, and the kalimba turn was chosen.
