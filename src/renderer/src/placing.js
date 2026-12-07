@@ -15,14 +15,39 @@ const meets = (a, b, pad) => a.x - pad < b.x + b.width && a.x + a.width + pad > 
 // Whether `box` lies over (or, with `pad`, too near) any of `others`.
 export const overlapsAny = (box, others, pad = 0) => others.some((o) => meets(box, o, pad))
 
-// The note's position beside `balloon`: below first, then right, then left,
-// then above, touching no box of `others` (a margin between); if the four
-// places beside it are taken, the nearest free place further out within the
-// limit; if none is free, the place where the note covers least. `size` is
-// the note's width and height.
+// The boxes an element occupies, in scene coordinates. A line, an arrow or a
+// balloon's outline is a set of points about its `x` and `y` (which may run
+// negative), so its box is taken from the points, and a long diagonal is cut
+// into small boxes along itself, so that the empty corner it encloses is free.
+export function boxesOf(e, piece = 30) {
+  if (!Array.isArray(e.points) || e.points.length < 1) return [{ x: e.x, y: e.y, width: e.width, height: e.height }]
+  const pts = e.points.map((p) => ({ x: e.x + p[0], y: e.y + p[1] }))
+  const out = []
+  const add = (a, b) => out.push({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) })
+  if (pts.length === 1) add(pts[0], pts[0])
+  for (let i = 1; i < pts.length; i++) {
+    const n = Math.max(1, Math.ceil(Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y) / piece))
+    for (let k = 0; k < n; k++) {
+      const f = (t) => ({ x: pts[i - 1].x + ((pts[i].x - pts[i - 1].x) * t) / n, y: pts[i - 1].y + ((pts[i].y - pts[i - 1].y) * t) / n })
+      add(f(k), f(k + 1))
+    }
+  }
+  return out
+}
+
+// The gap between two boxes: 0 when they touch or meet.
+const gapBetween = (a, b) => Math.hypot(Math.max(0, a.x - (b.x + b.width), b.x - (a.x + a.width)), Math.max(0, a.y - (b.y + b.height), b.y - (a.y + a.height)))
+
+// The note's position beside `balloon`, touching no box of `others` (a margin
+// between): the nearest free place. Places are tried by their distance from
+// the balloon (the gap between the two boxes, in steps of a few units); the
+// preference, below, then right, then left, then above, then the least
+// sideways slide, decides only between places at about the same distance. If
+// none is free within the limit, the place where the note covers least. `size`
+// is the note's width and height.
 export function placeNote({ balloon, size, others, margin = MARGIN, limit = LIMIT }) {
   const { width: w, height: h } = size
-  // A try: the note pushed `out` away from the balloon's side, slid along it.
+  const DIRS = ['below', 'right', 'left', 'above']
   const at = (dir, out, slide) => {
     const s = slide * (dir === 'below' || dir === 'above' ? w : h) * 0.5
     if (dir === 'below') return { x: balloon.x + s, y: balloon.y + balloon.height + margin + out }
@@ -30,19 +55,24 @@ export function placeNote({ balloon, size, others, margin = MARGIN, limit = LIMI
     if (dir === 'right') return { x: balloon.x + balloon.width + margin + out, y: balloon.y + s }
     return { x: balloon.x - margin - out - w, y: balloon.y + s }
   }
-  let best = null
+  const tries = []
   for (let out = 0; out <= limit; out += STEP) {
-    for (const dir of ['below', 'right', 'left', 'above']) {
+    for (const [d, dir] of DIRS.entries()) {
       for (const slide of out === 0 ? [0] : SLIDES) {
         const p = at(dir, out, slide)
         const box = { ...p, width: w, height: h }
-        // The balloon itself is always kept clear.
-        if (meets(box, balloon, margin)) continue
-        if (!others.some((o) => meets(box, o, margin))) return p
-        const covered = others.reduce((sum, o) => sum + overlap(box, o), 0)
-        if (!best || covered < best.covered) best = { ...p, covered }
+        tries.push({ p, box, band: Math.floor(gapBetween(box, balloon) / STEP), d, slide: Math.abs(slide), out })
       }
     }
+  }
+  tries.sort((a, b) => a.band - b.band || a.d - b.d || a.slide - b.slide || a.out - b.out)
+  let best = null
+  for (const t of tries) {
+    // The balloon itself is always kept clear.
+    if (meets(t.box, balloon, margin)) continue
+    if (!others.some((o) => meets(t.box, o, margin))) return t.p
+    const covered = others.reduce((sum, o) => sum + overlap(t.box, o), 0)
+    if (!best || covered < best.covered) best = { ...t.p, covered }
   }
   // Nothing free within the limit: where it covers least, else just below.
   return best ? { x: best.x, y: best.y } : at('below', 0, 0)

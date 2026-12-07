@@ -29,3 +29,23 @@ export function itemColours(a, { fillable }) {
   return { color: c.value, fill, notes }
 }
 
+
+// Marks the elements an agent gave a colour, and the labels bound to them, so
+// that the board's look pass keeps it, black included. `made` is what
+// convertToExcalidrawElements answered for skeleton items whose colours are
+// `inks` (one, or null, for each): the items come first, in order, and every
+// label after them (not each beside its item), so a label is known by its
+// `containerId`. `mark` is the mark to add to `customData`.
+export function markInks(made, inks, mark) {
+  const ink = new Map()
+  let i = -1
+  for (const e of made) {
+    if (e.type === 'text' && e.containerId) continue
+    i += 1
+    if (inks[i]) ink.set(e.id, inks[i])
+  }
+  return made.map((e) => {
+    const colour = ink.get(e.id) ?? (e.containerId ? ink.get(e.containerId) : undefined)
+    return colour ? { ...e, ...(e.containerId ? { strokeColor: colour } : {}), customData: { ...e.customData, ...mark } } : e
+  })
+}

@@ -46,7 +46,7 @@ export function armGeometry(r, tip, radius = 16) {
 const ARC = 6 // segments in a rounded corner
 export function balloonPath(r, tip) {
   const rad = Math.min(32, 0.25 * Math.min(r.width, r.height))
-  const geo = tip ? armGeometry(r, tip, rad) : null
+  const geo = tip && Number.isFinite(tip.x) && Number.isFinite(tip.y) ? armGeometry(r, tip, rad) : null
   const L = r.x
   const R = r.x + r.width
   const T = r.y
@@ -80,6 +80,8 @@ export function balloonPath(r, tip) {
 
 // A line element's position and points for scene coordinates.
 export function asLine(pts) {
+  // A point that is not a number never reaches an element.
+  if (!pts.length || !pts.every((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y))) return { x: 0, y: 0, points: [[0, 0], [0, 0]], width: 0, height: 0 }
   const x = pts[0].x
   const y = pts[0].y
   const points = pts.map((p) => [p.x - x, p.y - y])
@@ -142,6 +144,75 @@ export function shapeName(type, label, max = 40) {
   return KINDS[type] ?? 'a shape'
 }
 
+// The point a question's arm reaches, among the elements `byId`: where its
+// `tip` says. A tip whose target shape is gone (deleted by the person or an
+// agent) keeps the point it last had, which is where its handle stands; the
+// answer is `{ x, y, lost: true }` then, so that the tip can be made a fixed
+// point. Null when no finite point is known (the balloon is then drawn
+// without an arm).
+export function tipPoint(b, byId) {
+  const tip = tag(b)?.tip
+  if (!tip) return null
+  const target = tip.target ? byId.get(tip.target) : null
+  if (tip.target && !target) {
+    const h = byId.get(`${b.id}-tip`)
+    return h && Number.isFinite(h.x) && Number.isFinite(h.y) ? { x: h.x + h.width / 2, y: h.y + h.height / 2, lost: true } : null
+  }
+  const at = tipOf(tip, target, b)
+  return Number.isFinite(at?.x) && Number.isFinite(at?.y) ? at : null
+}
+
+// The point on a shape's box edge on the line from its centre towards `to`.
+export function edgePoint(e, to) {
+  const cx = e.x + e.width / 2
+  const cy = e.y + e.height / 2
+  const dx = to.x - cx
+  const dy = to.y - cy
+  if (!dx && !dy) return { x: cx, y: cy }
+  const s = Math.min(Math.abs(e.width / 2 / (dx || 1e-9)), Math.abs(e.height / 2 / (dy || 1e-9)))
+  return { x: cx + dx * s, y: cy + dy * s }
+}
+export const centre = (e) => ({ x: e.x + e.width / 2, y: e.y + e.height / 2 })
+
+// The answer's note `nid` and its text moved to `spot` (its own id and tags
+// kept, so that its exchange stays whole), and the link between it and the
+// question's balloon `b` redrawn between their edges.
+export function moveAnswer(els, nid, spot, b) {
+  const note = els.find((e) => e.id === nid && !e.isDeleted)
+  if (!note) return els
+  const dx = spot.x - note.x
+  const dy = spot.y - note.y
+  const moved = { ...note, x: spot.x, y: spot.y }
+  const ids = new Set([nid, ...(note.boundElements ?? []).filter((x) => x.type === 'text').map((x) => x.id)])
+  const line = asLine([edgePoint(b, centre(moved)), edgePoint(moved, centre(b))])
+  return els.map((e) => {
+    if (e.isDeleted) return e
+    if (ids.has(e.id)) return bump(e, { x: e.x + dx, y: e.y + dy })
+    if (e.type === 'line' && e.startBinding?.elementId === b.id && e.endBinding?.elementId === nid) return bump(e, line)
+    return e
+  })
+}
+
+// The pieces of each question laid in the order they are drawn: its arm's
+// fill, its arm's outline and its links come just before the balloon, so that
+// the balloon's text (which is drawn straight after its rectangle) lies over
+// them, and not under them. The elements are the same, the array a new one only
+// when something moved.
+export function orderPieces(els) {
+  let out = els
+  for (const b of els) {
+    const g = tag(b)
+    if (b.isDeleted || g?.role !== 'question') continue
+    const want = [out.find((e) => e.id === `${b.id}-wedge`), out.find((e) => e.id === `${b.id}-sides`), ...out.filter((e) => !e.isDeleted && tag(e)?.role === 'link' && tag(e)?.qid === g.qid)].filter(Boolean)
+    const at = out.indexOf(b)
+    if (want.length && want.every((w, i) => out[at - want.length + i] === w)) continue
+    const rest = out.filter((e) => !want.includes(e))
+    const j = rest.indexOf(b)
+    out = [...rest.slice(0, j), ...want, ...rest.slice(j)]
+  }
+  return out
+}
+
 // What the pieces of the questions and answers are to look like, among the
 // live elements `els`: a Map of id to the properties that differ from what
 // each has now. The question's rectangle holds the text and is nearly
@@ -162,8 +233,7 @@ export function exchangeChanges(els) {
       set(e, { strokeColor: 'transparent', backgroundColor: `${QC.fill}01`, fillStyle: 'solid', opacity: 100 })
       set(byId.get(`${e.id}-tip`), { opacity: SEE_THROUGH })
       if (g.tip) {
-        const at = tipOf(g.tip, g.tip.target ? byId.get(g.tip.target) : null, e)
-        const line = asLine(balloonPath(e, at))
+        const line = asLine(balloonPath(e, tipPoint(e, byId)))
         set(byId.get(`${e.id}-wedge`), { ...line, strokeColor: 'transparent', backgroundColor: QC.fill, fillStyle: 'solid', strokeWidth: 2, opacity: SEE_THROUGH })
         set(byId.get(`${e.id}-sides`), { ...line, strokeColor: QC.line, backgroundColor: 'transparent', strokeWidth: 2, opacity: SEE_THROUGH })
       }
@@ -186,5 +256,10 @@ export function exchangeChanges(els) {
 // The elements with those changes made, each as a new version.
 export const withExchangeLook = (els) => {
   const changes = exchangeChanges(els.filter((e) => !e.isDeleted))
-  return changes.size ? els.map((e) => (changes.has(e.id) ? bump(e, changes.get(e.id)) : e)) : els
+  return orderPieces(changes.size ? els.map((e) => (changes.has(e.id) ? bump(e, changes.get(e.id)) : e)) : els)
 }
+
+// A piece of a question's exchange (balloon, arm, tip, answer, link, their
+// texts) is changed through board_answer and removeExchange, never by id.
+export const isPiece = (e) => Boolean(tag(e)?.exchange)
+export const PIECE_REFUSAL = 'it is a part of a question or an answer; questions and answers are changed through board_answer, and an exchange is removed with removeExchange'
