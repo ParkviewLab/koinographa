@@ -298,3 +298,76 @@ input {
   width: 100%;
   margin-top: 6px;
 }
+
+/* ---- the sessions chip, at the right of the header ---- */
+.session-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  padding: 2px 9px;
+  border-radius: 11px;
+}
+.session-chip.muted {
+  color: var(--muted);
+}
+.session-chip-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.session-menu {
+  position: absolute;
+  z-index: 30;
+  min-width: 260px;
+  max-width: 420px;
+  padding: 4px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  font-size: 12px;
+}
+.session-menu[hidden] {
+  display: none;
+}
+.session-caption {
+  padding: 6px 8px 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.session-none {
+  padding: 3px 8px 6px;
+  color: var(--muted);
+}
+.session-menu .session-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: none;
+  padding: 5px 8px;
+}
+.session-menu .session-item:hover,
+.session-menu .session-item:focus-visible {
+  background: var(--panel);
+}
+.session-tick {
+  flex: none;
+  width: 12px;
+  color: var(--accent-soft);
+}
+.session-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-folder {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+}

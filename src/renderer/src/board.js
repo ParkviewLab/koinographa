@@ -13,6 +13,7 @@ import { createRoot } from 'react-dom/client'
 import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
 import { armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds, shapeName } from './questions.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
+import { createSessionChip } from './sessionchip.js'
 import { connectionType, connectionHeads, kindOf } from './connections.js'
 import { agentNotice, nounOf } from './notices.js'
 import { oneAtATime } from './queue.js'
@@ -52,6 +53,7 @@ function setStatus(text, isError = false) {
   if (!statusEl) return
   draftNotice = false
   statusEl.textContent = text
+  statusEl.title = text
   statusEl.classList.toggle('error', isError)
 }
 
@@ -895,7 +897,8 @@ export async function mountBoard(container) {
   })
   const signals = el('span', 'board-signals')
   signals.append(editing, reviewButton, notesButton)
-  head.append(signals, placeBox, statusEl)
+  const sessionChip = createSessionChip(kg, container)
+  head.append(signals, placeBox, statusEl, sessionChip.chip)
   const holder = el('div', 'board-canvas')
   holder.dataset.ui = 'board-canvas'
   holderEl = holder
@@ -911,11 +914,13 @@ export async function mountBoard(container) {
   conflictEl = el('div', 'board-problem board-conflict')
   conflictEl.hidden = true
   sidecarEl = el('div', 'board-problem')
-  container.replaceChildren(head, conflictEl, sidecarEl, body, menuEl)
+  container.replaceChildren(head, conflictEl, sidecarEl, body, menuEl, sessionChip.menu)
   showSidecar({ problem: info.problem })
   showState(info.state ?? boardState)
   kg.onState(showState)
   kg.onPlaced(showPlace)
+  kg.onSessions(sessionChip.update)
+  kg.sessions().then((d) => sessionChip.update(d), () => {})
   kg.onStatus((s) => (typeof s === 'string' ? setStatus(s) : setStatus(s?.text ?? '', s?.error === true)))
   kg.onSidecar(showSidecar)
   kg.onRenamePrompt(promptRename)

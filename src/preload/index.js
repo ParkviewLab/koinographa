@@ -29,6 +29,10 @@ contextBridge.exposeInMainWorld('koinographa', {
     requestDone: (seq, result) => write('board:request-done', seq, result),
     // After a flush: whether the window still holds edits it could not write.
     flushed: (report) => ipcRenderer.invoke('board:flushed', report),
+    // The sessions the board is attached to (the header's chip and its menu).
+    sessions: () => ipcRenderer.invoke('board:sessions'),
+    toggleSession: (id) => ipcRenderer.invoke('board:session-toggle', id),
+    onSessions: on('board:sessions'),
     onExternal: on('board:external'),
     onState: on('board:state'),
     onSidecar: on('board:sidecar'),
