@@ -46,7 +46,7 @@ const folderOf = (input, env) => env.CLAUDE_PROJECT_DIR || input?.cwd || null
 // attached to the session.
 export async function startText({ input, rules, env = process.env, owner = ownerPid() }) {
   const id = sessionIdOf(input, env)
-  const record = id ? await registerSession({ id, cwd: folderOf(input, env), pid: owner, start: true }) : null
+  const record = id ? await registerSession({ id, cwd: folderOf(input, env), pid: owner, start: true, transcript: input?.transcript_path }) : null
   await pruneSessions().catch(() => {})
   const boards = record ? await boardsOf({ session: record.id }) : []
   const list = boards.length
@@ -60,7 +60,7 @@ export async function rewake({ input, env = process.env, owner = ownerPid(), int
   if (input?.hook_event_name === 'SessionStart' && input?.source === 'startup') return { code: 0 }
   const id = sessionIdOf(input, env)
   if (!id) return { code: 0 }
-  await registerSession({ id, cwd: folderOf(input, env), pid: owner }).catch(() => {})
+  await registerSession({ id, cwd: folderOf(input, env), pid: owner, transcript: input?.transcript_path }).catch(() => {})
   const release = await claimWatcher(id)
   if (!release) return { code: 0 }
   try {

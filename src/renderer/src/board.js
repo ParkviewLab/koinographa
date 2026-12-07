@@ -11,8 +11,11 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds, shapeName } from './questions.js'
-import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
+import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, withExchangeLook } from './questions.js'
+import { itemColours, markInks } from './colours.js'
+import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, QC, AC, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
+import { placeNote, estimateNote, overlapsAny, boxesOf, viewFor } from './placing.js'
+import { createSessionChip } from './sessionchip.js'
 import { connectionType, connectionHeads, kindOf } from './connections.js'
 import { agentNotice, nounOf } from './notices.js'
 import { oneAtATime } from './queue.js'
@@ -52,6 +55,7 @@ function setStatus(text, isError = false) {
   if (!statusEl) return
   draftNotice = false
   statusEl.textContent = text
+  statusEl.title = text
   statusEl.classList.toggle('error', isError)
 }
 
@@ -103,6 +107,7 @@ function showFromDisk(scene, from) {
   if (scene.files && api) api.addFiles(Object.values(scene.files))
   let els = restoreElements(scene.elements ?? [], null)
   if (els.some(offStyle)) els = restoreElements(straighten(els), null, { refreshDimensions: true })
+  els = withExchangeLook(els)
   elements = els
   knownVersion = getSceneVersion(els)
   api?.updateScene({ elements: els })
@@ -253,24 +258,12 @@ function setState(next) {
   kg.setState(next).then(showState, (err) => setStatus(`The board's state could not be saved: ${err.message}`, true))
 }
 
-// The point on a shape's box edge on the line from its centre towards `to`.
-function edgePoint(e, to) {
-  const cx = e.x + e.width / 2
-  const cy = e.y + e.height / 2
-  const dx = to.x - cx
-  const dy = to.y - cy
-  if (!dx && !dy) return { x: cx, y: cy }
-  const s = Math.min(Math.abs(e.width / 2 / (dx || 1e-9)), Math.abs(e.height / 2 / (dy || 1e-9)))
-  return { x: cx + dx * s, y: cy + dy * s }
-}
-const centre = (e) => ({ x: e.x + e.width / 2, y: e.y + e.height / 2 })
-
 // Applies a change to the board in the form of the agent's requests (shapes
 // to add, relabel or remove, exchanges to remove); returns what it did. The
 // app places questions and answers through it.
 export function applyRequest(req, { fit = true, plainLines = false } = {}) {
   // `added` counts what the person sees: a shape with its label is one shape.
-  const done = { added: 0, relabelled: 0, removed: 0, problems: [], seen: { added: {}, removedItems: {}, removedExchanges: 0, removedQuestions: 0, removedAnswers: 0 } }
+  const done = { added: 0, relabelled: 0, removed: 0, restyled: 0, problems: [], seen: { added: {}, removedItems: {}, removedExchanges: 0, removedQuestions: 0, removedAnswers: 0 } }
   const sawAdded = (kind, n = 1) => (done.seen.added[nounOf(kind)] = (done.seen.added[nounOf(kind)] ?? 0) + n)
   for (const x of Array.isArray(req.removeExchange) ? req.removeExchange : []) {
     // What the exchange held, counted before it goes: a follow-up joins its
@@ -300,6 +293,13 @@ export function applyRequest(req, { fit = true, plainLines = false } = {}) {
   const adds = Array.isArray(req.add) ? req.add : []
   const shapes = adds.filter((a) => a && (SHAPES.has(a.kind) || a.kind === 'text' || a.kind === 'image'))
   const skeleton = []
+  const inks = [] // the explicit colour of each skeleton item, or null
+  // The colours an item asks for; what is not taken is said in the problems.
+  const colourOf = (a, opts) => {
+    const c = itemColours(a, opts)
+    for (const n of c.notes) done.problems.push(`${a.kind}${a.id ? ` ${a.id}` : ''}: ${n}`)
+    return c
+  }
   for (const a of shapes) {
     if (a.id && find(a.id)) {
       done.problems.push(`id "${a.id}" is already on the board`)
@@ -317,15 +317,22 @@ export function applyRequest(req, { fit = true, plainLines = false } = {}) {
       for (const n of a.sizeNotes ?? []) done.problems.push(`image ${a.id ?? a.path ?? ''}: ${n}`.replace('image : ', 'image: '))
       api?.addFiles([{ id: fileId, dataURL: a.dataURL, mimeType: a.mimeType, created: Date.now() }])
       skeleton.push({ type: 'image', ...(a.id ? { id: String(a.id) } : {}), x, y, width: a.width, height: a.height, fileId })
-    } else if (a.kind === 'text') skeleton.push({ type: 'text', ...(a.id ? { id: String(a.id) } : {}), x, y, text: String(a.text ?? ''), fontFamily: NORMAL_FONT })
+      inks.push(null)
+    } else if (a.kind === 'text') {
+      const c = colourOf(a, { fillable: false })
+      skeleton.push({ type: 'text', ...(a.id ? { id: String(a.id) } : {}), x, y, text: String(a.text ?? ''), fontFamily: NORMAL_FONT, ...(c.color ? { strokeColor: c.color } : {}) })
+      inks.push(c.color)
+    }
     else {
       const dims = shapeSize(a, size)
       for (const n of dims.notes) done.problems.push(`${a.kind}${a.id ? ` ${a.id}` : ''}: ${n}`)
-      skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, width: dims.width, height: dims.height, ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}) })
+      const c = colourOf(a, { fillable: true })
+      skeleton.push({ type: a.kind, ...PLAIN, ...(a.id ? { id: String(a.id) } : {}), x, y, width: dims.width, height: dims.height, ...(c.color ? { strokeColor: c.color } : {}), ...(c.fill ? { backgroundColor: c.fill, fillStyle: 'solid' } : {}), ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT, ...(c.color ? { strokeColor: c.color } : {}) } } : {}) })
+      inks.push(c.color)
     }
   }
   if (skeleton.length) {
-    const made = convertToExcalidrawElements(skeleton, { regenerateIds: false })
+    const made = markInks(convertToExcalidrawElements(skeleton, { regenerateIds: false }), inks, EXPLICIT)
     els = els.concat(made)
     done.added += skeleton.length
     for (const k of skeleton.map((x) => x.type)) sawAdded(k)
@@ -341,9 +348,14 @@ export function applyRequest(req, { fit = true, plainLines = false } = {}) {
     }
     const p = edgePoint(from, centre(to))
     const q = edgePoint(to, centre(from))
-    const [arrow, ...label] = convertToExcalidrawElements(
-      [{ type: connectionType(a.kind, plainLines), ...PLAIN, x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y, points: [[0, 0], [q.x - p.x, q.y - p.y]], ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT } } : {}), ...connectionHeads(a.kind, plainLines) }],
+    const c = colourOf(a, { fillable: false })
+    const [arrow, ...label] = markInks(
+      convertToExcalidrawElements(
+      [{ type: connectionType(a.kind, plainLines), ...PLAIN, ...(c.color ? { strokeColor: c.color } : {}), x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y, points: [[0, 0], [q.x - p.x, q.y - p.y]], ...(a.text ? { label: { text: String(a.text), fontFamily: NORMAL_FONT, ...(c.color ? { strokeColor: c.color } : {}) } } : {}), ...connectionHeads(a.kind, plainLines) }],
       { regenerateIds: true },
+      ),
+      [c.color],
+      EXPLICIT,
     )
     const bound = { ...arrow, startBinding: { elementId: from.id, focus: 0, gap: 4 }, endBinding: { elementId: to.id, focus: 0, gap: 4 } }
     els = els.map((e) => (e.id === from.id || e.id === to.id ? bump(e, { boundElements: [...(e.boundElements ?? []), { id: arrow.id, type: 'arrow' }] }) : e))
@@ -354,6 +366,10 @@ export function applyRequest(req, { fit = true, plainLines = false } = {}) {
 
   for (const r of Array.isArray(req.relabel) ? req.relabel : []) {
     const shape = find(String(r.id))
+    if (shape && isPiece(shape)) {
+      done.problems.push(`relabel ${r.id}: ${PIECE_REFUSAL}`)
+      continue
+    }
     const textId = shape?.boundElements?.find((b) => b.type === 'text')?.id
     if (!shape || !textId) {
       done.problems.push(`relabel ${r.id}: no labelled shape with that id`)
@@ -363,10 +379,37 @@ export function applyRequest(req, { fit = true, plainLines = false } = {}) {
     done.relabelled += 1
   }
 
+  // Recolouring shapes already on the board.
+  for (const r of Array.isArray(req.style) ? req.style : []) {
+    const shape = find(String(r?.id))
+    if (!shape) {
+      done.problems.push(`style ${r?.id}: not on the board`)
+      continue
+    }
+    if (isPiece(shape)) {
+      done.problems.push(`style ${r.id}: ${PIECE_REFUSAL}`)
+      continue
+    }
+    const c = itemColours(r ?? {}, { fillable: ['rectangle', 'ellipse', 'diamond'].includes(shape.type) })
+    for (const n of c.notes) done.problems.push(`style ${r.id}: ${n}`)
+    if (!c.color && !c.fill) continue
+    const textIds = new Set((shape.boundElements ?? []).filter((b) => b.type === 'text').map((b) => b.id))
+    els = els.map((e) => {
+      if (e.id === shape.id) return bump(e, { ...(c.color ? { strokeColor: c.color, customData: { ...e.customData, ...EXPLICIT } } : {}), ...(c.fill ? { backgroundColor: c.fill, fillStyle: 'solid' } : {}) })
+      if (c.color && textIds.has(e.id)) return bump(e, { strokeColor: c.color, customData: { ...e.customData, ...EXPLICIT } })
+      return e
+    })
+    done.restyled += 1
+  }
+
   for (const id of Array.isArray(req.remove) ? req.remove.map(String) : []) {
     const target = find(id)
     if (!target) {
       done.problems.push(`remove ${id}: not on the board`)
+      continue
+    }
+    if (isPiece(target)) {
+      done.problems.push(`remove ${id}: ${PIECE_REFUSAL}`)
       continue
     }
     // The element, its label, and any connection bound to it.
@@ -421,7 +464,7 @@ async function takeRequest({ seq, id, request }) {
     await sizeImages(request)
     if (conflict) return kg.requestDone(seq, waiting).catch(() => {})
     d = applyRequest(request ?? {})
-    setStatus(agentNotice({ added: d.seen.added, relabelled: d.relabelled, removedItems: d.seen.removedItems, removedExchanges: d.seen.removedExchanges, removedQuestions: d.seen.removedQuestions, removedAnswers: d.seen.removedAnswers, problems: d.problems }), d.problems.length > 0)
+    setStatus(agentNotice({ added: d.seen.added, relabelled: d.relabelled, restyled: d.restyled, removedItems: d.seen.removedItems, removedExchanges: d.seen.removedExchanges, removedQuestions: d.seen.removedQuestions, removedAnswers: d.seen.removedAnswers, problems: d.problems }), d.problems.length > 0)
   } catch (err) {
     d = { added: 0, relabelled: 0, removed: 0, problems: [err.message] }
   }
@@ -430,8 +473,6 @@ async function takeRequest({ seq, id, request }) {
 }
 
 // ---- questions on the board ----
-const QC = { fill: '#e1f5ee', ink: '#085041', line: '#1d9e75' } // the person's
-const AC = { fill: '#faeeda', ink: '#633806', line: '#ba7517' } // the agent's
 const uid = (p) => `${p}${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
 let holderEl = null
 let overlayEl = null // the board's panel, which holds the menu and the typing balloon above the editor
@@ -505,25 +546,23 @@ function updateArms() {
       retarget.set(b.id, tip)
       placed.set(handle.id, { x: handle.x, y: handle.y })
     }
-    const target = tip.target ? byId.get(tip.target) : null
-    const at = tipOf(tip, target, b)
-    const geo = armGeometry(b, at)
-    for (const [suffix, pts] of [['wedge', geo?.wedge], ['sides', geo?.sides]]) {
-      const arm = byId.get(`${b.id}-${suffix}`)
-      if (!arm) continue
-      const want = pts ? asLine(pts) : { x: b.x, y: b.y, points: [[0, 0], [0, 0]], width: 0, height: 0 }
-      const same = Math.abs(arm.x - want.x) < 0.5 && Math.abs(arm.y - want.y) < 0.5 && JSON.stringify(arm.points.map((q) => q.map(Math.round))) === JSON.stringify(want.points.map((q) => q.map(Math.round)))
-      if (!same) changes.set(arm.id, want)
-    }
-    if (handle && !retarget.has(b.id)) {
+    let at
+    if (tip.target && !byId.get(tip.target)) {
+      // The shape the arm pointed at is gone: the arm keeps pointing where it did.
+      at = tipPoint(b, byId)
+      if (at) retarget.set(b.id, { x: at.x, y: at.y })
+    } else at = tipOf(tip, tip.target ? byId.get(tip.target) : null, b)
+    if (at && handle && !retarget.has(b.id)) {
       const want = { x: at.x - HANDLE / 2, y: at.y - HANDLE / 2 }
       if (Math.abs(handle.x - want.x) > 0.5 || Math.abs(handle.y - want.y) > 0.5) changes.set(handle.id, want)
       placed.set(handle.id, want)
     }
   }
+  // The balloons, arms, answers and links as they are to look.
+  for (const [id, props] of exchangeChanges(live())) changes.set(id, { ...props, ...changes.get(id) })
   for (const [bid, tip] of retarget) {
     const b = byId.get(bid)
-    changes.set(bid, tagged({ ...tag(b), tip }))
+    changes.set(bid, { ...changes.get(bid), ...tagged({ ...tag(b), tip }) })
   }
   if (changes.size) patch(new Set(changes.keys()), (e) => changes.get(e.id))
   if (retarget.size) queueArms()
@@ -640,7 +679,8 @@ async function askQuestion(text, anchor, p, target, follow) {
   // The tip's handle: the one piece of the arm the person moves.
   const [handle] = convertToExcalidrawElements([{ type: 'ellipse', id: `${bid}-tip`, x: p.x - HANDLE / 2, y: p.y - HANDLE / 2, width: HANDLE, height: HANDLE, strokeColor: QC.line, backgroundColor: QC.line, fillStyle: 'solid', ...PLAIN }], { regenerateIds: false })
   arms.push({ ...handle, ...tagged({ role: 'tip', of: bid, exchange }) })
-  elements = elements.concat(arms)
+  // The arm's pieces go just under the balloon, so that its text is drawn over them.
+  elements = orderPieces(elements.concat(arms))
   patch(new Set([bid, textId]), (e) =>
     e.id === bid
       ? { strokeColor: QC.line, backgroundColor: QC.fill, fillStyle: 'solid', strokeWidth: 2, roundness: { type: 3 }, ...tagged({ role: 'question', qid, exchange, tip }) }
@@ -704,16 +744,47 @@ async function refreshPictures() {
   }
 }
 
+// Answers that could not be placed, not tried again whilst the board is open.
+const failedAnswers = new Set()
 // Places the agent's answers as notes joined to their questions.
 function placeAnswers(state) {
   if (!api) return
   for (const q of state.questions ?? []) {
     if (q.status !== 'answered' || !q.answer) continue
-    if (live().some((e) => tag(e)?.role === 'answer' && tag(e).qid === q.id)) continue
+    if (failedAnswers.has(q.id) || live().some((e) => tag(e)?.role === 'answer' && tag(e).qid === q.id)) continue
     const b = live().find((e) => tag(e)?.role === 'question' && tag(e).qid === q.id)
     if (!b) continue
     const nid = `a-${q.id}`
-    applyRequest({ add: [{ id: nid, kind: 'rectangle', text: `Agent: ${q.answer}`, x: b.x + 40, y: b.y + b.height + 40, width: 260, height: 70 }, { kind: 'line', from: b.id, to: nid }] }, { fit: false, plainLines: true })
+    const text = `Agent: ${q.answer}`
+    // The note goes in the nearest free space beside its question. Its size is
+    // known only once the text is laid out, so it is placed with an estimate,
+    // and, if its real size makes it cover something, moved once to the place
+    // its real size fits (see below).
+    const others = live().filter((e) => !e.containerId && e.id !== b.id).flatMap((e) => boxesOf(e))
+    const before = new Set(elements.map((e) => e.id))
+    const make = (spot, size) => applyRequest({ add: [{ id: nid, kind: 'rectangle', text, x: spot.x, y: spot.y, width: size.width, height: size.height }, { kind: 'line', from: b.id, to: nid }] }, { fit: false, plainLines: true })
+    const size = estimateNote(text)
+    let spot = placeNote({ balloon: b, size, others })
+    make(spot, size)
+    let made = live().find((e) => e.id === nid)
+    if (!made) {
+      // The note did not come out under its id: nothing of it is left half-made,
+      // and the question stays as it is.
+      replaceScene(elements.filter((e) => before.has(e.id)))
+      failedAnswers.add(q.id)
+      setStatus(`The answer to a question could not be placed on the board; the question is kept.`, true)
+      continue
+    }
+    // The note grows to its text: its real size may now cover something, and
+    // then the note itself (with its text, and its own id and tags) is moved,
+    // and its link redrawn; it is never taken off and made again.
+    if (made.height > size.height + 1 || made.width > size.width + 1) {
+      const real = { width: made.width, height: made.height }
+      if (overlapsAny({ x: made.x, y: made.y, ...real }, others, 8)) {
+        spot = placeNote({ balloon: b, size: real, others })
+        replaceScene(moveAnswer(elements, nid, spot, b))
+      }
+    }
     const link = live().find((e) => e.type === 'line' && e.startBinding?.elementId === b.id && e.endBinding?.elementId === nid)
     const note = live().find((e) => e.id === nid)
     const textId = (note?.boundElements ?? []).find((x) => x.type === 'text')?.id
@@ -724,6 +795,16 @@ function placeAnswers(state) {
           ? { strokeColor: AC.ink, ...tagged({ role: 'answer-text', exchange: q.exchange }) }
           : { strokeColor: AC.line, strokeWidth: 2, ...tagged({ role: 'link', exchange: q.exchange, qid: q.id }) },
     )
+    // The link goes just under the balloon, with its arm, so that no text lies under it.
+    replaceScene(orderPieces(elements))
+    // The question and its answer are brought wholly into view, by the least
+    // movement of the view (zooming out only when both cannot fit).
+    const shown = live().find((e) => e.id === nid)
+    if (shown) {
+      const st = api.getAppState()
+      const v = viewFor({ view: { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, width: st.width, height: st.height }, boxes: [b, shown] })
+      if (v) api.updateScene({ appState: { scrollX: v.scrollX, scrollY: v.scrollY, zoom: { value: v.zoom } } })
+    }
   }
 }
 
@@ -895,7 +976,8 @@ export async function mountBoard(container) {
   })
   const signals = el('span', 'board-signals')
   signals.append(editing, reviewButton, notesButton)
-  head.append(signals, placeBox, statusEl)
+  const sessionChip = createSessionChip(kg, container)
+  head.append(signals, placeBox, statusEl, sessionChip.chip)
   const holder = el('div', 'board-canvas')
   holder.dataset.ui = 'board-canvas'
   holderEl = holder
@@ -911,11 +993,13 @@ export async function mountBoard(container) {
   conflictEl = el('div', 'board-problem board-conflict')
   conflictEl.hidden = true
   sidecarEl = el('div', 'board-problem')
-  container.replaceChildren(head, conflictEl, sidecarEl, body, menuEl)
+  container.replaceChildren(head, conflictEl, sidecarEl, body, menuEl, sessionChip.menu)
   showSidecar({ problem: info.problem })
   showState(info.state ?? boardState)
   kg.onState(showState)
   kg.onPlaced(showPlace)
+  kg.onSessions(sessionChip.update)
+  kg.sessions().then((d) => sessionChip.update(d), () => {})
   kg.onStatus((s) => (typeof s === 'string' ? setStatus(s) : setStatus(s?.text ?? '', s?.error === true)))
   kg.onSidecar(showSidecar)
   kg.onRenamePrompt(promptRename)
@@ -944,6 +1028,9 @@ export async function mountBoard(container) {
   // that look only when the person changes the board, so that opening a board
   // writes nothing.
   if (elements.some(offStyle)) elements = restoreElements(straighten(elements), null, { refreshDimensions: true })
+  // The questions and answers take the see-through look as the board is read, so
+  // that opening a board does not write it (nor mark it changed).
+  elements = withExchangeLook(elements)
   // The scene as read is the scene saved, so that opening writes nothing.
   savedSig = sceneSignature(elements, initialFiles)
   rebase = true

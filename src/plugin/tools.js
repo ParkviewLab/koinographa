@@ -42,16 +42,17 @@ export const TOOLS = [
   {
     name: 'board_change',
     description:
-      "Changes a Koinographa board's drawing: add shapes, text, images and connections (a shape takes an optional width and height: equal width and height make a circle from an ellipse and a square from a rectangle; with neither, the default size); relabel or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or why the change waits. Koinographa opens each board in a tab: for a change the person asked for, it opens the board in a tab in front, or brings its tab to the front; for one that is your own initiative (say unasked), it opens the board in a tab behind the one in use, or makes the change where the board is. A change waits only when Koinographa is not running, when another board of the same name is open there, or when the person must first choose between their edits and the copy on disk. Without a board, acts on the one board attached to this session. To make a new board, give newBoard, a name that says what the board is for. " + KOINO,
+      "Changes a Koinographa board's drawing: add shapes, text, images and connections (a shape takes an optional width and height: equal width and height make a circle from an ellipse and a square from a rectangle; with neither, the default size); relabel, recolour (style) or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or why the change waits. Koinographa opens each board in a tab: for a change the person asked for, it opens the board in a tab in front, or brings its tab to the front; for one that is your own initiative (say unasked), it opens the board in a tab behind the one in use, or makes the change where the board is. A change waits only when Koinographa is not running, when another board of the same name is open there, or when the person must first choose between their edits and the copy on disk. Without a board, acts on the one board attached to this session. To make a new board, give newBoard, a name that says what the board is for. " + KOINO,
     inputSchema: {
       type: 'object',
       properties: {
         board: BOARD,
         newBoard: { type: 'string', description: "A name for a new Koinographa board, saying what it is for; numbered if another board has it. The board is made for this session as a draft in Koinographa, opened in a tab (in front, or behind when unasked), and the change is made on it. Give it in place of board." },
         unasked: { type: 'boolean', description: 'True when the person did not ask for this change and it is your own initiative: Koinographa then brings nothing to the front, opening a board that is not open in a tab behind the one in use; with Koinographa not running, the change waits until the board is next opened. Leave it out for a change the person asked for: Koinographa then opens the board in a tab in front, or brings its tab to the front (at its next start, when it is not running).' },
-        add: { type: 'array', description: 'Items: { id?, kind: rectangle|ellipse|diamond|text|image|arrow|line, text?, x?, y?, path? (image: an absolute path to a png, jpg, gif, webp or svg), width?, height? (rectangle, ellipse, diamond, image: in board units, at most 20000 a side; a value that is not a number above 0 is not taken, and one over 20000 is cut to it, each said under Problems in the reply; give both and equal for a circle or a square; an image given one of the two keeps its proportions, given both is drawn at exactly that size and may be distorted), from?, to? (arrow, line: shape ids) }', items: { type: 'object' } },
+        add: { type: 'array', description: 'Items: { id?, kind: rectangle|ellipse|diamond|text|image|arrow|line, text?, x?, y?, path? (image: an absolute path to a png, jpg, gif, webp or svg), width?, color?, fill? (HTML hex codes #rgb, #rgba, #rrggbb or #rrggbbaa, any case, the last digits being the transparency, as in #00112277: color for the outline and label, the letters of a text, the stroke of a line or arrow; fill for the inside of a rectangle, ellipse or diamond; a shape given neither keeps the ink of the board, a code not of those forms is not taken and is said under Problems), height? (rectangle, ellipse, diamond, image: in board units, at most 20000 a side; a value that is not a number above 0 is not taken, and one over 20000 is cut to it, each said under Problems in the reply; give both and equal for a circle or a square; an image given one of the two keeps its proportions, given both is drawn at exactly that size and may be distorted), from?, to? (arrow, line: shape ids) }', items: { type: 'object' } },
+        style: { type: 'array', description: 'Recolour shapes already on the board: { id, color?, fill? }, the same hex codes as in add. color is the outline and the label (the letters of a text, the stroke of a line or arrow); fill is the inside of a rectangle, ellipse or diamond.', items: { type: 'object', properties: { id: { type: 'string' }, color: { type: 'string' }, fill: { type: 'string' } } } },
         relabel: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } } } },
-        remove: { type: 'array', items: { type: 'string' } },
+        remove: { type: 'array', description: 'Shape ids to remove. A part of a question or an answer is refused: use removeExchange.', items: { type: 'string' } },
         removeExchange: { type: 'array', description: 'Exchange ids (x…) of settled questions to remove from the board, with every balloon, answer and link in them; say in the conversation which and why.', items: { type: 'string' } },
       },
     },
@@ -84,6 +85,7 @@ export function describeOutcome(o) {
   const parts = []
   if (o.added) parts.push(`added ${o.added}`)
   if (o.relabelled) parts.push(`relabelled ${o.relabelled}`)
+  if (o.restyled) parts.push(`recoloured ${o.restyled}`)
   if (o.removed) parts.push(`removed ${o.removed}`)
   if (o.reviewed) parts.push('marked the review done')
   if (o.answered) parts.push(`placed ${plural(o.answered, 'answer')} on the board`)
@@ -221,7 +223,7 @@ export function createTools({ context, waitMs = 4000 }) {
     const problems = []
     const request = {}
     if (Array.isArray(args.add) && args.add.length) request.add = await checkImages(args.add, problems)
-    for (const k of ['relabel', 'remove', 'removeExchange']) if (Array.isArray(args[k]) && args[k].length) request[k] = args[k]
+    for (const k of ['relabel', 'style', 'remove', 'removeExchange']) if (Array.isArray(args[k]) && args[k].length) request[k] = args[k]
     if (request.add && !request.add.length) delete request.add
     // A change the person asked for opens its board in a tab in front, or
     // brings it to the front; one the agent chose to make (`unasked`) opens

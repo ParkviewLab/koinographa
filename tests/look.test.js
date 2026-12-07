@@ -104,3 +104,49 @@ describe('naming a shape for the person', () => {
     expect(shapeName('mystery')).toBe('a shape')
   })
 })
+
+import { balloonPath, exchangeChanges, withExchangeLook } from '../src/renderer/src/questions.js'
+import { SEE_THROUGH, LINK_WIDTH, QC, AC } from '../src/renderer/src/look.js'
+
+describe('the see-through look of questions and answers', () => {
+  const rect = (id, role, extra = {}) => ({ id, type: 'rectangle', x: 0, y: 0, width: 240, height: 70, strokeColor: '#1d9e75', backgroundColor: '#e1f5ee', opacity: 100, strokeWidth: 2, version: 1, customData: { koinographa: { role, qid: 'q1', exchange: 'x1', tip: { x: 400, y: 35 }, ...extra } } })
+  const piece = (id, role, extra = {}) => ({ id, type: 'line', x: 0, y: 0, width: 1, height: 1, points: [[0, 0], [1, 1]], strokeColor: '#000', backgroundColor: 'transparent', opacity: 100, strokeWidth: 2, version: 1, customData: { koinographa: { role, exchange: 'x1', ...extra } } })
+  const exchange = () => [rect('b-q1', 'question'), piece('b-q1-wedge', 'arm', { of: 'b-q1' }), piece('b-q1-sides', 'arm', { of: 'b-q1' }), { ...piece('b-q1-tip', 'tip'), type: 'ellipse' }, rect('a-q1', 'answer'), piece('l1', 'link', { qid: 'q1' })]
+
+  it('draws a balloon and its arm as one closed path, the arm reaching the tip', () => {
+    const path = balloonPath({ x: 0, y: 0, width: 240, height: 70 }, { x: 400, y: 35 })
+    expect(path[0]).toEqual(path[path.length - 1])
+    expect(path.some((p) => p.x === 400 && p.y === 35)).toBe(true)
+    // the arm leaves the right side: both its base points are on x = 240
+    expect(path.filter((p) => p.x === 240).length).toBeGreaterThanOrEqual(3)
+    const xs = path.map((p) => p.x)
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(0)
+    // without an arm it is the rounded rectangle alone
+    const plain = balloonPath({ x: 0, y: 0, width: 240, height: 70 }, { x: 100, y: 30 })
+    expect(Math.max(...plain.map((p) => p.x))).toBe(240)
+  })
+  it('asks for opacity, thickness and the one-path balloon, and for nothing already so', () => {
+    const els = exchange()
+    const ch = exchangeChanges(els)
+    expect(ch.get('b-q1')).toMatchObject({ strokeColor: 'transparent', backgroundColor: `${QC.fill}01` })
+    expect(ch.get('b-q1')).not.toHaveProperty('opacity')
+    expect(ch.get('b-q1-wedge')).toMatchObject({ strokeColor: 'transparent', backgroundColor: QC.fill, opacity: SEE_THROUGH })
+    expect(ch.get('b-q1-sides')).toMatchObject({ strokeColor: QC.line, opacity: SEE_THROUGH })
+    expect(ch.get('b-q1-wedge').points.length).toBeGreaterThan(10)
+    expect(ch.get('b-q1-tip')).toEqual({ opacity: SEE_THROUGH })
+    expect(ch.get('a-q1')).toEqual({ strokeColor: AC.line, backgroundColor: AC.fill, opacity: SEE_THROUGH })
+    expect(ch.get('l1')).toEqual({ strokeWidth: LINK_WIDTH, opacity: SEE_THROUGH })
+    expect(SEE_THROUGH).toBe(85)
+    expect(LINK_WIDTH).toBe(4)
+    // done once, nothing is asked again
+    const done = withExchangeLook(els)
+    expect(done.find((e) => e.id === 'l1')).toMatchObject({ opacity: 85, strokeWidth: 4, version: 2 })
+    expect(exchangeChanges(done).size).toBe(0)
+    expect(withExchangeLook(done)).toBe(done)
+  })
+  it('leaves the text at full strength', () => {
+    const t = { id: 't', type: 'text', opacity: 100, version: 1, customData: { koinographa: { role: 'answer-text', exchange: 'x1' } } }
+    expect(exchangeChanges([t]).size).toBe(0)
+    expect(exchangeChanges([{ ...t, opacity: 85 }]).get('t')).toEqual({ opacity: 100 })
+  })
+})

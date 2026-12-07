@@ -14,6 +14,7 @@ import { mkdir, readFile, rm, access } from 'node:fs/promises'
 import { watch } from 'node:fs'
 import { join, basename } from 'node:path'
 import { createHash } from 'node:crypto'
+import { INK, DEFAULT_INKS } from '../renderer/src/look.js'
 import { pairOf, derivedDir, readDrawing, readSidecar, sidecarText, writeAtomic, movePair, exists, sameFile, removeLeftovers } from './files.js'
 
 // The board's ground, the editor's background colour.
@@ -117,6 +118,13 @@ export function rendition(elements, { title = null, state = NO_STATE, imagePath 
     const t = textOf(e)
     return t ? `[${id}] "${t.replace(/\n/g, ' ')}"` : `[${id}]`
   }
+  // A colour is told only when it is not the board's own: a stroke other than its ink (or one an
+  // agent gave explicitly, black included) and a fill that is not transparent.
+  const hue = (e) => {
+    const stroke = typeof e.strokeColor === 'string' && e.strokeColor !== 'transparent' && (e.customData?.explicitInk || (e.strokeColor.toLowerCase() !== INK && !DEFAULT_INKS.has(e.strokeColor.toLowerCase()))) ? ` color ${e.strokeColor}` : ''
+    const bg = typeof e.backgroundColor === 'string' && e.backgroundColor !== 'transparent' && !/^#(?:[0-9a-f]{3}0|[0-9a-f]{6}00)$/i.test(e.backgroundColor) && e.type !== 'text' ? ` fill ${e.backgroundColor}` : ''
+    return stroke + bg
+  }
   const pos = (e) => `(${Math.round(e.x)}, ${Math.round(e.y)}) ${Math.round(e.width)}×${Math.round(e.height)}`
   const lines = [`# Board${title ? `: ${title}` : ''}`, '']
   lines.push(
@@ -137,7 +145,7 @@ export function rendition(elements, { title = null, state = NO_STATE, imagePath 
     '## Shapes',
   )
   const shapes = live.filter((e) => SHAPES.has(e.type)).sort((a, b) => a.y - b.y || a.x - b.x)
-  for (const e of shapes) lines.push(`- [${e.id}] ${e.type} "${textOf(e).replace(/\n/g, ' ')}" at ${pos(e)}`)
+  for (const e of shapes) lines.push(`- [${e.id}] ${e.type} "${textOf(e).replace(/\n/g, ' ')}" at ${pos(e)}${hue(e)}`)
   if (!shapes.length) lines.push('- (none)')
   lines.push('', '## Connections')
   const links = live.filter((e) => e.type === 'arrow' || e.type === 'line')
@@ -147,13 +155,13 @@ export function rendition(elements, { title = null, state = NO_STATE, imagePath 
     const t = textOf(e)
     // An arrow without arrowheads is a line: a line an agent draws between shapes is stored so.
     const arrow = e.type === 'arrow' && !(e.startArrowhead === null && e.endArrowhead === null) ? '→' : '—'
-    lines.push(`- [${e.id}] ${from ? label(from) : '(unattached)'} ${arrow} ${to ? label(to) : '(unattached)'}${t ? ` labelled "${t.replace(/\n/g, ' ')}"` : ''}`)
+    lines.push(`- [${e.id}] ${from ? label(from) : '(unattached)'} ${arrow} ${to ? label(to) : '(unattached)'}${t ? ` labelled "${t.replace(/\n/g, ' ')}"` : ''}${hue(e)}`)
   }
   if (!links.length) lines.push('- (none)')
   const free = live.filter((e) => e.type === 'text' && !e.containerId)
   if (free.length) {
     lines.push('', '## Free text')
-    for (const e of free) lines.push(`- [${e.id}] "${(e.originalText ?? e.text).replace(/\n/g, ' ')}" at (${Math.round(e.x)}, ${Math.round(e.y)})`)
+    for (const e of free) lines.push(`- [${e.id}] "${(e.originalText ?? e.text).replace(/\n/g, ' ')}" at (${Math.round(e.x)}, ${Math.round(e.y)})${hue(e)}`)
   }
   const images = live.filter((e) => e.type === 'image')
   if (images.length) {

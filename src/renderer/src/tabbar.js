@@ -69,7 +69,13 @@ function render(s) {
         e.stopPropagation()
         bar.close(t.id)
       })
-      el.append(name, close)
+      // A dot on a board attached to at least one session.
+      if (t.sessions?.length) {
+        const dot = document.createElement('span')
+        dot.className = 'dot'
+        dot.title = `Attached to: ${t.sessions.join(', ')}`
+        el.append(name, dot, close)
+      } else el.append(name, close)
       el.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return
         drag = { id: t.id, x: e.screenX, y: e.screenY, started: false, el, pointerId: e.pointerId }

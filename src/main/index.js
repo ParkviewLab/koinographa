@@ -21,10 +21,11 @@ import { watch } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { VERSION } from './version.js'
 import { helpMenu } from './legal.js'
-import { pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, movePair, DRAWING, SIDECAR } from './files.js'
+import { home, pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, movePair, DRAWING, SIDECAR } from './files.js'
 import { loadSettings, noteRecent as recordRecent } from './settings.js'
 import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder, newSessionBoard, newDraftPath } from './attachments.js'
 import { runningSessions, sessionsDir, sessionLabel } from './sessions.js'
+import { loadBoardSessions, loadAttachedNames } from './boardsessions.js'
 import { moveRequests, writeAppMarker, clearAppMarkerSync, showDir, takeShowAsks } from './requests.js'
 import { createRegistry, openCheck, openIfFree, openPlanned, settleEvery, createRecorder, clashMessage, renameRefusal, takeAsks, startPlan, readOpenRecord, saveOpenRecord } from './tabs.js'
 import { createSlot } from './slot.js'
@@ -94,10 +95,27 @@ function layout(winId) {
   }
 }
 
+// The sessions each board is attached to (board path to the sessions' names),
+// for the dots on the tabs and the chip in each board's header; reloaded at
+// every refresh and whenever the settings or a session's record change.
+let attachedNow = new Map()
+async function loadAttached() {
+  attachedNow = await loadAttachedNames().catch(() => new Map())
+}
+// Tells each open board page what its chip says.
+async function pushChips() {
+  for (const id of reg.all().map((t) => t.id)) {
+    const d = slotOf(id)?.drawing
+    if (!d) continue
+    const { text, names } = await loadBoardSessions(d).catch(() => ({ text: 'No session', names: [] }))
+    sendTo(id, 'board:sessions', { text, names })
+  }
+}
+
 function pushBar(winId) {
   const w = wins.get(winId)
   if (!w || !live(w.bar.webContents)) return
-  const tabs = reg.tabsOf(winId).map((id) => ({ id, ...(slotOf(id)?.describe() ?? { name: '', draft: false }) }))
+  const tabs = reg.tabsOf(winId).map((id) => ({ id, ...(slotOf(id)?.describe() ?? { name: '', draft: false }), sessions: attachedNow.get(slotOf(id)?.drawing) ?? [] }))
   w.bar.webContents.send('tabs:state', { tabs, front: reg.frontOf(winId) })
 }
 
@@ -130,8 +148,21 @@ async function refresh() {
     pushBar(id)
     title(id)
   }
+  // The dots and the chips are filled when their data has been read, not before
+  // the window is laid out.
+  showAttached()
   await record()
   await buildMenu()
+}
+
+// Reads the attachments and draws the dots on the tabs and the headers' chips.
+function showAttached() {
+  return loadAttached()
+    .then(() => {
+      for (const id of reg.windowIds()) pushBar(id)
+      return pushChips()
+    })
+    .catch(() => {})
 }
 
 function focusFront(winId) {
@@ -750,7 +781,7 @@ const homeWatchers = []
 let menuSignature = null
 async function menuInputs() {
   const sessions = await runningSessions().catch(() => [])
-  return JSON.stringify([sessions.map((r) => [r.id, sessionLabel(r)]), await listDrafts()])
+  return JSON.stringify([sessions.map((r) => [r.id, sessionLabel(r)]), await listDrafts(), [...(await loadAttachedNames().catch(() => new Map()))]])
 }
 async function watchHome() {
   menuSignature = await menuInputs()
@@ -763,9 +794,11 @@ async function watchHome() {
       if (sig === menuSignature) return
       menuSignature = sig
       buildMenu().catch(() => {})
+      // An attachment or a title changed elsewhere (an agent, a hook).
+      showAttached()
     }, 500)
   }
-  for (const d of [sessionsDir(), draftsDir()]) {
+  for (const d of [sessionsDir(), draftsDir(), home()]) {
     try {
       await mkdir(d, { recursive: true })
       const w = watch(d, later)
@@ -1040,6 +1073,19 @@ function registerIpc() {
   ipcMain.handle('board:rename', (e, token, name) => {
     const tabId = tabOfSender(e.sender)
     return write(e, token, () => command(() => rename(tabId, name)))
+  })
+  // The header's chip: the sessions of the page's board, to attach to or detach
+  // from by the Board menu's own path (toggleSession).
+  ipcMain.handle('board:sessions', async (e) => {
+    const d = slotFor(e)?.drawing
+    return d ? loadBoardSessions(d) : { attached: [], others: [], text: 'No session', names: [] }
+  })
+  ipcMain.handle('board:session-toggle', async (e, id) => {
+    const tabId = tabOfSender(e.sender)
+    if (typeof id !== 'string') return null
+    await command(() => toggleSession(tabId, id))
+    const d = slotOf(tabId)?.drawing
+    return d ? loadBoardSessions(d) : null
   })
   ipcMain.handle('board:flushed', (e, report) => slotFor(e)?.flushed(report))
   // The tab bars.

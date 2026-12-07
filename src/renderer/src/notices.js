@@ -34,6 +34,7 @@ export function agentNotice(d) {
   const did = []
   if (added.length) did.push(`added ${list(added)}`)
   if (d.relabelled) did.push(`relabelled ${count(d.relabelled, 'shape')}`)
+  if (d.restyled) did.push(`recoloured ${count(d.restyled, 'shape')}`)
   const gone = nouns.filter((k) => d.removedItems?.[k]).map((k) => count(d.removedItems[k], k))
   if (d.removedExchanges) gone.push(exchangeWords(d.removedExchanges, d.removedQuestions ?? 0, d.removedAnswers ?? 0))
   if (gone.length) did.push(`removed ${list(gone)}`)

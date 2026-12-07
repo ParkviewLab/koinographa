@@ -1,0 +1,184 @@
+// SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Questions and answers as elements: their order, the note that grows and is
+// moved, a tip whose target is gone, the colours an agent gives; with
+// Excalidraw's own `restoreElements` and `convertToExcalidrawElements`.
+import { describe, it, expect, beforeAll } from 'vitest'
+import { loadExcalidraw } from './helpers/excalidraw.js'
+import { balloonPath, asLine, exchangeChanges, withExchangeLook, orderPieces, orphanedExchanges, moveAnswer, tipPoint, isPiece } from '../src/renderer/src/questions.js'
+import { markInks } from '../src/renderer/src/colours.js'
+import { boxesOf, placeNote } from '../src/renderer/src/placing.js'
+import { EXPLICIT, QC, AC, INK, straighten } from '../src/renderer/src/look.js'
+
+let X
+beforeAll(async () => {
+  X = await loadExcalidraw()
+})
+
+const k = (d) => ({ customData: { koinographa: d } })
+const base = { version: 1, versionNonce: 1, isDeleted: false, angle: 0, roughness: 0, strokeStyle: 'solid', opacity: 100, groupIds: [], frameId: null, seed: 1, boundElements: [], locked: false, fillStyle: 'solid', strokeWidth: 2 }
+const restore = (els) => X.restoreElements(JSON.parse(JSON.stringify(els)), null)
+const ids = (els) => els.filter((e) => !e.isDeleted).map((e) => e.id)
+
+// A question as the board made it before this look: the order of askQuestion.
+function oldExchange({ target = 's1', withAnswer = true } = {}) {
+  const s1 = { ...base, id: 's1', type: 'rectangle', x: 0, y: 400, width: 200, height: 100, strokeColor: INK, backgroundColor: 'transparent' }
+  const b = { ...base, id: 'b-q1', type: 'rectangle', x: 60, y: 100, width: 240, height: 70, strokeColor: QC.line, backgroundColor: QC.fill, roundness: { type: 3 }, boundElements: [{ id: 't1', type: 'text' }], ...k({ role: 'question', qid: 'q1', exchange: 'x1', tip: target ? { target, fx: 0.5, fy: 0.5 } : { x: 100, y: 450 } }) }
+  const t1 = { ...base, id: 't1', type: 'text', x: 70, y: 120, width: 200, height: 25, text: 'Why?', originalText: 'Why?', fontSize: 20, fontFamily: 2, containerId: 'b-q1', textAlign: 'center', verticalAlign: 'middle', lineHeight: 1.25, strokeColor: QC.ink, backgroundColor: 'transparent', ...k({ role: 'question-text', exchange: 'x1' }) }
+  const wedge = { ...base, id: 'b-q1-wedge', type: 'line', x: 60, y: 100, width: 1, height: 1, points: [[0, 0], [1, 1]], strokeColor: 'transparent', backgroundColor: QC.fill, locked: true, ...k({ role: 'arm', of: 'b-q1', exchange: 'x1' }) }
+  const sides = { ...wedge, id: 'b-q1-sides', strokeColor: QC.line, backgroundColor: 'transparent' }
+  const handle = { ...base, id: 'b-q1-tip', type: 'ellipse', x: 94, y: 444, width: 12, height: 12, strokeColor: QC.line, backgroundColor: QC.line, ...k({ role: 'tip', of: 'b-q1', exchange: 'x1' }) }
+  const out = [s1, b, t1, wedge, sides, handle]
+  if (withAnswer) {
+    const a = { ...base, id: 'a-q1', type: 'rectangle', x: 100, y: 210, width: 260, height: 70, strokeColor: AC.line, backgroundColor: AC.fill, boundElements: [{ id: 't2', type: 'text' }, { id: 'l1', type: 'line' }], ...k({ role: 'answer', qid: 'q1', exchange: 'x1' }) }
+    const t2 = { ...t1, id: 't2', containerId: 'a-q1', text: 'Agent: because', originalText: 'Agent: because', strokeColor: AC.ink, ...k({ role: 'answer-text', exchange: 'x1' }) }
+    const link = { ...base, id: 'l1', type: 'line', x: 180, y: 170, points: [[0, 0], [30, 40]], width: 30, height: 40, strokeColor: AC.line, backgroundColor: 'transparent', startBinding: { elementId: 'b-q1', focus: 0, gap: 4 }, endBinding: { elementId: 'a-q1', focus: 0, gap: 4 }, ...k({ role: 'link', exchange: 'x1', qid: 'q1' }) }
+    out.push(a, t2, link)
+  }
+  return out
+}
+
+describe('the order the pieces are drawn in', () => {
+  it('draws the balloon text over the arm and the links, never under them', () => {
+    const board = oldExchange()
+    const after = withExchangeLook(restore(board))
+    const order = ids(after)
+    // fill, outline and link just before the balloon; the text straight after its rectangle
+    expect(order.indexOf('b-q1-wedge')).toBe(order.indexOf('b-q1') - 3)
+    expect(order.slice(order.indexOf('b-q1') - 3, order.indexOf('b-q1') + 2)).toEqual(['b-q1-wedge', 'b-q1-sides', 'l1', 'b-q1', 't1'])
+    expect(order.indexOf('a-q1') + 1).toBe(order.indexOf('t2'))
+    expect(order.indexOf('b-q1-tip')).toBeGreaterThan(order.indexOf('t1'))
+  })
+  it('is a fixed point, and survives the editor restoring the scene', () => {
+    const once = withExchangeLook(restore(oldExchange()))
+    expect(withExchangeLook(once)).toBe(once)
+    expect(orderPieces(once)).toBe(once)
+    const again = withExchangeLook(restore(once))
+    expect(ids(again)).toEqual(ids(once))
+    expect(exchangeChanges(again.filter((e) => !e.isDeleted)).size).toBe(0)
+    expect([...orphanedExchanges(again)]).toEqual([])
+  })
+  it('puts a new question\'s arm under its balloon as askQuestion appends it', () => {
+    const [s1, b, t1, wedge, sides, handle] = oldExchange({ withAnswer: false })
+    expect(ids(orderPieces([s1, b, t1, wedge, sides, handle]))).toEqual(['s1', 'b-q1-wedge', 'b-q1-sides', 'b-q1', 't1', 'b-q1-tip'])
+  })
+})
+
+describe('a note that grows and must move', () => {
+  it('keeps its id, its tags and its exchange, and orphans nothing', () => {
+    const [s1, b, t1, wedge, sides, handle] = oldExchange({ withAnswer: false })
+    const made = X.convertToExcalidrawElements([{ type: 'rectangle', id: 'a-q1', x: 100, y: 210, width: 260, height: 70, roughness: 0, label: { text: 'Agent: ' + 'word '.repeat(80), fontFamily: 2 } }], { regenerateIds: false })
+    expect(made[0].height).toBeGreaterThan(300)
+    const note = { ...made[0], ...k({ role: 'answer', qid: 'q1', exchange: 'x1' }) }
+    const text = { ...made[1], ...k({ role: 'answer-text', exchange: 'x1' }) }
+    const link = { ...base, id: 'l1', type: 'line', x: 180, y: 170, points: [[0, 0], [30, 40]], width: 30, height: 40, startBinding: { elementId: 'b-q1', focus: 0, gap: 4 }, endBinding: { elementId: 'a-q1', focus: 0, gap: 4 }, ...k({ role: 'link', exchange: 'x1', qid: 'q1' }) }
+    const els = X.restoreElements([s1, b, t1, wedge, sides, handle, note, text, link], null, { refreshDimensions: true })
+    expect([...orphanedExchanges(els)]).toEqual([])
+    const moved = moveAnswer(els, 'a-q1', { x: 400, y: 120 }, els.find((e) => e.id === 'b-q1'))
+    expect(ids(moved)).toEqual(ids(els))
+    const n = moved.find((e) => e.id === 'a-q1')
+    expect(n).toMatchObject({ x: 400, y: 120, isDeleted: false })
+    expect(n.customData.koinographa).toMatchObject({ role: 'answer', qid: 'q1', exchange: 'x1' })
+    const t = moved.find((e) => e.id === text.id)
+    expect(t.x - n.x).toBeCloseTo(els.find((e) => e.id === text.id).x - els.find((e) => e.id === 'a-q1').x, 5)
+    expect(moved.find((e) => e.id === 'l1').points.every((p) => p.every(Number.isFinite))).toBe(true)
+    expect([...orphanedExchanges(moved)]).toEqual([])
+    expect([...orphanedExchanges(restore(moved))]).toEqual([])
+  })
+})
+
+describe('a tip whose target shape is gone', () => {
+  it('keeps pointing where it did, with finite points, and settles', () => {
+    const board = oldExchange().filter((e) => e.id !== 's1')
+    const live = restore(board).filter((e) => !e.isDeleted)
+    const byId = new Map(live.map((e) => [e.id, e]))
+    expect(tipPoint(byId.get('b-q1'), byId)).toMatchObject({ x: 100, y: 450, lost: true })
+    const first = exchangeChanges(live)
+    for (const c of first.values()) if (c.points) expect(c.points.every((p) => p.every(Number.isFinite))).toBe(true)
+    expect(first.get('b-q1-wedge').points.length).toBeGreaterThan(10)
+    const done = withExchangeLook(live)
+    expect(exchangeChanges(done).size).toBe(0)
+  })
+  it('draws the balloon without an arm when no point is known', () => {
+    const path = balloonPath({ x: 0, y: 0, width: 240, height: 70 }, { x: NaN, y: 3 })
+    expect(path.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true)
+    expect(Math.max(...path.map((p) => p.x))).toBe(240)
+    expect(asLine([{ x: NaN, y: 1 }, { x: 2, y: 3 }]).points).toEqual([[0, 0], [0, 0]])
+    const noHandle = oldExchange().filter((e) => e.id !== 's1' && e.id !== 'b-q1-tip')
+    const live = restore(noHandle).filter((e) => !e.isDeleted)
+    expect(exchangeChanges(live).get('b-q1-wedge').points.every((p) => p.every(Number.isFinite))).toBe(true)
+  })
+})
+
+describe('colours given to several items', () => {
+  const skeleton = (items) => items.map(([id, color], i) => ({ type: 'rectangle', id, x: i * 300, y: 0, width: 200, height: 80, roughness: 0, ...(color ? { strokeColor: color } : {}), label: { text: id, fontFamily: 2, ...(color ? { strokeColor: color } : {}) } }))
+  const marked = (items) => {
+    const made = X.convertToExcalidrawElements(skeleton(items), { regenerateIds: false })
+    return markInks(made, items.map(([, c]) => c ?? null), EXPLICIT)
+  }
+  const label = (els, id) => els.find((e) => e.containerId === id)
+  it('marks each label by its container, whatever order Excalidraw returns them in', () => {
+    for (const items of [[['A', null], ['B', '#ff0000']], [['A', '#ff0000'], ['B', null]], [['A', null], ['B', '#000000'], ['C', '#00ff00']], [['A', '#000000'], ['B', null], ['C', '#0000ff']]]) {
+      const els = marked(items)
+      for (const [id, color] of items) {
+        const box = els.find((e) => e.id === id)
+        expect(Boolean(box.customData?.explicitInk)).toBe(Boolean(color))
+        expect(Boolean(label(els, id).customData?.explicitInk)).toBe(Boolean(color))
+        if (color) expect(label(els, id).strokeColor).toBe(color)
+      }
+    }
+  })
+  it('keeps a black label that was asked for, and the board ink for one that was not', () => {
+    const els = straighten(marked([['A', '#000000'], ['B', null]]))
+    expect(label(els, 'A').strokeColor).toBe('#000000')
+    expect(label(els, 'B').strokeColor).toBe(INK)
+  })
+})
+
+describe('where a note goes beside an arm that points left or up', () => {
+  const balloon = { x: 400, y: 400, width: 240, height: 70 }
+  const size = { width: 260, height: 70 }
+  const arm = (tip) => {
+    const e = { ...asLine(balloonPath(balloon, tip)), id: 'w', type: 'line' }
+    return boxesOf(e)
+  }
+  const hit = (p, o) => p.x < o.x + o.width && p.x + size.width > o.x && p.y < o.y + o.height && p.y + size.height > o.y
+  it('takes the arm\'s boxes from its points, and leaves the corner it encloses free', () => {
+    for (const tip of [{ x: 100, y: 435 }, { x: 520, y: 100 }]) {
+      const boxes = arm(tip)
+      expect(Math.min(...boxes.map((b) => b.x))).toBeLessThanOrEqual(Math.min(balloon.x, tip.x))
+      expect(Math.min(...boxes.map((b) => b.y))).toBeLessThanOrEqual(Math.min(balloon.y, tip.y))
+      const p = placeNote({ balloon, size, others: boxes.filter((b) => b.width * b.height < 1e9) })
+      for (const b of boxes) expect(hit(p, b)).toBe(false)
+      // free space to the right of the balloon is not judged taken
+      if (tip.x < balloon.x) expect(p).toEqual({ x: 400, y: 484 })
+    }
+  })
+  it('puts the nearest free place first, not a far slide of the first side', () => {
+    const others = [{ x: 380, y: 484, width: 280, height: 100 }, { x: 1500, y: 380, width: 10, height: 10 }]
+    const p = placeNote({ balloon, size, others })
+    // below is taken close in; right is free 14 units out and is chosen over a place two note widths along below
+    expect(p.x).toBe(654)
+    expect(p.y).toBe(400)
+  })
+})
+
+describe('the nearest free place with all four sides taken close in', () => {
+  it('is one step out to the right, not a far slide below', () => {
+    const balloon = { x: 400, y: 400, width: 240, height: 70 }
+    const size = { width: 260, height: 70 }
+    const others = [{ x: 380, y: 484, width: 280, height: 100 }, { x: 654, y: 380, width: 20, height: 100 }, { x: 0, y: 380, width: 386, height: 100 }, { x: 380, y: 300, width: 280, height: 60 }]
+    const p = placeNote({ balloon, size, others })
+    expect(p.y).toBe(400)
+    expect(p.x).toBeGreaterThan(654)
+    expect(Math.hypot(p.x - 400, p.y - 400)).toBeLessThan(400)
+  })
+})
+
+describe('the pieces of an exchange', () => {
+  it('are told by the exchange their tag carries', () => {
+    expect(oldExchange().filter(isPiece).map((e) => e.id)).toEqual(['b-q1', 't1', 'b-q1-wedge', 'b-q1-sides', 'b-q1-tip', 'a-q1', 't2', 'l1'])
+    expect(isPiece({ id: 'x', customData: { explicitInk: true } })).toBe(false)
+  })
+})

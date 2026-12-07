@@ -10,7 +10,7 @@
 //
 // This module imports nothing from Electron.
 
-import { readFile, readdir, mkdir, unlink } from 'node:fs/promises'
+import { readFile, readdir, mkdir, unlink, open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, basename } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -56,17 +56,85 @@ export function ownerPid(start = process.ppid, lookup = psLookup) {
 // its start (`start`), from the folder Claude Code was started in, and
 // otherwise only when the session has none yet: an agent that moves to
 // another folder during the session does not change it.
-export async function registerSession({ id, cwd, pid, start = false }) {
+export async function registerSession({ id, cwd, pid, start = false, transcript = null }) {
   const sid = cleanId(id)
   if (!sid) return null
   const before = await readSession(sid)
   const fresh = start || !before?.cwd
   const where = fresh && typeof cwd === 'string' && cwd ? cwd : (before?.cwd ?? null)
-  const record = { id: sid, cwd: where, pid: Number.isInteger(pid) ? pid : (before?.pid ?? null), at: before?.at ?? new Date().toISOString(), seenAt: new Date().toISOString() }
+  // The title the Claude app shows, read from the transcript Claude Code names
+  // to the hook. Only what was appended since the last search is searched; the
+  // title found before is kept when there is no newer one (or the file cannot
+  // be read).
+  let title = before?.title ?? null
+  let searched = before?.titleSearched ?? 0
+  if (typeof transcript === 'string' && transcript) {
+    const r = await searchTitle(transcript, { from: searched }).catch(() => null)
+    if (r) {
+      title = r.title ?? title
+      searched = r.size
+    }
+  }
+  const record = { id: sid, cwd: where, pid: Number.isInteger(pid) ? pid : (before?.pid ?? null), ...(title ? { title } : {}), ...(searched ? { titleSearched: searched } : {}), at: before?.at ?? new Date().toISOString(), seenAt: new Date().toISOString() }
   await mkdir(sessionsDir(), { recursive: true })
   await writeAtomic(sessionFile(sid), JSON.stringify(record, null, 2) + '\n')
   return record
 }
+
+const TITLE = /\{"type":"custom-title"[^\n]*\}/
+// The latest `custom-title` record of a session's transcript: the title the
+// Claude app shows. Read backwards from the end in chunks, stopping at the
+// first one found, and no further back than `maxBytes` (a transcript runs to
+// many megabytes) nor than `from`, the size the file had when it was last
+// searched (what lay before it holds nothing newer). Lines are split on the
+// newline byte and decoded whole, so a character cut by a chunk's edge is not
+// spoilt. Answers `{ title, size }`: the title, or null when there is none in
+// that span, and the file's size at the search. Only the file Claude Code
+// names to the hook is read, and nothing is written to it.
+const NEWLINE = 0x0a
+export async function searchTitle(file, { from = 0, maxBytes = 8 * 1024 * 1024, chunk = 64 * 1024 } = {}) {
+  const fh = await open(file, 'r')
+  try {
+    const { size } = await fh.stat()
+    const start0 = from > 0 && from <= size ? from : 0
+    const lo = Math.max(start0, size - maxBytes)
+    // Where `lo` falls on a line's start (the file's start, or where the last search ended).
+    const whole = lo === start0
+    let end = size
+    let tail = Buffer.alloc(0) // the beginning of the text after the chunk read last: a line that may be cut
+    while (end > lo) {
+      const start = Math.max(lo, end - chunk)
+      const buf = Buffer.alloc(end - start)
+      await fh.read(buf, 0, buf.length, start)
+      const bytes = Buffer.concat([buf, tail])
+      end = start
+      const first = start === lo && whole
+      const nl = bytes.indexOf(NEWLINE)
+      if (!first && nl < 0) {
+        tail = bytes
+        continue
+      }
+      // Without the first line, which the next chunk (or nothing, at the bound) completes.
+      const body = first ? bytes : bytes.subarray(nl + 1)
+      tail = first ? Buffer.alloc(0) : bytes.subarray(0, nl)
+      let from_ = body.length
+      for (let i = body.length - 1; i >= -1; i--) {
+        if (i >= 0 && body[i] !== NEWLINE) continue
+        const line = body.subarray(i + 1, from_).toString('utf8')
+        from_ = i
+        if (!TITLE.test(line)) continue
+        try {
+          const r = JSON.parse(line)
+          if (r?.type === 'custom-title' && typeof r.customTitle === 'string' && r.customTitle.trim()) return { title: r.customTitle.trim(), size }
+        } catch {}
+      }
+    }
+    return { title: null, size }
+  } finally {
+    await fh.close()
+  }
+}
+export const latestTitle = async (file, opts) => (await searchTitle(file, opts)).title
 
 export async function readSession(id) {
   const sid = cleanId(id)
@@ -126,9 +194,27 @@ export async function pruneSessions(now = Date.now()) {
 // How a session is named to the person: its folder (the home folder written
 // ~), when it started, and the start of its id.
 export function sessionLabel(r) {
+  if (typeof r?.title === 'string' && r.title.trim()) {
+    const { name, folder } = sessionName(r)
+    return folder ? `${name} · ${folder}` : name
+  }
   const t = r.at ? new Date(r.at) : null
   const when = t && !Number.isNaN(t.getTime()) ? `${t.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${t.toTimeString().slice(0, 5)}` : '?'
   const h = homedir()
   const folder = typeof r.cwd === 'string' && r.cwd ? (r.cwd === h || r.cwd.startsWith(`${h}/`) ? `~${r.cwd.slice(h.length)}` : r.cwd) : '?'
   return `${folder} · started ${when} · ${r.id.slice(0, 8)}`
+}
+
+const folderName = (cwd) => (typeof cwd === 'string' && cwd ? basename(cwd) || cwd : '')
+
+// A session as the person is shown it: `name` is its title, or without one
+// its folder's name and start time; `folder` is its folder's name, muted
+// beside a title (empty when there is no title, the name holding it).
+export function sessionName(r) {
+  const title = typeof r?.title === 'string' ? r.title.trim() : ''
+  const folder = folderName(r?.cwd)
+  if (title) return { name: title, folder }
+  const t = r?.at ? new Date(r.at) : null
+  const when = t && !Number.isNaN(t.getTime()) ? `${t.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${t.toTimeString().slice(0, 5)}` : ''
+  return { name: [folder || (r?.id ?? '?').slice(0, 8), when && `started ${when}`].filter(Boolean).join(' · '), folder: '' }
 }
