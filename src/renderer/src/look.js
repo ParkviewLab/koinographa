@@ -13,6 +13,17 @@ export const GROUND = '#0b1226'
 export const INK = '#f7f0d2'
 // Black, and an earlier, deeper yellow, are replaced by the board's ink.
 export const DEFAULT_INKS = new Set(['#1e1e1e', '#000000', '#f2e2a0'])
+// The colours of the person's questions and the agent's answers.
+export const QC = { fill: '#e1f5ee', ink: '#085041', line: '#1d9e75' }
+export const AC = { fill: '#faeeda', ink: '#633806', line: '#ba7517' }
+// Questions and answers are see-through, so that they read as something other
+// than the drawing and the drawing shows through where there is no free space
+// for them: the balloon with its arm and tip, the answer's note and the link
+// are this opaque, in fill and outline together (the element's `opacity`,
+// which a bound text does not inherit: Excalidraw draws each element with its
+// own), and the link is this thick. Their text stays at full strength.
+export const SEE_THROUGH = 85
+export const LINK_WIDTH = 4
 export const PLAIN = { roughness: 0, roundness: null }
 export const PLAIN_APP_STATE = { currentItemStrokeColor: INK, currentItemRoughness: 0, currentItemFontFamily: NORMAL_FONT, currentItemRoundness: 'sharp', currentItemArrowType: 'sharp' }
 

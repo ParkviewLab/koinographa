@@ -11,9 +11,9 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds, shapeName } from './questions.js'
+import { armGeometry, tipOf, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, withExchangeLook } from './questions.js'
 import { itemColours } from './colours.js'
-import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
+import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, QC, AC, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import { createSessionChip } from './sessionchip.js'
 import { connectionType, connectionHeads, kindOf } from './connections.js'
 import { agentNotice, nounOf } from './notices.js'
@@ -106,6 +106,7 @@ function showFromDisk(scene, from) {
   if (scene.files && api) api.addFiles(Object.values(scene.files))
   let els = restoreElements(scene.elements ?? [], null)
   if (els.some(offStyle)) els = restoreElements(straighten(els), null, { refreshDimensions: true })
+  els = withExchangeLook(els)
   elements = els
   knownVersion = getSceneVersion(els)
   api?.updateScene({ elements: els })
@@ -488,8 +489,6 @@ async function takeRequest({ seq, id, request }) {
 }
 
 // ---- questions on the board ----
-const QC = { fill: '#e1f5ee', ink: '#085041', line: '#1d9e75' } // the person's
-const AC = { fill: '#faeeda', ink: '#633806', line: '#ba7517' } // the agent's
 const uid = (p) => `${p}${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
 let holderEl = null
 let overlayEl = null // the board's panel, which holds the menu and the typing balloon above the editor
@@ -565,23 +564,17 @@ function updateArms() {
     }
     const target = tip.target ? byId.get(tip.target) : null
     const at = tipOf(tip, target, b)
-    const geo = armGeometry(b, at)
-    for (const [suffix, pts] of [['wedge', geo?.wedge], ['sides', geo?.sides]]) {
-      const arm = byId.get(`${b.id}-${suffix}`)
-      if (!arm) continue
-      const want = pts ? asLine(pts) : { x: b.x, y: b.y, points: [[0, 0], [0, 0]], width: 0, height: 0 }
-      const same = Math.abs(arm.x - want.x) < 0.5 && Math.abs(arm.y - want.y) < 0.5 && JSON.stringify(arm.points.map((q) => q.map(Math.round))) === JSON.stringify(want.points.map((q) => q.map(Math.round)))
-      if (!same) changes.set(arm.id, want)
-    }
     if (handle && !retarget.has(b.id)) {
       const want = { x: at.x - HANDLE / 2, y: at.y - HANDLE / 2 }
       if (Math.abs(handle.x - want.x) > 0.5 || Math.abs(handle.y - want.y) > 0.5) changes.set(handle.id, want)
       placed.set(handle.id, want)
     }
   }
+  // The balloons, arms, answers and links as they are to look.
+  for (const [id, props] of exchangeChanges(live())) changes.set(id, { ...props, ...changes.get(id) })
   for (const [bid, tip] of retarget) {
     const b = byId.get(bid)
-    changes.set(bid, tagged({ ...tag(b), tip }))
+    changes.set(bid, { ...changes.get(bid), ...tagged({ ...tag(b), tip }) })
   }
   if (changes.size) patch(new Set(changes.keys()), (e) => changes.get(e.id))
   if (retarget.size) queueArms()
@@ -1005,6 +998,9 @@ export async function mountBoard(container) {
   // that look only when the person changes the board, so that opening a board
   // writes nothing.
   if (elements.some(offStyle)) elements = restoreElements(straighten(elements), null, { refreshDimensions: true })
+  // The questions and answers take the see-through look as the board is read, so
+  // that opening a board does not write it (nor mark it changed).
+  elements = withExchangeLook(elements)
   // The scene as read is the scene saved, so that opening writes nothing.
   savedSig = sceneSignature(elements, initialFiles)
   rebase = true
