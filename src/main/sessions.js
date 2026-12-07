@@ -63,55 +63,78 @@ export async function registerSession({ id, cwd, pid, start = false, transcript 
   const fresh = start || !before?.cwd
   const where = fresh && typeof cwd === 'string' && cwd ? cwd : (before?.cwd ?? null)
   // The title the Claude app shows, read from the transcript Claude Code names
-  // to the hook; kept as it was when none is found this time.
-  const title = (typeof transcript === 'string' && transcript ? await latestTitle(transcript).catch(() => null) : null) ?? before?.title ?? null
-  const record = { id: sid, cwd: where, pid: Number.isInteger(pid) ? pid : (before?.pid ?? null), ...(title ? { title } : {}), at: before?.at ?? new Date().toISOString(), seenAt: new Date().toISOString() }
+  // to the hook. Only what was appended since the last search is searched; the
+  // title found before is kept when there is no newer one (or the file cannot
+  // be read).
+  let title = before?.title ?? null
+  let searched = before?.titleSearched ?? 0
+  if (typeof transcript === 'string' && transcript) {
+    const r = await searchTitle(transcript, { from: searched }).catch(() => null)
+    if (r) {
+      title = r.title ?? title
+      searched = r.size
+    }
+  }
+  const record = { id: sid, cwd: where, pid: Number.isInteger(pid) ? pid : (before?.pid ?? null), ...(title ? { title } : {}), ...(searched ? { titleSearched: searched } : {}), at: before?.at ?? new Date().toISOString(), seenAt: new Date().toISOString() }
   await mkdir(sessionsDir(), { recursive: true })
   await writeAtomic(sessionFile(sid), JSON.stringify(record, null, 2) + '\n')
   return record
 }
 
+const TITLE = /\{"type":"custom-title"[^\n]*\}/
 // The latest `custom-title` record of a session's transcript: the title the
 // Claude app shows. Read backwards from the end in chunks, stopping at the
 // first one found, and no further back than `maxBytes` (a transcript runs to
-// many megabytes). Answers null when there is none in that span. Only the
-// file Claude Code names to the hook is read, and nothing is written to it.
-const TITLE = /\{"type":"custom-title"[^\n]*\}/
-export async function latestTitle(file, { maxBytes = 8 * 1024 * 1024, chunk = 64 * 1024 } = {}) {
+// many megabytes) nor than `from`, the size the file had when it was last
+// searched (what lay before it holds nothing newer). Lines are split on the
+// newline byte and decoded whole, so a character cut by a chunk's edge is not
+// spoilt. Answers `{ title, size }`: the title, or null when there is none in
+// that span, and the file's size at the search. Only the file Claude Code
+// names to the hook is read, and nothing is written to it.
+const NEWLINE = 0x0a
+export async function searchTitle(file, { from = 0, maxBytes = 8 * 1024 * 1024, chunk = 64 * 1024 } = {}) {
   const fh = await open(file, 'r')
   try {
     const { size } = await fh.stat()
+    const start0 = from > 0 && from <= size ? from : 0
+    const lo = Math.max(start0, size - maxBytes)
+    // Where `lo` falls on a line's start (the file's start, or where the last search ended).
+    const whole = lo === start0
     let end = size
-    let tail = '' // the start of the text after the chunk read last, a line that may be cut
-    while (end > 0 && size - end < maxBytes) {
-      const start = Math.max(0, end - chunk)
+    let tail = Buffer.alloc(0) // the beginning of the text after the chunk read last: a line that may be cut
+    while (end > lo) {
+      const start = Math.max(lo, end - chunk)
       const buf = Buffer.alloc(end - start)
       await fh.read(buf, 0, buf.length, start)
-      const text = buf.toString('utf8') + tail
+      const bytes = Buffer.concat([buf, tail])
       end = start
-      // Only whole lines are judged: the first line of the text may be cut,
-      // and is joined to the chunk before.
-      const nl = text.indexOf('\n')
-      if (start > 0 && nl < 0) {
-        tail = text
+      const first = start === lo && whole
+      const nl = bytes.indexOf(NEWLINE)
+      if (!first && nl < 0) {
+        tail = bytes
         continue
       }
-      const whole = start === 0 ? text : text.slice(nl + 1)
-      tail = start === 0 ? '' : text.slice(0, nl)
-      const lines = whole.split('\n')
-      for (let i = lines.length - 1; i >= 0; i--) {
-        if (!TITLE.test(lines[i])) continue
+      // Without the first line, which the next chunk (or nothing, at the bound) completes.
+      const body = first ? bytes : bytes.subarray(nl + 1)
+      tail = first ? Buffer.alloc(0) : bytes.subarray(0, nl)
+      let from_ = body.length
+      for (let i = body.length - 1; i >= -1; i--) {
+        if (i >= 0 && body[i] !== NEWLINE) continue
+        const line = body.subarray(i + 1, from_).toString('utf8')
+        from_ = i
+        if (!TITLE.test(line)) continue
         try {
-          const r = JSON.parse(lines[i])
-          if (r?.type === 'custom-title' && typeof r.customTitle === 'string' && r.customTitle.trim()) return r.customTitle.trim()
+          const r = JSON.parse(line)
+          if (r?.type === 'custom-title' && typeof r.customTitle === 'string' && r.customTitle.trim()) return { title: r.customTitle.trim(), size }
         } catch {}
       }
     }
-    return null
+    return { title: null, size }
   } finally {
     await fh.close()
   }
 }
+export const latestTitle = async (file, opts) => (await searchTitle(file, opts)).title
 
 export async function readSession(id) {
   const sid = cleanId(id)

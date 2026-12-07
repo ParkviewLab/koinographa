@@ -3,10 +3,10 @@
 //
 // A session's title, read from its transcript, and how a session is named.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile, appendFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { latestTitle, registerSession, readSession, sessionName, sessionLabel } from '../src/main/sessions.js'
+import { latestTitle, searchTitle, registerSession, readSession, sessionName, sessionLabel } from '../src/main/sessions.js'
 
 let dir
 const saved = process.env.KOINOGRAPHA_HOME
@@ -38,6 +38,40 @@ describe('the title of a session', () => {
     const g = join(dir, 'wide.jsonl')
     await writeFile(g, rec({ type: 'custom-title', customTitle: 'Wide ' + 'w'.repeat(3000), sessionId: 's' }) + filler(50))
     expect(await latestTitle(g, { chunk: 500 })).toBe('Wide ' + 'w'.repeat(3000))
+  })
+  it('is read whole when a chunk ends inside a character of more than one byte', async () => {
+    const f = join(dir, 'utf8.jsonl')
+    await writeFile(f, filler(40) + rec({ type: 'custom-title', customTitle: 'Café plans 日本語', sessionId: 's' }) + filler(40))
+    for (let chunk = 5; chunk < 90; chunk++) expect(await latestTitle(f, { chunk })).toBe('Café plans 日本語')
+  })
+  it('is searched for only in what was appended since the last search', async () => {
+    const f = join(dir, 'inc.jsonl')
+    await writeFile(f, rec({ type: 'custom-title', customTitle: 'Old', sessionId: 's' }) + filler(100))
+    const first = await searchTitle(f)
+    expect(first.title).toBe('Old')
+    await appendFile(f, filler(100))
+    expect(await searchTitle(f, { from: first.size })).toMatchObject({ title: null })
+    await appendFile(f, rec({ type: 'custom-title', customTitle: 'New', sessionId: 's' }))
+    expect((await searchTitle(f, { from: first.size })).title).toBe('New')
+    // a file replaced by a shorter one is searched whole
+    await writeFile(f, rec({ type: 'custom-title', customTitle: 'Fresh', sessionId: 's' }))
+    expect((await searchTitle(f, { from: 99999 })).title).toBe('Fresh')
+  })
+  it('records how far it searched, keeps the title found before, and takes a newer one', async () => {
+    const f = join(dir, 'rec.jsonl')
+    await writeFile(f, rec({ type: 'custom-title', customTitle: 'One', sessionId: 's' }) + filler(50))
+    await registerSession({ id: 's9', cwd: dir, pid: 1, start: true, transcript: f })
+    const r1 = await readSession('s9')
+    expect(r1).toMatchObject({ title: 'One' })
+    expect(r1.titleSearched).toBeGreaterThan(50)
+    await appendFile(f, filler(50))
+    await registerSession({ id: 's9', pid: 1, transcript: f })
+    const r2 = await readSession('s9')
+    expect(r2.title).toBe('One')
+    expect(r2.titleSearched).toBeGreaterThan(r1.titleSearched)
+    await appendFile(f, rec({ type: 'custom-title', customTitle: 'Two', sessionId: 's' }))
+    await registerSession({ id: 's9', pid: 1, transcript: f })
+    expect((await readSession('s9')).title).toBe('Two')
   })
   it('is not looked for further back than the bound, and is null when there is none', async () => {
     const f = join(dir, 'bound.jsonl')
