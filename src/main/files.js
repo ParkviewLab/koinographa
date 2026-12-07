@@ -104,7 +104,7 @@ export async function writeAtomic(path, data) {
 
 // A temporary file is left over when the process that wrote it is this one or
 // has ended, or when it is older than any write takes. Another process (the
-// board tools' server of phase 3) may be writing the board's files at the
+// board tools' server) may be writing the board's files at the
 // same moment, and its temporary file is not touched.
 export const LEFTOVER_AGE_MS = 10 * 60 * 1000
 function running(pid) {

@@ -13,7 +13,7 @@ Koinographa is a desktop app for boards: drawings on which a person and AI agent
 
 ## Why it exists
 
-Most of the exchange between a person and an agent is text in a conversation, which suits instructions and answers and suits poorly anything that has a shape: a design, a layout, the relations among parts. Pointing at a thing is easier than describing it. [garnet-scoping](https://github.com/ParkviewLab/garnet-scoping), the lab's app that shows what each Claude Code session is doing, first gave each session a board of its own, and showed that drawing to explain, and asking a question of the exact thing it concerns, are worth having. But a board tied to one session ends with the session, cannot be shared by the several sessions that work on one design, and cannot be kept with the rest of the person's notes. Koinographa makes the board a thing of its own.
+Most of the exchange between a person and an agent is text in a conversation, which suits instructions and answers and suits poorly anything that has a shape: a design, a layout, the relations among parts. Pointing at a thing is easier than describing it. [garnet-scoping](https://github.com/ParkviewLab/garnet-scoping), an app that shows what each Claude Code session is doing, first gave each session a board of its own, and showed that drawing to explain, and asking a question of the exact thing it concerns, are worth having. But a board tied to one session ends with the session, cannot be shared by the several sessions that work on one design, and cannot be kept with the rest of the person's notes. Koinographa makes the board a thing of its own.
 
 ## Intents
 
@@ -29,7 +29,7 @@ The board serves an exchange, not only a picture. A question is anchored to a sh
 
 ### 2. A board is the person's document
 
-The board's own content is two files, `Name.excalidraw` and `Name.board.json`, written where the person chooses (a notes vault is one such place) and nowhere else; everything derived from them (the agent's text version, image copies) is kept in Koinographa's own folder and rebuilt when the board opens. The drawing stays a standard Excalidraw file, so a board is never locked into this app. What belongs to one machine (which sessions a board is attached to) is kept in that machine's settings, not in the board, so a board synced between workstations is the same board on each.
+The board's own content is two files, `Name.excalidraw` and `Name.board.json`, written where the person chooses (a notes vault is one such place) and nowhere else; everything derived from them (the agent's text version, image copies) is kept in Koinographa's own folder and rebuilt when the board opens. The drawing stays a standard Excalidraw file, so a board is never locked into this app. What belongs to one machine (which sessions a board is attached to) is kept in that machine's settings, not in the board, so a board synced between machines is the same board on each.
 
 ### How the intents reinforce each other
 

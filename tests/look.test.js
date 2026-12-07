@@ -149,7 +149,7 @@ describe('the see-through look of questions and answers', () => {
     expect(exchangeChanges(done.filter((e) => !e.isDeleted)).size).toBe(0)
     expect(withExchangeLook(done)).toBe(done)
   })
-  it('gives the person tan and the agent grey-green, as the owner chose', () => {
+  it('gives the person tan and the agent grey-green, as ruled', () => {
     expect(QC).toEqual({ fill: '#faeeda', ink: '#633806', line: '#ba7517' })
     expect(AC).toEqual({ fill: '#bcc2c0', ink: '#28302e', line: '#576460' })
   })

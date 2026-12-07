@@ -5,8 +5,8 @@
 // questions asked on it, the agent's notes, and the person's signals (Editing
 // and Review). The person edits it here, and every change is saved as it is
 // made. A drawing changed outside the app is shown in place of the scene when
-// the scene has no unsaved edits; otherwise the person chooses (until phase 4
-// merges by element).
+// the scene has no unsaved edits; otherwise the person chooses (until edits
+// are merged by element, an idea under consideration).
 
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -94,7 +94,7 @@ function scheduleSave() {
 }
 
 // ---- the drawing changed on disk ----
-// Until phase 4 merges by element: with no unsaved edits, the drawing on disk
+// Until edits are merged by element: with no unsaved edits, the drawing on disk
 // replaces the scene, elements and images; with unsaved edits, both are left
 // as they are, and the person chooses.
 let conflict = false
