@@ -39,7 +39,7 @@ A board's changes are saved as they are made; there is no step to remember. To s
 
 ## Drawing, asking and reviewing
 
-The board is Excalidraw's editor, with its full set of tools; its documentation describes drawing. Images that one pastes or drops onto the board are kept inside the drawing file, as Excalidraw keeps them, and so travel with it. The header above the drawing carries the signals and the board's name and place.
+The board is Excalidraw's editor, with its full set of tools; its documentation describes drawing. Images that one pastes or drops onto the board are kept inside the drawing file, as Excalidraw keeps them, and so travel with it. The header above the drawing carries the signals (Editing, Review, Notes) and the board's name and place.
 
 **Questions.** A right-click on a shape, or on empty space, offers Add question. A question is typed in a balloon over the board and added with Return (Shift-Return starts a new line; Escape, or a click elsewhere, discards it). The balloon has an arm that points at what it concerns, and the arm's tip can be moved. A question added waits, as a draft, until one presses Review, which sends it. When an agent answers, the answer is placed on the board beside the question, joined to it, and reads "Agent: …"; a right-click on an answer offers Add question again, which asks a follow-up, so that an exchange grows as a chain. Remove this exchange, in the same menu, takes away a question with its answer and follow-ups. More… opens Excalidraw's own context menu.
 
@@ -49,7 +49,7 @@ The board is Excalidraw's editor, with its full set of tools; its documentation 
 
 **Notes from the agent.** An agent may pin a one-line note to a shape, stating something it assumed instead of stopping to ask. Notes are listed under the Notes button, which appears when there are any and shows how many are open. A note offers Confirm, Correct… (type the correction, then Return) and Dismiss; the answer reaches the agent as a signal. A note names its shape by the shape's label, or by its kind when it has none. Clicking a note shows and selects the shape it is pinned to.
 
-**Fit** (or Shift-1) zooms to show the whole drawing. The View menu has Toggle Full Screen and Toggle Developer Tools; zooming is Excalidraw's own.
+**Fit** (or Shift-1) zooms to show the whole drawing; its button stands beside the zoom and undo controls at the bottom left of the board, and at the top right when the window is narrower than 730 pixels, where the editor draws no zoom controls. The View menu has Toggle Full Screen and Toggle Developer Tools; zooming is Excalidraw's own.
 
 ## Tabs and windows
 

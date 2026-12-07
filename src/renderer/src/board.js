@@ -10,7 +10,7 @@
 
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import { Excalidraw, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
+import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
 import { armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds, shapeName } from './questions.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import { connectionType, connectionHeads } from './connections.js'
@@ -222,6 +222,21 @@ function replaceScene(next) {
 let boardState = { editing: false, review: false, questions: [], notes: [] }
 let editingBox = null
 let reviewButton = null
+
+// Fit: zooms and scrolls so that the whole drawing is in view.
+const FIT_TITLE = 'Zoom to fit the whole board (Shift+1)'
+const fitBoard = () => api?.scrollToContent(undefined, { fitToContent: true, animate: true })
+// The editor's footer, with its zoom controls, is not drawn in its compact
+// layout (a window under 730 px wide); Fit is then this button, at the top
+// right, where the editor puts nothing.
+function compactFit() {
+  const b = el('button', 'koino-fit koino-fit-compact', 'Fit')
+  b.type = 'button'
+  b.dataset.ui = 'board-fit-compact'
+  b.title = FIT_TITLE
+  b.addEventListener('click', fitBoard)
+  return b
+}
 
 function showState(s) {
   boardState = s
@@ -861,12 +876,6 @@ export async function mountBoard(container) {
   reviewButton.addEventListener('click', () =>
     setState(boardState.review ? { review: false } : { review: true, editing: false, questions: (boardState.questions ?? []).map((q) => (q.status === 'draft' ? { ...q, status: 'open' } : q)) }),
   )
-  // Fit: zooms and scrolls so that the whole drawing is in view.
-  const fit = el('button', 'board-fit', 'Fit')
-  fit.type = 'button'
-  fit.dataset.ui = 'board-fit'
-  fit.title = 'Zoom to fit the whole board (Shift+1)'
-  fit.addEventListener('click', () => api?.scrollToContent(undefined, { fitToContent: true, animate: true }))
   notesButton = el('button', 'board-notes-button', 'Notes')
   notesButton.type = 'button'
   notesButton.dataset.ui = 'board-notes'
@@ -877,7 +886,7 @@ export async function mountBoard(container) {
     requestAnimationFrame(() => api?.refresh())
   })
   const signals = el('span', 'board-signals')
-  signals.append(editing, reviewButton, fit, notesButton)
+  signals.append(editing, reviewButton, notesButton)
   head.append(signals, placeBox, statusEl)
   const holder = el('div', 'board-canvas')
   holder.dataset.ui = 'board-canvas'
@@ -934,8 +943,14 @@ export async function mountBoard(container) {
 
   kg.onExternal(() => onChangedOnDisk())
 
-  createRoot(holder).render(
-    React.createElement(Excalidraw, {
+  // The editor has a root of its own, so that the Fit button that stands in
+  // for it in a compact window is not a child of the editor's container.
+  const canvasRoot = el('div', 'board-canvas-root')
+  holder.append(canvasRoot, compactFit())
+  createRoot(canvasRoot).render(
+    React.createElement(
+      Excalidraw,
+      {
       excalidrawAPI: (a) => {
         const first = !api
         api = a
@@ -969,6 +984,9 @@ export async function mountBoard(container) {
       // The board's own controls: no style choices beyond colour, stroke and
       // edges, and no loading or saving of files, which the File menu does.
       UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, export: false, toggleTheme: false }, tools: { image: true } },
-    }),
+      },
+      // Fit stands beside the editor's zoom and undo controls, at the bottom left.
+      React.createElement(Footer, null, React.createElement('button', { type: 'button', className: 'koino-fit', title: FIT_TITLE, 'data-ui': 'board-fit', onClick: fitBoard }, 'Fit')),
+    ),
   )
 }
