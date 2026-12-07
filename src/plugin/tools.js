@@ -284,6 +284,11 @@ export function createTools({ context, waitMs = 4000 }) {
     else if (opening) {
       const e = await openEntry(await appState(), t.board)
       where = !e ? 'Koinographa was asked to open it, and has not yet.' : e.front ? 'Koinographa has it open, in front.' : 'Koinographa has it open, in a tab behind the one in use.'
+      if (e && !e.front && !asked) where = `Koinographa ${opening === 'behind' ? 'opened' : 'has'} it in a tab behind the one in use; the board was not brought to the front, so tell the person that it is there.`
+    } else if (!asked && has) {
+      // An unasked change on a board already open: it stays where it is.
+      const e = await openEntry(await appState(), t.board)
+      if (e && !e.front) where = 'The board was not brought to the front: it is open in a tab behind the one in use, so tell the person that it is there.'
     }
     const madeLine = made ? `Made a new board for this session, ${pairOf(t.board).name}: a draft in Koinographa's folder (${t.board}) until the person saves it elsewhere.${where ? ` ${where}` : ''}\n` : where ? `${where}\n` : ''
     return `${header(t.board)}\n${madeLine}${result}${reported}`
