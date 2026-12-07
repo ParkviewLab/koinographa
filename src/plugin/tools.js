@@ -281,14 +281,17 @@ export function createTools({ context, waitMs = 4000 }) {
     // Where the board is, said after the change from the app's state then.
     let where = ''
     if (opening === 'start') where = 'Koinographa opens it, in front, when it next starts.'
-    else if (opening) {
-      const e = await openEntry(await appState(), t.board)
-      where = !e ? 'Koinographa was asked to open it, and has not yet.' : e.front ? 'Koinographa has it open, in front.' : 'Koinographa has it open, in a tab behind the one in use.'
-      if (e && !e.front && !asked) where = `Koinographa ${opening === 'behind' ? 'opened' : 'has'} it in a tab behind the one in use; the board was not brought to the front, so tell the person that it is there.`
-    } else if (!asked && has) {
-      // An unasked change on a board already open: it stays where it is.
-      const e = await openEntry(await appState(), t.board)
-      if (e && !e.front) where = 'The board was not brought to the front: it is open in a tab behind the one in use, so tell the person that it is there.'
+    else if (opening || (!asked && has)) {
+      const app = await appState()
+      const e = await openEntry(app, t.board)
+      // In front of its own window, but not in the window in use: the person is not looking at it.
+      const apart = Boolean(e && e.front && app.board && resolve(app.board) !== resolve(e.board))
+      if (opening) {
+        where = !e ? 'Koinographa was asked to open it, and has not yet.' : e.front ? 'Koinographa has it open, in front.' : 'Koinographa has it open, in a tab behind the one in use.'
+        if (e && !asked && !e.front) where = `Koinographa ${opening === 'behind' ? 'opened' : 'has'} it in a tab behind the one in use; the board was not brought to the front, so tell the person that it is there.`
+        else if (e && !asked && apart) where = `Koinographa ${opening === 'behind' ? 'opened' : 'has'} it in front of a window that is not the one in use; the board was not brought to the front, so tell the person that it is there.`
+      } else if (e && !e.front) where = 'The board was not brought to the front: it is open in a tab behind the one in use, so tell the person that it is there.'
+      else if (apart) where = 'The board was not brought to the front: it is in front in a window that is not the one in use, so tell the person that it is there.'
     }
     const madeLine = made ? `Made a new board for this session, ${pairOf(t.board).name}: a draft in Koinographa's folder (${t.board}) until the person saves it elsewhere.${where ? ` ${where}` : ''}\n` : where ? `${where}\n` : ''
     return `${header(t.board)}\n${madeLine}${result}${reported}`

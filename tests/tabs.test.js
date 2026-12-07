@@ -278,6 +278,28 @@ describe('the board tools, with several boards open', () => {
     }
   })
 
+  it('say an unasked change did not bring forward a board in front only in a window that is not the one in use', async () => {
+    const a = await makeBoard('Here')
+    const b = await makeBoard('There')
+    const reg = createRegistry()
+    const w1 = reg.addWindow()
+    const w2 = reg.addWindow()
+    reg.addTab(w1, a)
+    reg.addTab(w2, b)
+    reg.focus(w1)
+    await writeAppMarker(reg.record())
+    const end = standIn(reg)
+    try {
+      const t = tools()
+      const own = await t.call('board_change', { board: 'There', unasked: true, add: [{ kind: 'text', text: 'x' }] })
+      expect(own).toMatch(/\nThe board was not brought to the front: it is in front in a window that is not the one in use, so tell the person that it is there\.\nDone: added 1\.$/)
+      const here = await t.call('board_change', { board: 'Here', unasked: true, add: [{ kind: 'text', text: 'y' }] })
+      expect(here).not.toContain('not brought')
+    } finally {
+      await end()
+    }
+  })
+
   it('open a closed board in a tab in front for a change asked for, and behind for one unasked, and a new board likewise', async () => {
     const front = await makeBoard('Front')
     const closedA = await makeBoard('Asked')
