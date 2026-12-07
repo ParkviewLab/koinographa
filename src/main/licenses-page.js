@@ -22,7 +22,7 @@ const FONTS =
   'Excalidraw’s fonts, bundled with the board: Excalifont, Virgil, Assistant, Cascadia Code, Liberation, Lilita One, Nunito and Xiaolai under the SIL Open Font License 1.1; Comic Shanns under the MIT licence. They come with Excalidraw’s package, listed below.'
 
 const STYLE = `
-  :root{--bg:#17181a;--panel:#1e1f22;--fg:#dcddde;--muted:#8b8e94;--line:#2f3237;--accent:#e8899a}
+  :root{color-scheme:dark;--bg:#17181a;--panel:#1e1f22;--fg:#dcddde;--muted:#8b8e94;--line:#2f3237;--accent:#e8899a}
   *{box-sizing:border-box}
   html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:13px/1.55 system-ui,sans-serif}
   a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
@@ -68,7 +68,7 @@ export function licensesPage(dir) {
   } else {
     body = '<div class="missing">The licence notices are generated when the app is packaged.<br>Run <code>npm run legal</code> in the project, then reopen this window.</div>'
   }
-  return `<!doctype html><meta charset="utf-8"><title>Open Source Licenses</title><style>${STYLE}</style>
+  return `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="dark"><title>Open Source Licenses</title><style>${STYLE}</style>
 <header><h1>Open Source Licenses</h1><div class="sub">Koinographa includes the open-source software below.</div></header>
 <main>${body}</main>
 <script>addEventListener('keydown', (e) => { if (e.key === 'Escape') window.close() })</script>`
