@@ -176,7 +176,7 @@ const sweep = (els, list) => {
   }
   return { now, steps }
 }
-const bare = (els) => els.map(({ version, versionNonce, updated, ...rest }) => rest)
+const bare = (els) => els.map((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !['version', 'versionNonce', 'updated'].includes(k))))
 const stateOf = (els) => bare(els)
 
 describe('a deletion by the Delete key', () => {
