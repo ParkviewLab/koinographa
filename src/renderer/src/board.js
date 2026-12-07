@@ -11,7 +11,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, asLine, tipOf, orphanedExchanges } from './questions.js'
+import { armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds } from './questions.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
 import { oneAtATime } from './queue.js'
 import { shapeSize, imageSize } from './sizing.js'
@@ -41,11 +41,14 @@ let base = null
 let rebase = false
 let saveTimer = null
 let statusEl = null
+// The notice shown is the one about a question added and waiting for Review.
+let draftNotice = false
 
 const live = () => elements.filter((e) => !e.isDeleted)
 
 function setStatus(text, isError = false) {
   if (!statusEl) return
+  draftNotice = false
   statusEl.textContent = text
   statusEl.classList.toggle('error', isError)
 }
@@ -220,6 +223,9 @@ let reviewButton = null
 
 function showState(s) {
   boardState = s
+  // The notice about a draft question goes with the draft: when Review sends
+  // it, or it is discarded or removed.
+  if (draftNotice && !draftNoticeHolds(s.questions)) setStatus('')
   queueMicrotask(() => placeAnswers(s))
   if (editingBox) editingBox.checked = s.editing
   if (reviewButton) {
@@ -615,6 +621,7 @@ async function askQuestion(text, anchor, p, target, follow) {
   const q = { id: qid, exchange, text, about, follows: follow ? g.qid : null, at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), status: 'draft' }
   setState({ questions: [...(boardState.questions ?? []), q], editing: true })
   setStatus('Question added. Press Review when you are done, to send it to the agent.')
+  draftNotice = true
 }
 
 function describeShape(e) {

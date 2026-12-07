@@ -88,3 +88,7 @@ export function orphanedExchanges(els) {
   }
   return out
 }
+
+// The notice that a question was added speaks of a draft: it lasts only
+// whilst some question of the board is still a draft.
+export const draftNoticeHolds = (questions) => (Array.isArray(questions) ? questions : []).some((q) => q?.status === 'draft')

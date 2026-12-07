@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, it, expect } from 'vitest'
 import { offStyle, straighten, bump, tag, tagged, INK, NORMAL_FONT } from '../src/renderer/src/look.js'
-import { armSide, armGeometry, asLine, tipOf, orphanedExchanges } from '../src/renderer/src/questions.js'
+import { armSide, armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds } from '../src/renderer/src/questions.js'
 
 describe('the board’s look', () => {
   it('brings rough lines, black ink and other faces to the board’s one look, as a new version', () => {
@@ -87,3 +87,10 @@ describe('an exchange that has lost a piece', () => {
   })
 })
 
+describe('the notice about a draft question', () => {
+  it('holds only whilst a question is a draft', () => {
+    expect(draftNoticeHolds([{ status: 'draft' }, { status: 'open' }])).toBe(true)
+    expect(draftNoticeHolds([{ status: 'open' }, { status: 'answered' }])).toBe(false)
+    expect(draftNoticeHolds(undefined)).toBe(false)
+  })
+})
