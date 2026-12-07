@@ -14,3 +14,8 @@ export function connectionHeads(kind, plain = false) {
   if (kind === 'arrow') return { endArrowhead: 'arrow' }
   return plain ? {} : { startArrowhead: null, endArrowhead: null }
 }
+
+// What an element is to the person and to the agent: an arrow whose two
+// arrowheads are both null is a line (the main process applies the same rule
+// in `rendition`, src/main/board.js).
+export const kindOf = (e) => (e?.type === 'arrow' && e.startArrowhead === null && e.endArrowhead === null ? 'line' : e?.type)

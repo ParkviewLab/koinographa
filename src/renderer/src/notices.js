@@ -15,17 +15,27 @@ export function nounOf(kind) {
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const list = (parts) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0])
 
-// From what an applied request did: `added` ({ shape, text, image,
-// connection } counts), `relabelled`, `removedShapes`, `removedExchanges`,
-// `problems`. Answers the sentence, with its problems.
+// The words for removed exchanges: `questions` asked in them and `answered`
+// of those that have an answer.
+export function exchangeWords(exchanges, questions, answered) {
+  if (!questions) return count(exchanges, 'exchange')
+  if (answered === questions) return questions === 1 ? '1 question and its answer' : `${questions} questions and their answers`
+  if (!answered) return count(questions, 'question')
+  return `${count(questions, 'question')} and ${count(answered, 'answer')}`
+}
+
+// From what an applied request did: `added` and `removedItems` ({ shape,
+// text, image, connection } counts), `relabelled`, `removedExchanges` (a
+// count) with `removedQuestions` and `removedAnswers`, `problems`. Answers
+// the sentence, with its problems.
 export function agentNotice(d) {
-  const added = ['shape', 'text', 'image', 'connection'].filter((k) => d.added?.[k]).map((k) => count(d.added[k], k))
+  const nouns = ['shape', 'text', 'image', 'connection']
+  const added = nouns.filter((k) => d.added?.[k]).map((k) => count(d.added[k], k))
   const did = []
   if (added.length) did.push(`added ${list(added)}`)
   if (d.relabelled) did.push(`relabelled ${count(d.relabelled, 'shape')}`)
-  const gone = []
-  if (d.removedShapes) gone.push(count(d.removedShapes, 'shape'))
-  if (d.removedExchanges) gone.push(d.removedExchanges === 1 ? '1 question and its answer' : `${d.removedExchanges} questions and their answers`)
+  const gone = nouns.filter((k) => d.removedItems?.[k]).map((k) => count(d.removedItems[k], k))
+  if (d.removedExchanges) gone.push(exchangeWords(d.removedExchanges, d.removedQuestions ?? 0, d.removedAnswers ?? 0))
   if (gone.length) did.push(`removed ${list(gone)}`)
   const problems = d.problems?.length ? ` Problems: ${d.problems.join('; ')}.` : ''
   return `The agent ${did.length ? list(did) : 'changed nothing'}.${problems}`

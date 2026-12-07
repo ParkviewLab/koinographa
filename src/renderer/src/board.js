@@ -13,7 +13,7 @@ import { createRoot } from 'react-dom/client'
 import { Excalidraw, Footer, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
 import { armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds, shapeName } from './questions.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
-import { connectionType, connectionHeads } from './connections.js'
+import { connectionType, connectionHeads, kindOf } from './connections.js'
 import { agentNotice, nounOf } from './notices.js'
 import { oneAtATime } from './queue.js'
 import { shapeSize, imageSize } from './sizing.js'
@@ -275,13 +275,19 @@ const centre = (e) => ({ x: e.x + e.width / 2, y: e.y + e.height / 2 })
 // app places questions and answers through it.
 export function applyRequest(req, { fit = true, plainLines = false } = {}) {
   // `added` counts what the person sees: a shape with its label is one shape.
-  const done = { added: 0, relabelled: 0, removed: 0, problems: [], seen: { added: {}, removedShapes: 0, removedExchanges: 0 } }
+  const done = { added: 0, relabelled: 0, removed: 0, problems: [], seen: { added: {}, removedItems: {}, removedExchanges: 0, removedQuestions: 0, removedAnswers: 0 } }
   const sawAdded = (kind, n = 1) => (done.seen.added[nounOf(kind)] = (done.seen.added[nounOf(kind)] ?? 0) + n)
-  for (const x of Array.isArray(req.removeExchange) ? req.removeExchange : [])
+  for (const x of Array.isArray(req.removeExchange) ? req.removeExchange : []) {
+    // What the exchange held, counted before it goes: a follow-up joins its
+    // parent's exchange, so one may hold several questions.
+    const asked = (boardState.questions ?? []).filter((q) => q.exchange === String(x))
     if (removeExchange(String(x), { byAgent: true })) {
       done.removed += 1
       done.seen.removedExchanges += 1
+      done.seen.removedQuestions += asked.length
+      done.seen.removedAnswers += asked.filter((q) => q.status === 'answered' && q.answer).length
     }
+  }
   let els = [...elements]
   const find = (id) => els.find((e) => e.id === id && !e.isDeleted)
 
@@ -369,7 +375,8 @@ export function applyRequest(req, { fit = true, plainLines = false } = {}) {
     for (const e of els) if (e.containerId && gone.has(e.containerId)) gone.add(e.id)
     els = els.map((e) => (gone.has(e.id) && !e.isDeleted ? bump(e, { isDeleted: true }) : e))
     done.removed += 1
-    done.seen.removedShapes += 1
+    const noun = nounOf(kindOf(target))
+    done.seen.removedItems[noun] = (done.seen.removedItems[noun] ?? 0) + 1
   }
 
   replaceScene(restoreElements(straighten(els), null, { refreshDimensions: true }))
@@ -413,7 +420,7 @@ async function takeRequest({ seq, id, request }) {
     await sizeImages(request)
     if (conflict) return kg.requestDone(seq, waiting).catch(() => {})
     d = applyRequest(request ?? {})
-    setStatus(agentNotice({ added: d.seen.added, relabelled: d.relabelled, removedShapes: d.seen.removedShapes, removedExchanges: d.seen.removedExchanges, problems: d.problems }), d.problems.length > 0)
+    setStatus(agentNotice({ added: d.seen.added, relabelled: d.relabelled, removedItems: d.seen.removedItems, removedExchanges: d.seen.removedExchanges, removedQuestions: d.seen.removedQuestions, removedAnswers: d.seen.removedAnswers, problems: d.problems }), d.problems.length > 0)
   } catch (err) {
     d = { added: 0, relabelled: 0, removed: 0, problems: [err.message] }
   }
@@ -652,14 +659,14 @@ async function askQuestion(text, anchor, p, target, follow) {
 // The words a shape is named by for the person, never its id.
 function shapeLabel(e) {
   const textEl = e.type === 'text' ? e : (e.boundElements ?? []).map((b) => elements.find((x) => x.id === b.id)).find((x) => x?.type === 'text')
-  return shapeName(e.type, textEl ? (textEl.originalText ?? textEl.text) : '')
+  return shapeName(kindOf(e), textEl ? (textEl.originalText ?? textEl.text) : '')
 }
 
 // The shape as the agent is told of it, with its id.
 function describeShape(e) {
   const textEl = (e.boundElements ?? []).map((b) => elements.find((x) => x.id === b.id)).find((x) => x?.type === 'text')
   const words = textEl ? ` "${(textEl.originalText ?? textEl.text).replace(/\n/g, ' ').slice(0, 80)}"` : ''
-  return `[${e.id}] ${e.type}${words}`
+  return `[${e.id}] ${kindOf(e)}${words}`
 }
 
 // The area a question points at: the shape (or the answer it follows), or
