@@ -192,8 +192,8 @@ export function rendition(elements, { title = null, state = NO_STATE, imagePath 
 }
 
 // Merges elements from outside into the window's, element by element, the
-// higher version winning. Not used while a board is open: merging copies of a
-// board by element is an idea under consideration (docs/in-flight_ideas.md),
+// higher version winning. Not used by the app: merging copies of a board by
+// element is an idea under consideration (docs/in-flight_ideas.md),
 // and until it is built a board changed on disk is reloaded, or the person is
 // asked (see openBoard).
 export function mergeElements(current, incoming) {
@@ -225,9 +225,9 @@ const hashOf = (text) => (text == null ? null : hash(text))
 //
 // Until copies of a board are merged by element (an idea under consideration,
 // docs/in-flight_ideas.md), a file changed on disk is never merged and never
-// overwritten unseen. The window is told
-// (`onExternal`); with no unsaved edits it reloads the drawing, and otherwise
-// the person chooses between the copy on disk and their own. A save that
+// overwritten unseen. The window is told (`onExternal`); with no unsaved edits
+// it reloads the drawing, and otherwise the person chooses between the copy on
+// disk and their own. A save that
 // finds the drawing changed since it was last read is refused, with
 // `{ conflict: true }`, unless the person chose to save over it (`force`).
 // The side-car is read again before each write: changed on disk, it is

@@ -22,7 +22,7 @@ Origin: raised on 2026-12-06, during the hand trial of the first release's build
 
 ## One file for a board: the side-car's contents inside the drawing
 
-A board is two files, `Name.excalidraw` and `Name.board.json`. The pair must be moved, renamed, synced and backed up together, and every tool that is not Koinographa sees two unrelated files: a file manager renames one and leaves the other, a sync tool can deliver one before the other, and Scrinotia has to be taught that the two are one item. Much of the app's care (Rename and Move To taking both, a stray side-car asked about, "two files, or neither") exists only because there are two.
+A board is two files, `Name.excalidraw` and `Name.board.json`. The pair must be moved, renamed, synced and backed up together, and every tool that is not Koinographa sees two unrelated files: a file manager renames one and leaves the other, a sync tool can deliver one before the other, and [Scrinotia](https://github.com/ParkviewLab/scrinotia), a Markdown notes app, has to be taught that the two are one item. Much of the app's care (Rename and Move To taking both, a stray side-car asked about, "two files, or neither") exists only because there are two.
 
 The idea: to think about replacing the side-car with an extension inside the drawing's own file, so that a board is one file. The Excalidraw format is JSON, and each element already carries `customData`, which Koinographa uses to mark a question's balloon, its arm and its answer; what the side-car holds (the questions and their answers, the agent's notes, Editing and Review) would go in the file as well, at its top level or on the elements they concern.
 
