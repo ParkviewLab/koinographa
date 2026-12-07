@@ -67,6 +67,14 @@ describe('the order the pieces are drawn in', () => {
     expect(t2.width).toBeLessThanOrEqual(again.find((e) => e.id === 'a-q1').width - 10)
     expect(t2.text).toBe('Agent: because')
   })
+  it('measures again a text whose stored width came from a stand-in face, though it fits its note', () => {
+    const once = inExchangeLook(restore(oldExchange()), X.convertToExcalidrawElements)
+    const right = once.find((e) => e.id === 't2')
+    const narrow = once.map((e) => (e.id === 't2' ? { ...e, width: right.width * 0.6 } : e))
+    const again = inExchangeLook(narrow, X.convertToExcalidrawElements).find((e) => e.id === 't2')
+    expect(again.width).toBeCloseTo(right.width)
+    expect(again.x).toBeCloseTo(right.x)
+  })
   it('is a fixed point, and survives the editor restoring the scene', () => {
     const once = inExchangeLook(restore(oldExchange()), X.convertToExcalidrawElements)
     expect(inExchangeLook(once, X.convertToExcalidrawElements)).toBe(once)

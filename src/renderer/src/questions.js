@@ -82,13 +82,13 @@ export function balloonPath(r, tip) {
 // The outline of an answer's note with its pointer, as one closed path: a
 // four-sided shape a little out of square round the rectangle `r` (its top
 // rising to the right, its sides leaning in towards the foot), clear of the
-// rectangle by 4 px or more along each side (the text has 5 px more inside
+// rectangle by 8 px or more along each side (the text has 5 px more inside
 // it), with rounded corners, and a pointer from the side facing `tip` to `tip`, POINTER_BASE wide
 // where it leaves the note and POINTER_TIP wide at its end. Without a tip (or
 // with the tip inside the note), the shape alone.
 export const POINTER_BASE = 45
 export const POINTER_TIP = 20
-const NOTE_CORNER = 16
+const NOTE_CORNER = 12
 export function notePath(r, tip) {
   const L = r.x
   const R = r.x + r.width
@@ -97,10 +97,10 @@ export function notePath(r, tip) {
   const lift = Math.min(12, 0.1 * r.height)
   // The corners, clockwise from the top left.
   const C = [
-    { x: L - 10, y: T - 4 },
-    { x: R + 12, y: T - 4 - lift },
-    { x: R + 6, y: B + 6 },
-    { x: L - 4, y: B + 6 },
+    { x: L - 14, y: T - 10 },
+    { x: R + 16, y: T - 10 - lift },
+    { x: R + 10, y: B + 12 },
+    { x: L - 8, y: B + 12 },
   ]
   const side = tip && Number.isFinite(tip.x) && Number.isFinite(tip.y) ? armSide(r, tip) : null
   const which = { top: 0, right: 1, bottom: 2, left: 3 }[side]
@@ -362,10 +362,12 @@ export function withOutlines(els, convert) {
   return add.length ? els.concat(add) : els
 }
 
-// A question's text in Nunito and an answer's in Cascadia: a text in another
-// face (one made before the faces were set), or wider than its note, is laid
-// out again in its own, within its note's width, and the note made taller if
-// the text needs it.
+// A question's text in Nunito and an answer's in Cascadia: every such text is
+// measured again in its face, within its note's width, as the board is read,
+// and taken as measured wherever it differs (a text made before the faces
+// were set, or measured whilst its face was not loaded, in a stand-in face
+// whose width the stored one records), the note made taller if the text needs
+// it.
 // Excalidraw neither does this when a drawing is read nor when a face loads.
 export function withExchangeFaces(els, convert) {
   const want = { 'question-text': QUESTION_FONT, 'answer-text': ANSWER_FONT }
@@ -374,14 +376,13 @@ export function withExchangeFaces(els, convert) {
   for (const t of els) {
     const face = want[tag(t)?.role]
     const box = t.containerId ? byId.get(t.containerId) : null
-    // A text in its face is left as it is unless it is wider than its note
-    // allows (5 px of padding each side): one laid out when its face was not
-    // loaded, and measured in a stand-in.
-    if (t.isDeleted || t.type !== 'text' || !face || !box || (t.fontFamily === face && t.width <= box.width - 9)) continue
+    if (t.isDeleted || t.type !== 'text' || !face || !box) continue
     const made = convert([{ type: 'rectangle', x: box.x, y: box.y, width: box.width, height: box.height, label: { text: t.originalText ?? t.text, fontFamily: face, fontSize: t.fontSize, strokeColor: t.strokeColor } }])
     const r = made.find((e) => e.type === 'rectangle')
     const n = made.find((e) => e.type === 'text')
     if (!r || !n) continue
+    // As measured already: left as it is.
+    if (t.fontFamily === face && t.text === n.text && Math.abs(t.width - n.width) < 0.5 && Math.abs(t.height - n.height) < 0.5 && r.height <= box.height) continue
     const height = Math.max(box.height, r.height)
     changed.set(box.id, { height })
     changed.set(t.id, { fontFamily: face, text: n.text, width: n.width, height: n.height, lineHeight: n.lineHeight, x: n.x, y: box.y + (height - n.height) / 2 })

@@ -179,8 +179,8 @@ describe("the answer's note and its pointer", () => {
     expect(POINTER_BASE).toBe(45)
   })
   it('has no pointer without a tip, or with the tip inside the note', () => {
-    expect(Math.min(...notePath(r, null).map((p) => p.y))).toBeGreaterThan(185)
-    expect(Math.min(...notePath(r, { x: 100, y: 250 }).map((p) => p.y))).toBeGreaterThan(185)
+    expect(Math.min(...notePath(r, null).map((p) => p.y))).toBeGreaterThan(170)
+    expect(Math.min(...notePath(r, { x: 100, y: 250 }).map((p) => p.y))).toBeGreaterThan(170)
   })
   it("reaches under the question's balloon, on the line between their centres, corners included", () => {
     const b = { x: 0, y: 0, width: 240, height: 70 }

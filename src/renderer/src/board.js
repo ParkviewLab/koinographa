@@ -683,13 +683,13 @@ async function askQuestion(text, anchor, p, target, follow) {
   // The tip's handle: the one piece of the arm the person moves.
   const [handle] = convertToExcalidrawElements([{ type: 'ellipse', id: `${bid}-tip`, x: p.x - HANDLE / 2, y: p.y - HANDLE / 2, width: HANDLE, height: HANDLE, strokeColor: QC.line, backgroundColor: QC.line, fillStyle: 'solid', ...PLAIN }], { regenerateIds: false })
   arms.push({ ...handle, ...tagged({ role: 'tip', of: bid, exchange }) })
-  // The arm's pieces go just under the balloon, so that its text is drawn over them.
-  elements = orderPieces(elements.concat(arms))
-  patch(new Set([bid, textId]), (e) =>
+  const look = (e) =>
     e.id === bid
       ? { strokeColor: QC.line, backgroundColor: QC.fill, fillStyle: 'solid', strokeWidth: 2, roundness: { type: 3 }, ...tagged({ role: 'question', qid, exchange, tip }) }
-      : { strokeColor: QC.ink, ...tagged({ role: 'question-text', exchange }) },
-  )
+      : { strokeColor: QC.ink, ...tagged({ role: 'question-text', exchange }) }
+  // The balloon is tagged first, since only a tagged balloon has its arm's
+  // pieces put just under it, so that its text is drawn over them.
+  replaceScene(orderPieces(elements.map((e) => (e.id === bid || e.id === textId ? bump(e, look(e)) : e)).concat(arms)))
   updateArms()
   const about = follow ? `your answer to ${g.qid}` : target ? describeShape(target) : `a spot on the board at (${Math.round(p.x)}, ${Math.round(p.y)})`
   await pictureOf(areaOf(tip, target), qid)
