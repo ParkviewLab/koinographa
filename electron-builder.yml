@@ -3,8 +3,8 @@
 # Run after `npm run legal` and `npm run build`; `npm run build:dist` does all three.
 # The macOS build signs + notarizes when the Apple secrets are set, else unsigned
 # (see the handbook's electron-tooling.md). The app's icon is build/icon.png
-# (1024 x 1024), from which electron-builder derives the rest; with none, the
-# default Electron icon ships.
+# (1024 x 1024), rendered from build/icon.svg by `npm run icon`; electron-builder
+# derives the .icns and the Linux icons from it.
 appId: ai.parkviewlab.koinographa
 productName: Koinographa
 artifactName: ${name}-${version}-${arch}.${ext}

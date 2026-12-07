@@ -20,6 +20,7 @@ import { join, basename } from 'node:path'
 import { watch } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { VERSION } from './version.js'
+import { ICON, setDockIcon } from './icon.js'
 import { helpMenu } from './legal.js'
 import { home, pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, movePair, DRAWING, SIDECAR } from './files.js'
 import { loadSettings, noteRecent as recordRecent } from './settings.js'
@@ -173,7 +174,7 @@ function focusFront(winId) {
 // A window, with its tab bar and no tabs yet. `inactive` shows it without
 // taking the focus, for a board an agent opened unasked.
 function createWindow({ bounds = null, inactive = false } = {}) {
-  const win = new BaseWindow({ ...SIZE, ...(bounds ?? {}), title: 'Koinographa', backgroundColor: '#17181a', show: false })
+  const win = new BaseWindow({ ...SIZE, ...(bounds ?? {}), title: 'Koinographa', icon: ICON, backgroundColor: '#17181a', show: false })
   const bar = new WebContentsView({ webPreferences: { preload: join(__dirname, '../preload/tabbar.js'), contextIsolation: true, sandbox: true } })
   const id = reg.addWindow()
   const w = { win, bar, closing: false }
@@ -1170,6 +1171,7 @@ app.setAboutPanelOptions({ applicationName: 'Koinographa', applicationVersion: V
 
 app.whenReady().then(() => {
   if (!first) return
+  setDockIcon()
   refuseNetwork()
   registerIpc()
   command(launch)

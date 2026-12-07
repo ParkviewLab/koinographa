@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!--
+    Koinographa's app icon: a board, drawn in the board's own colours. A tan
+    question is asked of the rectangle of a small sketch, and the agent's
+    grey-green slanted answer points to the question. This file is the source:
+    `npm run icon` renders it to build/icon.png (1024 x 1024), from which
+    electron-builder derives the macOS and Linux icons. The drawing uses only
+    shapes, strokes and fills (no filters, text or fonts), so that macOS's own
+    `sips` renders it as a browser does.
+  -->
+  <title>Koinographa</title>
+  <!-- A soft shadow under the tile, built of faint stacked outlines. -->
+  <g><rect x="70" y="88" width="884" height="884" rx="215" fill="#000000" fill-opacity="0.028"/><rect x="72.5" y="89.5" width="879" height="879" rx="212.5" fill="#000000" fill-opacity="0.028"/><rect x="75" y="91" width="874" height="874" rx="210" fill="#000000" fill-opacity="0.028"/><rect x="77.5" y="92.5" width="869" height="869" rx="207.5" fill="#000000" fill-opacity="0.028"/><rect x="80" y="94" width="864" height="864" rx="205" fill="#000000" fill-opacity="0.028"/><rect x="82.5" y="95.5" width="859" height="859" rx="202.5" fill="#000000" fill-opacity="0.028"/><rect x="85" y="97" width="854" height="854" rx="200" fill="#000000" fill-opacity="0.028"/><rect x="87.5" y="98.5" width="849" height="849" rx="197.5" fill="#000000" fill-opacity="0.028"/><rect x="90" y="100" width="844" height="844" rx="195" fill="#000000" fill-opacity="0.028"/><rect x="92.5" y="101.5" width="839" height="839" rx="192.5" fill="#000000" fill-opacity="0.028"/><rect x="95" y="103" width="834" height="834" rx="190" fill="#000000" fill-opacity="0.028"/><rect x="97.5" y="104.5" width="829" height="829" rx="187.5" fill="#000000" fill-opacity="0.028"/></g>
+  <!-- The tile: the board's midnight-blue ground, with a faint rim. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#0b1226"/>
+  <!-- The sketch, in the board's cream ink: a rectangle, an arrow, an ellipse. -->
+  <g stroke="#f7f0d2" stroke-width="26" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="176" y="456" width="310" height="240" rx="8" fill="#f7f0d2" fill-opacity="0.42"/>
+    <ellipse cx="700" cy="716" rx="150" ry="112" fill="#f7f0d2" fill-opacity="0.42"/>
+    <path d="M 498 566 C 548 572 572 598 584 628" fill="none"/>
+    <path d="M 544 605 L 588 640 L 596 585" fill="none"/>
+  </g>
+  <!-- The answer: a slanted note with its pointer, which runs under the question's edge. -->
+  <path d="M 588 194 L 828 172 Q 848 170 847 190 L 836 344 Q 834 362 816 362 L 600 362 Q 582 362 581 344 L 571 214 Q 570 196 588 194 Z M 574 236 L 462 252 L 462 278 L 578 294 Z" fill="#bcc2c0" stroke="#576460" stroke-width="14" stroke-linejoin="round"/>
+  <path d="M 588 194 L 828 172 Q 848 170 847 190 L 836 344 Q 834 362 816 362 L 600 362 Q 582 362 581 344 L 571 214 Q 570 196 588 194 Z" fill="#bcc2c0"/>
+  <g stroke="#28302e" stroke-width="20" stroke-linecap="round">
+    <line x1="612" y1="240" x2="810" y2="224"/>
+    <line x1="614" y1="284" x2="798" y2="270"/>
+    <line x1="616" y1="326" x2="718" y2="318"/>
+  </g>
+  <!-- The question: a tan balloon whose arm reaches the rectangle. -->
+  <path d="M 236 176 L 426 176 Q 486 176 486 236 L 486 286 Q 486 346 426 346 L 364 346 L 318 456 L 302 346 L 236 346 Q 176 346 176 286 L 176 236 Q 176 176 236 176 Z" fill="#faeeda" stroke="#ba7517" stroke-width="16" stroke-linejoin="round"/>
+  <path d="M 300 224 C 300 192 362 192 362 226 C 362 250 331 252 331 278" fill="none" stroke="#633806" stroke-width="24" stroke-linecap="round"/>
+  <circle cx="331" cy="308" r="14" fill="#633806"/>
+  <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#33427a" stroke-width="4"/>
+</svg>
