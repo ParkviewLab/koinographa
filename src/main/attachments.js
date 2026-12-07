@@ -4,14 +4,14 @@
 // Which boards a session works on, and the boards this machine knows. A board
 // is attached to a session in this machine's settings, never in the board's
 // files: a session's id means something only on its own machine, and a board
-// kept in a synchronised folder is the same board on every workstation. A
+// kept in a synchronised folder is the same board on every machine. A
 // session may have several boards, and a board several sessions.
 //
 // Any session, and any other MCP client, may name any board this machine
 // knows by its name: the boards attached to any session, the boards opened
 // recently, the boards in the folders where this machine keeps boards and in
 // the folders of the boards opened recently, and the drafts. Folder paths
-// differ between machines; a name is the same on every workstation. Where
+// differ between machines; a name is the same on every machine. Where
 // Koinographa names a board, it gives a name no other known board has.
 //
 // This module imports nothing from Electron.

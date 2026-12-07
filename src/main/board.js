@@ -192,9 +192,10 @@ export function rendition(elements, { title = null, state = NO_STATE, imagePath 
 }
 
 // Merges elements from outside into the window's, element by element, the
-// higher version winning. Not used while a board is open until phase 4, which
-// merges copies of a board by element: until then a board changed on disk is
-// reloaded, or the person is asked (see openBoard).
+// higher version winning. Not used while a board is open: merging copies of a
+// board by element is an idea under consideration (docs/in-flight_ideas.md),
+// and until it is built a board changed on disk is reloaded, or the person is
+// asked (see openBoard).
 export function mergeElements(current, incoming) {
   const out = new Map(current.map((e) => [e.id, e]))
   for (const e of incoming) {
@@ -222,8 +223,9 @@ const hashOf = (text) => (text == null ? null : hash(text))
 // files on disk while it is open. Every write goes through one queue, so that
 // a save, a change of state and a move never overlap.
 //
-// Until phase 4 merges copies of a board by element, a file changed on disk
-// is never merged and never overwritten unseen. The window is told
+// Until copies of a board are merged by element (an idea under consideration,
+// docs/in-flight_ideas.md), a file changed on disk is never merged and never
+// overwritten unseen. The window is told
 // (`onExternal`); with no unsaved edits it reloads the drawing, and otherwise
 // the person chooses between the copy on disk and their own. A save that
 // finds the drawing changed since it was last read is refused, with

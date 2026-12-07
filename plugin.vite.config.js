@@ -8,7 +8,7 @@
 // marketplace naming it. The plugin's version is the app's with a build stamp
 // after it, so that each build is a version Claude Code takes as new; a build
 // in CI (GITHUB_ACTIONS set) takes the app's version as it is, a release's or a
-// dev build's own, and its marketplace is `koinographa`, a workstation's being
+// dev build's own, and its marketplace is `koinographa`, a local build's being
 // `koinographa-dev`, so that the two can be known to one machine together.
 // The folder is made afresh at every build, so that nothing of an earlier
 // build stays in it, and it carries the notices of the packages bundled into
