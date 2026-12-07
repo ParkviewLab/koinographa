@@ -235,8 +235,12 @@ let swept = []
 // person's undo history (`NEVER`), so that Cmd-Z undoes the person's own work
 // and not the agent's; only a change made for the person, a removal of theirs,
 // is (`undoable`), and is one step of its own.
-function replaceScene(next, { undoable = false } = {}) {
+function replaceScene(next, { undoable = false, defer = false } = {}) {
   elements = next
+  // Deferred: the scene is only prepared here, for a later replaceScene to give
+  // the editor in one update (Excalidraw takes each update into its history at
+  // once, so two updates would be two steps, or a step and a snapshot).
+  if (defer) return
   knownVersion = getSceneVersion(elements)
   if (api) api.updateScene({ elements, captureUpdate: undoable ? CaptureUpdateAction.IMMEDIATELY : CaptureUpdateAction.NEVER })
   scheduleSave()
@@ -280,7 +284,7 @@ function setState(next) {
 // Applies a change to the board in the form of the agent's requests (shapes
 // to add, relabel or remove, exchanges to remove); returns what it did. The
 // app places questions and answers through it.
-export function applyRequest(req, { fit = true, plainLines = false, font = NORMAL_FONT, ink = null } = {}) {
+export function applyRequest(req, { fit = true, plainLines = false, font = NORMAL_FONT, ink = null, defer = false } = {}) {
   const keepFace = new Set()
   // `added` counts what the person sees: a shape with its label is one shape.
   const done = { added: 0, relabelled: 0, removed: 0, restyled: 0, problems: [], seen: { added: {}, removedItems: {}, removedExchanges: 0, removedQuestions: 0, removedAnswers: 0 } }
@@ -450,8 +454,8 @@ export function applyRequest(req, { fit = true, plainLines = false, font = NORMA
     done.seen.removedItems[noun] = (done.seen.removedItems[noun] ?? 0) + 1
   }
 
-  replaceScene(restoreElements(straighten(els, keepFace), null, { refreshDimensions: true }))
-  if (api && done.added && fit) api.scrollToContent(undefined, { fitToContent: true, animate: true })
+  replaceScene(restoreElements(straighten(els, keepFace), null, { refreshDimensions: true }), { defer })
+  if (api && done.added && fit && !defer) api.scrollToContent(undefined, { fitToContent: true, animate: true })
   return done
 }
 
@@ -703,7 +707,7 @@ async function askQuestion(text, anchor, p, target, follow) {
   const qid = uid('q')
   const bid = `b-${qid}`
   const tip = follow ? { target: target.id, edge: true } : target ? { target: target.id, fx: (p.x - target.x) / (target.width || 1), fy: (p.y - target.y) / (target.height || 1) } : { x: p.x, y: p.y }
-  applyRequest({ add: [{ id: bid, kind: 'rectangle', text, x: anchor.x, y: anchor.y, width: 240, height: 70 }] }, { fit: false, font: QUESTION_FONT, ink: QC.ink })
+  applyRequest({ add: [{ id: bid, kind: 'rectangle', text, x: anchor.x, y: anchor.y, width: 240, height: 70 }] }, { fit: false, font: QUESTION_FONT, ink: QC.ink, defer: true })
   const made = new Map(live().map((e) => [e.id, e]))
   const textId = (made.get(bid)?.boundElements ?? []).find((b) => b.type === 'text')?.id
   const arms = convertToExcalidrawElements(
@@ -722,9 +726,11 @@ async function askQuestion(text, anchor, p, target, follow) {
       : { strokeColor: QC.ink, ...tagged({ role: 'question-text', exchange }) }
   // The balloon is tagged first, since only a tagged balloon has its arm's
   // pieces put just under it, so that its text is drawn over them.
-  // Adding a question is the person's own change: one step of the undo history
-  // (the balloon made just above is part of it, both being made before the editor
-  // next draws), so that Cmd/Ctrl-Z takes the question off and Cmd/Ctrl-Shift-Z puts it back.
+  // Adding a question is the person's own change: one step of the undo history.
+  // The balloon made just above was only prepared (deferred), so that it reaches
+  // the editor in this one update with its look and arm: Excalidraw captures each
+  // updateScene at once, and a balloon given to it separately would be left
+  // behind, bare, by Cmd/Ctrl-Z. Cmd/Ctrl-Shift-Z puts the whole question back.
   replaceScene(orderPieces(elements.map((e) => (e.id === bid || e.id === textId ? bump(e, look(e)) : e)).concat(arms)), { undoable: true })
   updateArms()
   const about = follow ? `your answer to ${g.qid}` : target ? describeShape(target) : `a spot on the board at (${Math.round(p.x)}, ${Math.round(p.y)})`
