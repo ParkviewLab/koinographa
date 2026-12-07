@@ -52,6 +52,8 @@ export function createSessionChip(kg, container) {
     const text = summary?.text ?? 'No session'
     label.textContent = text
     chip.classList.toggle('muted', !summary?.names?.length)
+    // An open menu follows a change made elsewhere (an agent, the Board menu, a session ending).
+    if (!menu.hidden) kg.sessions().then((data) => data && !menu.hidden && draw(data), () => {})
     chip.title = summary?.names?.length ? `Attached to: ${summary.names.join(', ')}` : 'No session is attached to this board. A Review would reach no one.'
   }
 

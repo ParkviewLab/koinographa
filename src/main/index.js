@@ -143,15 +143,26 @@ const record = createRecorder({
 // After any change to the tabs: every window laid out, its bar and title
 // drawn, the records written and the menu built for the window in use.
 async function refresh() {
-  await loadAttached()
-  pushChips().catch(() => {})
   for (const id of reg.windowIds()) {
     layout(id)
     pushBar(id)
     title(id)
   }
+  // The dots and the chips are filled when their data has been read, not before
+  // the window is laid out.
+  showAttached()
   await record()
   await buildMenu()
+}
+
+// Reads the attachments and draws the dots on the tabs and the headers' chips.
+function showAttached() {
+  return loadAttached()
+    .then(() => {
+      for (const id of reg.windowIds()) pushBar(id)
+      return pushChips()
+    })
+    .catch(() => {})
 }
 
 function focusFront(winId) {
@@ -784,10 +795,7 @@ async function watchHome() {
       menuSignature = sig
       buildMenu().catch(() => {})
       // An attachment or a title changed elsewhere (an agent, a hook).
-      loadAttached().then(() => {
-        for (const id of reg.windowIds()) pushBar(id)
-        return pushChips()
-      }).catch(() => {})
+      showAttached()
     }, 500)
   }
   for (const d of [sessionsDir(), draftsDir(), home()]) {
