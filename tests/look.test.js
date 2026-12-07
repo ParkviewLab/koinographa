@@ -275,7 +275,7 @@ describe("the answer's note and its pointer", () => {
     }
     expect(checked).toBe(4 * 2 * 36 * 3 * 3)
     expect(pointerTip(null, r)).toBeNull()
-  })
+  }, 30000) // some 3,500 placements: about 4 s here, 9 s on a CI runner
 })
 
 describe('the faces of questions and answers', () => {
