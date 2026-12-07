@@ -13,6 +13,7 @@ import { createRoot } from 'react-dom/client'
 import { Excalidraw, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
 import { armGeometry, asLine, tipOf, orphanedExchanges, draftNoticeHolds, shapeName } from './questions.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
+import { agentNotice, nounOf } from './notices.js'
 import { oneAtATime } from './queue.js'
 import { shapeSize, imageSize } from './sizing.js'
 import '@excalidraw/excalidraw/index.css'
@@ -257,8 +258,14 @@ const centre = (e) => ({ x: e.x + e.width / 2, y: e.y + e.height / 2 })
 // to add, relabel or remove, exchanges to remove); returns what it did. The
 // app places questions and answers through it.
 export function applyRequest(req, { fit = true } = {}) {
-  const done = { added: 0, relabelled: 0, removed: 0, problems: [] }
-  for (const x of Array.isArray(req.removeExchange) ? req.removeExchange : []) done.removed += removeExchange(String(x), { byAgent: true })
+  // `added` counts what the person sees: a shape with its label is one shape.
+  const done = { added: 0, relabelled: 0, removed: 0, problems: [], seen: { added: {}, removedShapes: 0, removedExchanges: 0 } }
+  const sawAdded = (kind, n = 1) => (done.seen.added[nounOf(kind)] = (done.seen.added[nounOf(kind)] ?? 0) + n)
+  for (const x of Array.isArray(req.removeExchange) ? req.removeExchange : [])
+    if (removeExchange(String(x), { byAgent: true })) {
+      done.removed += 1
+      done.seen.removedExchanges += 1
+    }
   let els = [...elements]
   const find = (id) => els.find((e) => e.id === id && !e.isDeleted)
 
@@ -299,6 +306,7 @@ export function applyRequest(req, { fit = true } = {}) {
     const made = convertToExcalidrawElements(skeleton, { regenerateIds: false })
     els = els.concat(made)
     done.added += skeleton.length
+    for (const k of skeleton.map((x) => x.type)) sawAdded(k)
   }
 
   // Connections, bound to the shapes they join.
@@ -319,6 +327,7 @@ export function applyRequest(req, { fit = true } = {}) {
     els = els.map((e) => (e.id === from.id || e.id === to.id ? bump(e, { boundElements: [...(e.boundElements ?? []), { id: arrow.id, type: 'arrow' }] }) : e))
     els.push(bound, ...label)
     done.added += 1
+    sawAdded(a.kind)
   }
 
   for (const r of Array.isArray(req.relabel) ? req.relabel : []) {
@@ -344,6 +353,7 @@ export function applyRequest(req, { fit = true } = {}) {
     for (const e of els) if (e.containerId && gone.has(e.containerId)) gone.add(e.id)
     els = els.map((e) => (gone.has(e.id) && !e.isDeleted ? bump(e, { isDeleted: true }) : e))
     done.removed += 1
+    done.seen.removedShapes += 1
   }
 
   replaceScene(restoreElements(straighten(els), null, { refreshDimensions: true }))
@@ -387,8 +397,7 @@ async function takeRequest({ seq, id, request }) {
     await sizeImages(request)
     if (conflict) return kg.requestDone(seq, waiting).catch(() => {})
     d = applyRequest(request ?? {})
-    const did = [d.added && `added ${d.added}`, d.relabelled && `relabelled ${d.relabelled}`, d.removed && `removed ${d.removed}`].filter(Boolean).join(', ')
-    setStatus(`The agent ${did || 'changed nothing'}.${d.problems.length ? ` Problems: ${d.problems.join('; ')}.` : ''}`, d.problems.length > 0)
+    setStatus(agentNotice({ added: d.seen.added, relabelled: d.relabelled, removedShapes: d.seen.removedShapes, removedExchanges: d.seen.removedExchanges, problems: d.problems }), d.problems.length > 0)
   } catch (err) {
     d = { added: 0, relabelled: 0, removed: 0, problems: [err.message] }
   }
