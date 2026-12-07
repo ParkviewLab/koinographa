@@ -47,8 +47,14 @@ export const EXPLICIT = { explicitInk: true }
 const plainInk = (e) => DEFAULT_INKS.has(e.strokeColor) && !e.customData?.explicitInk
 const exchangeText = (e) => ['question-text', 'answer-text'].includes(tag(e)?.role)
 export const offStyle = (e) => Boolean(e.roughness || plainInk(e) || (e.type === 'text' && e.fontFamily !== NORMAL_FONT && !exchangeText(e)))
-export const straighten = (els) =>
-  els.map((e) => (offStyle(e) ? bump(e, { roughness: 0, ...(plainInk(e) ? { strokeColor: INK } : {}), ...(e.type === 'text' ? { fontFamily: NORMAL_FONT } : {}) }) : e))
+// `keep` holds the ids of texts whose face is left as it is: a question's or
+// answer's text just made, before it carries its tag.
+export const straighten = (els, keep = new Set()) =>
+  els.map((e) => {
+    const face = e.type === 'text' && !keep.has(e.id)
+    if (!(e.roughness || plainInk(e) || (face && offStyle(e)))) return e
+    return bump(e, { roughness: 0, ...(plainInk(e) ? { strokeColor: INK } : {}), ...(face && offStyle(e) ? { fontFamily: NORMAL_FONT } : {}) })
+  })
 
 // The pieces of a question's exchange (balloon, arm, tip, answer, link) carry
 // their role in the element's customData, under Koinographa's name; a board

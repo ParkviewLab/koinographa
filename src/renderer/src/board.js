@@ -263,6 +263,7 @@ function setState(next) {
 // to add, relabel or remove, exchanges to remove); returns what it did. The
 // app places questions and answers through it.
 export function applyRequest(req, { fit = true, plainLines = false, font = NORMAL_FONT } = {}) {
+  const keepFace = new Set()
   // `added` counts what the person sees: a shape with its label is one shape.
   const done = { added: 0, relabelled: 0, removed: 0, restyled: 0, problems: [], seen: { added: {}, removedItems: {}, removedExchanges: 0, removedQuestions: 0, removedAnswers: 0 } }
   const sawAdded = (kind, n = 1) => (done.seen.added[nounOf(kind)] = (done.seen.added[nounOf(kind)] ?? 0) + n)
@@ -334,6 +335,8 @@ export function applyRequest(req, { fit = true, plainLines = false, font = NORMA
   }
   if (skeleton.length) {
     const made = markInks(convertToExcalidrawElements(skeleton, { regenerateIds: false }), inks, EXPLICIT)
+    // A label made in a face of its own (a question's or an answer's) keeps it.
+    if (font !== NORMAL_FONT) for (const e of made) if (e.type === 'text' && e.containerId) keepFace.add(e.id)
     els = els.concat(made)
     done.added += skeleton.length
     for (const k of skeleton.map((x) => x.type)) sawAdded(k)
@@ -423,7 +426,7 @@ export function applyRequest(req, { fit = true, plainLines = false, font = NORMA
     done.seen.removedItems[noun] = (done.seen.removedItems[noun] ?? 0) + 1
   }
 
-  replaceScene(restoreElements(straighten(els), null, { refreshDimensions: true }))
+  replaceScene(restoreElements(straighten(els, keepFace), null, { refreshDimensions: true }))
   if (api && done.added && fit) api.scrollToContent(undefined, { fitToContent: true, animate: true })
   return done
 }

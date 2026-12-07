@@ -204,3 +204,12 @@ describe('the faces loaded before a board is read', () => {
   })
 })
 
+describe('a text just made in a face of its own', () => {
+  it("keeps its face through the board's look, before it carries its tag", () => {
+    const t = { id: 'n', type: 'text', fontFamily: 6, strokeColor: '#633806', roughness: 0, version: 1 }
+    expect(straighten([t])[0].fontFamily).toBe(NORMAL_FONT)
+    expect(straighten([t], new Set(['n']))[0]).toBe(t)
+    expect(straighten([{ ...t, roughness: 1 }], new Set(['n']))[0]).toMatchObject({ fontFamily: 6, roughness: 0 })
+  })
+})
+
