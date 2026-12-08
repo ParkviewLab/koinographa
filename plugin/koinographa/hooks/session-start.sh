@@ -14,9 +14,11 @@ record="$(koino_record start "$(koino_owner)" "$input")"
 koino_leave "$record"
 
 printf '%s\n\n' "$(cat "$here/../rules.md")"
-if boards="$(koino_ask /hooks/boards "$record" --max-time 5 2>/dev/null)"; then
+if ! koino_has_curl; then
+  printf '%s\n' 'The boards attached to this session cannot be listed here: curl, which Koinographa'"'"'s plugin uses to reach the app, is not installed. The board tools (board_read, board_change, board_answer) are served by Koinographa whilst it is open; board_read lists the attached boards.'
+elif boards="$(koino_ask /hooks/boards "$record" --max-time 5 2>/dev/null)"; then
   printf '%s\n' "$boards"
 else
-  printf '%s\n' 'Koinographa is not running now: the board tools (board_read, board_change, board_answer) are available whilst it is open, and the boards attached to this session are listed then by board_read.'
+  printf '%s\n' 'Koinographa is not running now. Its board tools (board_read, board_change, board_answer) are served whilst it is open: to use them, ask the person to open Koinographa.'
 fi
 exit 0

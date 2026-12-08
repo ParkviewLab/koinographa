@@ -48,9 +48,15 @@ koino_leave() {
 }
 
 # Sends the record to one of the app's hook endpoints, printing its answer.
+# The app is on this machine, so no proxy is used whatever http_proxy says.
 # Usage: koino_ask <path> <record> [curl options…]
 koino_ask() {
   local path="$1" record="$2"
   shift 2
-  printf '%s' "$record" | curl -s -f -X POST -H 'Content-Type: text/plain' --data-binary @- "$@" "$KOINO_URL$path"
+  printf '%s' "$record" | curl -s -f --noproxy '*' -X POST -H 'Content-Type: text/plain' --data-binary @- "$@" "$KOINO_URL$path"
+}
+
+# Whether curl can be run.
+koino_has_curl() {
+  command -v curl >/dev/null 2>&1
 }

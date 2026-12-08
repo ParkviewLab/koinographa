@@ -10,7 +10,7 @@
 // for the plugin's watcher hook (mcp/hooks.js), which wakes the session with
 // what it answers.
 
-import { readFile, mkdir, open, unlink, stat } from 'node:fs/promises'
+import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pairOf, readSidecar, writeAtomic } from './files.js'
 import { cleanState } from './board.js'
@@ -20,7 +20,6 @@ import { alive } from './lock.js'
 
 const one = (t) => String(t ?? '').replace(/\s+/g, ' ').slice(0, 300)
 export const seenFile = (id) => join(sessionsDir(), `${id}.watched`)
-export const pidFile = (id) => join(sessionsDir(), `${id}.watcher.pid`)
 
 // The signals standing on the boards, each `{ key, board, text }`: the key
 // names the signal, its board and when it was given, tab-separated. Answers
@@ -105,34 +104,4 @@ export async function watch({ id, context, owner = null, current = null, signal 
     if (fresh.length) return fresh
     await pause()
   }
-}
-
-// One watcher per session: answers a release function, or null when another
-// watcher of the session is running. The claim holds the process id of its
-// holder: the app, for every watcher it runs (and an earlier version's
-// watcher process, for its own), so that a claim left by an app that has
-// ended is taken over.
-export async function claimWatcher(id) {
-  const file = pidFile(id)
-  await mkdir(sessionsDir(), { recursive: true })
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const h = await open(file, 'wx')
-      await h.writeFile(String(process.pid))
-      await h.close()
-      return async () => {
-        const pid = Number((await readFile(file, 'utf8').catch(() => '')).trim())
-        if (pid === process.pid) await unlink(file).catch(() => {})
-      }
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err
-      const pid = Number((await readFile(file, 'utf8').catch(() => '')).trim())
-      if (alive(pid)) return null
-      // A file just made, whose maker has not yet written its id in it.
-      const age = await stat(file).then((s) => Date.now() - s.mtimeMs, () => Infinity)
-      if (!(pid > 0) && age < 2000) return null
-      await unlink(file).catch(() => {})
-    }
-  }
-  return null
 }

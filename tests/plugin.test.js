@@ -7,7 +7,7 @@
 // plugin's bash hooks against the server, with KOINOGRAPHA_HOME in a
 // temporary folder.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtemp, rm, readFile, writeFile, mkdir, stat, rename, readdir, utimes } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile, mkdir, stat, rename, readdir, utimes, symlink } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
@@ -20,10 +20,11 @@ import { pairOf, sidecarText } from '../src/main/files.js'
 import { drawingText } from '../src/main/board.js'
 import { attach, addFolder } from '../src/main/attachments.js'
 import { noteRecent } from '../src/main/settings.js'
-import { readSession, registerSession } from '../src/main/sessions.js'
-import { look, watch, claimWatcher, pidFile, seenFile } from '../src/main/watch.js'
-import { createMcpService, allowed } from '../src/main/mcp/index.js'
-import { createPeerCache, lookupPeer, parseLsof, parseProcNetTcp } from '../src/main/mcp/peer.js'
+import { readSession, registerSession, sessionOfProcess, sessionsDir } from '../src/main/sessions.js'
+import { look, watch, seenFile } from '../src/main/watch.js'
+import { claimWatch, watching, removeStaleClaimFiles } from '../src/main/mcp/hooks.js'
+import { createMcpService, allowed, MAX_BODY } from '../src/main/mcp/index.js'
+import { createPeerCache, lookupPeer, parseLsof, parseProcNetTcp, startOf } from '../src/main/mcp/peer.js'
 import { parseRecord, ingestIncoming, incomingDir } from '../src/main/incoming.js'
 
 let dir
@@ -90,7 +91,7 @@ describe('the MCP server', () => {
     const one = await makeBoard('One')
     await attach({ board: one, session: 's1' })
     await registerSession({ id: 's1', cwd: folder, pid: 4242 })
-    const { url, lines } = await serve({ peer: async () => 4242 })
+    const { url, lines } = await serve({ peer: async () => ({ pid: 4242, start: null }) })
     const client = await connect(url)
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name)).toEqual(['board_read', 'board_change', 'board_answer'])
@@ -110,7 +111,7 @@ describe('the MCP server', () => {
   it('finds the session again at every call, and gives a client with no session none', async () => {
     await registerSession({ id: 's1', cwd: folder, pid: 4242 })
     let pid = 4242
-    const { url, lines } = await serve({ peer: async () => pid })
+    const { url, lines } = await serve({ peer: async () => ({ pid, start: null }) })
     const client = await connect(url)
     await client.callTool({ name: 'board_read', arguments: {} })
     // A /clear: the same process, recorded later under a new id.
@@ -139,6 +140,22 @@ describe('the MCP server', () => {
     expect((await request(port, { path: '/elsewhere' })).status).toBe(404)
   })
 
+  it('answers an unknown session 404 and a request without one that is not an initialize 400, making no session for either', async () => {
+    const { svc, port } = await serve()
+    const list = JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })
+    const gone = await request(port, { headers: { 'mcp-session-id': 'no-such-session' }, body: list })
+    expect(gone.status).toBe(404)
+    expect(JSON.parse(gone.body)).toMatchObject({ jsonrpc: '2.0', error: { code: -32001 } })
+    const none = await request(port, { body: list })
+    expect(none.status).toBe(400)
+    expect(JSON.parse(none.body)).toMatchObject({ error: { code: -32000 } })
+    expect((await request(port, { body: '{nope' })).status).toBe(400)
+    expect(svc.status().sessions).toBe(0)
+    const init = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } } })
+    expect((await request(port, { body: init })).status).toBe(200)
+    expect(svc.status().sessions).toBe(1)
+  })
+
   it('reports a port taken, and serves nothing', async () => {
     const { port } = await serve()
     const second = createMcpService({ port, log: () => {} })
@@ -152,14 +169,40 @@ describe('the MCP server', () => {
 describe('the peer of a connection', () => {
   it('is looked up once for each socket', async () => {
     let calls = 0
-    const peerOf = createPeerCache({ lookup: async ({ clientPort }) => (calls++, clientPort + 1) })
+    const peerOf = createPeerCache({ lookup: async ({ clientPort }) => (calls++, clientPort + 1), start: async (pid) => pid * 10 })
     const a = { remotePort: 5000, localPort: 35877 }
     const b = { remotePort: 6000, localPort: 35877 }
-    expect(await peerOf(a)).toBe(5001)
-    expect(await peerOf(a)).toBe(5001)
-    expect(await peerOf(b)).toBe(6001)
+    expect(await peerOf(a)).toEqual({ pid: 5001, start: 50010 })
+    expect(await peerOf(a)).toEqual({ pid: 5001, start: 50010 })
+    expect(await peerOf(b)).toEqual({ pid: 6001, start: 60010 })
     expect(calls).toBe(2)
     expect(await peerOf(null)).toBeNull()
+  })
+
+  it('logs a lookup that fails or finds no process, and tries it again', async () => {
+    const lines = []
+    let fail = true
+    const peerOf = createPeerCache({ lookup: async () => (fail ? Promise.reject(new Error('/usr/sbin/lsof: not found')) : null), start: async () => null, log: (l) => lines.push(l) })
+    const a = { remotePort: 5000, localPort: 35877 }
+    expect(await peerOf(a)).toBeNull()
+    fail = false
+    expect(await peerOf(a)).toBeNull()
+    expect(lines).toEqual(['peer lookup failed for 127.0.0.1:5000: /usr/sbin/lsof: not found', 'peer lookup: no process holds 127.0.0.1:5000'])
+  })
+
+  it("knows when a process started, so that a session of an earlier process of its id is not taken for its own", async () => {
+    const started = Date.now() - process.uptime() * 1000
+    expect(Math.abs((await startOf(process.pid)) - started)).toBeLessThan(3000)
+    expect(await startOf(999999)).toBeNull()
+    await registerSession({ id: 'old', cwd: folder, pid: 4242 })
+    expect((await sessionOfProcess(4242)).id).toBe('old')
+    expect((await sessionOfProcess(4242, { since: Date.now() - 60000 })).id).toBe('old')
+    expect(await sessionOfProcess(4242, { since: Date.now() + 60000 })).toBeNull()
+    const { url, lines } = await serve({ peer: async () => ({ pid: 4242, start: Date.now() + 60000 }) })
+    const client = await connect(url)
+    await client.callTool({ name: 'board_read', arguments: {} })
+    expect(lines).toContain('tool call: peer 4242, session none')
+    await client.close()
   })
 
   it("reads lsof's and /proc/net/tcp's answers", () => {
@@ -286,33 +329,31 @@ describe('the watcher', () => {
     expect(await watching).toBeNull()
   })
 
-  it('runs once per session across processes', async () => {
-    const script = `import { claimWatcher } from ${JSON.stringify(join(process.cwd(), 'src/main/watch.js'))}; const r = await claimWatcher('s1'); console.log(r ? 'claimed' : 'refused'); await new Promise((d) => setTimeout(d, 400)); if (r) await r()`
-    const one = () =>
-      new Promise((done, fail) => {
-        let out = ''
-        const p = spawn(process.execPath, ['--input-type=module', '-e', script], { env: process.env })
-        p.stdout.on('data', (d) => (out += d))
-        p.on('exit', (code) => (code === 0 ? done(out.trim()) : fail(new Error(`exit ${code}`))))
-      })
-    const results = await Promise.all(Array.from({ length: 4 }, one))
-    expect(results.filter((r) => r === 'claimed')).toHaveLength(1)
-    expect(results.filter((r) => r === 'refused')).toHaveLength(3)
+  it('runs once per session, its claim kept in the app and not in a file', async () => {
+    const release = claimWatch('s1')
+    expect(release).toBeTypeOf('function')
+    expect(watching('s1')).toBe(true)
+    expect(claimWatch('s1')).toBeNull()
+    const other = claimWatch('s2')
+    expect(other).toBeTypeOf('function')
+    release()
+    release()
+    expect(watching('s1')).toBe(false)
+    expect(watching('s2')).toBe(true)
+    other()
+    const again = claimWatch('s1')
+    expect(again).toBeTypeOf('function')
+    again()
   })
 
-  it('refuses to run beside a copy of itself', async () => {
-    const release = await claimWatcher('s1')
-    expect(release).toBeTypeOf('function')
-    expect(await claimWatcher('s1')).toBeNull()
-    await release()
-    // A watcher that ended without removing its file is not running.
-    await writeFile(pidFile('s1'), '999999')
-    const again = await claimWatcher('s1')
-    expect(again).toBeTypeOf('function')
-    await again()
+  it("removes the earlier versions' claim files whose holder has ended, and leaves a live one", async () => {
+    await mkdir(sessionsDir(), { recursive: true })
+    await writeFile(join(sessionsDir(), 'gone.watcher.pid'), '999999')
+    await writeFile(join(sessionsDir(), 'live.watcher.pid'), String(process.pid))
+    await removeStaleClaimFiles()
+    expect((await readdir(sessionsDir())).sort()).toEqual(['live.watcher.pid'])
   })
 })
-
 
 describe("the watcher's endpoint", () => {
   it('never watches at a new session\'s start, wakes the session with a new signal, and runs once per session', async () => {
@@ -332,7 +373,27 @@ describe("the watcher's endpoint", () => {
     const { status, body } = await waking
     expect(status).toBe(200)
     expect(body).toMatch(/^2\nKoinographa: the person signalled on a board of this session\.\n- Review on the board One/)
-    expect(existsSync(pidFile('s1'))).toBe(false)
+    expect(watching('s1')).toBe(false)
+  })
+
+  it('is not held back by a claim file left with a process id now in use', async () => {
+    const { port } = await serve()
+    const b = await makeBoard('One')
+    await attach({ board: b, session: 's1' })
+    await mkdir(sessionsDir(), { recursive: true })
+    await writeFile(join(sessionsDir(), 's1.watcher.pid'), String(process.pid))
+    const waking = request(port, { path: '/hooks/rewake', body: record({ input: { session_id: 's1', hook_event_name: 'Stop' } }) })
+    for (let i = 0; i < 50 && !watching('s1'); i++) await new Promise((r) => setTimeout(r, 20))
+    await setState(b, { review: true, reviewAt: 'T1' })
+    expect((await waking).body).toMatch(/^2\n/)
+  })
+
+  it('refuses a body over a megabyte with 413, so that the watcher does not send it again', async () => {
+    const { port } = await serve()
+    const big = record({ input: { session_id: 's1', pad: 'x'.repeat(MAX_BODY) } })
+    expect((await request(port, { path: '/hooks/rewake', body: big })).status).toBe(413)
+    expect((await request(port, { path: '/hooks/boards', body: big })).status).toBe(413)
+    expect(watching('s1')).toBe(false)
   })
 
   it('ends its watch and releases its claim when the connection closes', async () => {
@@ -340,11 +401,11 @@ describe("the watcher's endpoint", () => {
     const req = http.request({ host: '127.0.0.1', port, path: '/hooks/rewake', method: 'POST' })
     req.on('error', () => {})
     req.end(record({ input: { session_id: 's1', hook_event_name: 'Stop' } }))
-    for (let i = 0; i < 50 && !existsSync(pidFile('s1')); i++) await new Promise((r) => setTimeout(r, 20))
-    expect(Number(await readFile(pidFile('s1'), 'utf8'))).toBe(process.pid)
+    for (let i = 0; i < 50 && !watching('s1'); i++) await new Promise((r) => setTimeout(r, 20))
+    expect(watching('s1')).toBe(true)
     req.destroy()
-    for (let i = 0; i < 50 && existsSync(pidFile('s1')); i++) await new Promise((r) => setTimeout(r, 20))
-    expect(existsSync(pidFile('s1'))).toBe(false)
+    for (let i = 0; i < 50 && watching('s1'); i++) await new Promise((r) => setTimeout(r, 20))
+    expect(watching('s1')).toBe(false)
     expect(lines).toContain('watcher: session s1 answered 0 (connection closed)')
   })
 
@@ -360,16 +421,28 @@ describe("the watcher's endpoint", () => {
 // Runs one of the plugin's hook scripts, as Claude Code does, with `input` on
 // stdin: answers `{ code, stdout, stderr }`.
 const HOOKS = join(process.cwd(), 'plugin/koinographa/hooks')
-function hook(name, input, env = {}) {
-  return new Promise((done) => {
-    const p = spawn('bash', [join(HOOKS, name)], { env: { ...process.env, CLAUDE_PROJECT_DIR: '', CLAUDE_CODE_SESSION_ID: '', ...env } })
-    let stdout = ''
-    let stderr = ''
-    p.stdout.on('data', (d) => (stdout += d))
-    p.stderr.on('data', (d) => (stderr += d))
-    p.on('exit', (code) => done({ code, stdout, stderr }))
-    p.stdin.end(JSON.stringify(input))
-  })
+function hookProcess(name, input, env = {}) {
+  const p = spawn('/bin/bash', [join(HOOKS, name)], { env: { ...process.env, CLAUDE_PROJECT_DIR: '', CLAUDE_CODE_SESSION_ID: '', ...env } })
+  let stdout = ''
+  let stderr = ''
+  p.stdout.on('data', (d) => (stdout += d))
+  p.stderr.on('data', (d) => (stderr += d))
+  const done = new Promise((r) => p.on('exit', (code) => r({ code, stdout, stderr })))
+  p.stdin.end(JSON.stringify(input))
+  return { pid: p.pid, done, kill: () => p.kill() }
+}
+const hook = (name, input, env) => hookProcess(name, input, env).done
+// A proxy that answers nothing: the hooks must not use it to reach the app.
+const PROXY = { http_proxy: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', all_proxy: 'http://127.0.0.1:9', ALL_PROXY: 'http://127.0.0.1:9' }
+// A PATH with what the hooks use but curl.
+async function pathWithoutCurl() {
+  const bin = join(dir, 'bin')
+  await mkdir(bin)
+  for (const tool of ['cat', 'dirname', 'ps', 'date', 'mkdir', 'mv', 'rm', 'sleep']) {
+    const where = ['/bin', '/usr/bin'].map((d) => join(d, tool)).find((f) => existsSync(f))
+    await symlink(where, join(bin, tool))
+  }
+  return bin
 }
 
 describe('the bash hooks', () => {
@@ -379,7 +452,7 @@ describe('the bash hooks', () => {
     await attach({ board: b, session: 's1' })
     const rules = (await readFile(join(HOOKS, '../rules.md'), 'utf8')).trim()
     const start = join(dir, 'start')
-    const r = await hook('session-start.sh', { session_id: 's1', cwd: folder, hook_event_name: 'SessionStart', source: 'startup' }, { KOINOGRAPHA_PORT: String(port), CLAUDE_PROJECT_DIR: start })
+    const r = await hook('session-start.sh', { session_id: 's1', cwd: folder, hook_event_name: 'SessionStart', source: 'startup' }, { KOINOGRAPHA_PORT: String(port), CLAUDE_PROJECT_DIR: start, ...PROXY })
     expect(r.code).toBe(0)
     expect(r.stdout).toBe(`${rules}\n\nThe Koinographa boards attached to this session:\n- One: ${b}\n`)
     await ingestIncoming()
@@ -390,21 +463,51 @@ describe('the bash hooks', () => {
   it('say that the board tools need the app when it is not running, and still record the session', async () => {
     const r = await hook('session-start.sh', { session_id: 's1', cwd: folder }, { KOINOGRAPHA_PORT: '1' })
     expect(r.code).toBe(0)
-    expect(r.stdout).toMatch(/\n\nKoinographa is not running now: the board tools .* are available whilst it is open/)
+    expect(r.stdout).toMatch(/\n\nKoinographa is not running now\. Its board tools .* are served whilst it is open: to use them, ask the person to open Koinographa\.\n$/)
     expect((await readdir(incomingDir())).filter((n) => n.endsWith('.rec'))).toHaveLength(1)
   })
+
+  it('without curl, record the session, say why the boards are not listed, and end the watcher at once', async () => {
+    const PATH = await pathWithoutCurl()
+    const r = await hook('session-start.sh', { session_id: 's1', cwd: folder }, { PATH })
+    expect(r.code).toBe(0)
+    expect(r.stdout).toMatch(/\n\nThe boards attached to this session cannot be listed here: curl, .* is not installed\./)
+    const t = Date.now()
+    expect(await hook('rewake.sh', { session_id: 's1', hook_event_name: 'Stop' }, { PATH })).toEqual({ code: 0, stdout: '', stderr: '' })
+    expect(Date.now() - t).toBeLessThan(3000)
+    expect((await readdir(incomingDir())).filter((n) => n.endsWith('.rec'))).toHaveLength(2)
+  })
+
+  it('keep, whilst the app is closed, only the newest watcher of a session', async () => {
+    const env = { KOINOGRAPHA_PORT: '1' }
+    const older = hookProcess('rewake.sh', { session_id: 's1', hook_event_name: 'Stop' }, env)
+    const file = join(sessionsDir(), 's1.rewake.pid')
+    for (let i = 0; i < 100 && (await readFile(file, 'utf8').catch(() => '')).trim() !== String(older.pid); i++) await new Promise((r) => setTimeout(r, 20))
+    const newer = hookProcess('rewake.sh', { session_id: 's1', hook_event_name: 'Stop' }, env)
+    for (let i = 0; i < 100 && (await readFile(file, 'utf8').catch(() => '')).trim() !== String(newer.pid); i++) await new Promise((r) => setTimeout(r, 20))
+    try {
+      // The older ends at its next try, within five seconds; the newer goes on.
+      expect((await older.done).code).toBe(0)
+      expect((await readFile(file, 'utf8')).trim()).toBe(String(newer.pid))
+    } finally {
+      newer.kill()
+    }
+    await newer.done
+  }, 15000)
 
   it('watch through the app, and wake the session with what it answers', async () => {
     const { port } = await serve()
     expect(await hook('rewake.sh', { session_id: 's1', hook_event_name: 'SessionStart', source: 'startup' }, { KOINOGRAPHA_PORT: String(port) })).toEqual({ code: 0, stdout: '', stderr: '' })
     const b = await makeBoard('One')
     await attach({ board: b, session: 's1' })
-    const waking = hook('rewake.sh', { session_id: 's1', cwd: folder, hook_event_name: 'Stop' }, { KOINOGRAPHA_PORT: String(port) })
-    for (let i = 0; i < 100 && !existsSync(pidFile('s1')); i++) await new Promise((r) => setTimeout(r, 20))
+    const waking = hook('rewake.sh', { session_id: 's1', cwd: folder, hook_event_name: 'Stop' }, { KOINOGRAPHA_PORT: String(port), ...PROXY })
+    for (let i = 0; i < 100 && !watching('s1'); i++) await new Promise((r) => setTimeout(r, 20))
     await setState(b, { review: true, reviewAt: 'T1' })
     const { code, stderr } = await waking
     expect(code).toBe(2)
     expect(stderr).toMatch(/^Koinographa: the person signalled on a board of this session\.\n- Review on the board One/)
     expect((await readSession('s1')).pid).toBe(process.pid)
+    // Its file naming the session's newest watcher goes with it.
+    expect(existsSync(join(sessionsDir(), 's1.rewake.pid'))).toBe(false)
   })
 })

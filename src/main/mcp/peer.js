@@ -9,7 +9,10 @@
 // port> joined to 127.0.0.1:<the server's port>. On macOS `lsof` names its
 // process; on Linux the connection's inode is read from /proc/net/tcp (and
 // tcp6) and the process holding it from /proc/<pid>/fd. Answers null when no
-// other process is found (the connection has closed, or the lookup failed).
+// other process is found (the connection has closed), and throws when the
+// lookup could not be made. The process's start time is read with it, so that
+// a session recorded for an earlier process of the same id is not taken for
+// its own (sessions.js).
 //
 // This module imports nothing from Electron.
 
@@ -30,12 +33,16 @@ export function parseLsof(text, { local, remote, self = process.pid }) {
   return null
 }
 
+// lsof where macOS keeps it, not wherever the PATH points.
+export const LSOF = '/usr/sbin/lsof'
+
 function lsofPeer({ clientPort, serverPort, self }) {
-  return new Promise((done) => {
+  return new Promise((done, fail) => {
     const args = ['-nP', '-a', `-iTCP@127.0.0.1:${clientPort}`, '-sTCP:ESTABLISHED', '-Fpn']
-    execFile('lsof', args, { encoding: 'utf8', timeout: 3000 }, (err, stdout) => {
-      // lsof exits 1 when some file it was asked about is not found, with what
-      // it did find on stdout.
+    execFile(LSOF, args, { encoding: 'utf8', timeout: 3000 }, (err, stdout) => {
+      // lsof exits 1 when it finds nothing; any other failure (not found, not
+      // run, killed at the time limit) is the lookup's.
+      if (err && !(err.code === 1 && !err.killed)) return fail(new Error(`${LSOF}: ${err.message}`))
       done(parseLsof(stdout ?? '', { local: `127.0.0.1:${clientPort}`, remote: `127.0.0.1:${serverPort}`, self }))
     })
   })
@@ -57,7 +64,10 @@ export function parseProcNetTcp(text, { localPort, remotePort }) {
 async function procPeer({ clientPort, serverPort, self }) {
   let inode = null
   for (const table of ['/proc/net/tcp', '/proc/net/tcp6']) {
-    const text = await readFile(table, 'utf8').catch(() => '')
+    const text = await readFile(table, 'utf8').catch((err) => {
+      if (table === '/proc/net/tcp') throw new Error(`${table}: ${err.message}`)
+      return ''
+    })
     inode = parseProcNetTcp(text, { localPort: clientPort, remotePort: serverPort })
     if (inode && inode !== '0') break
     inode = null
@@ -78,23 +88,49 @@ export function lookupPeer(ports, platform = process.platform) {
   const self = process.pid
   if (platform === 'darwin') return lsofPeer({ ...ports, self })
   if (platform === 'linux') return procPeer({ ...ports, self })
-  return Promise.resolve(null)
+  return Promise.reject(new Error(`no way to find a connection's process on ${platform}`))
 }
 
-// A cache of each socket's peer: looked up once per socket, for as long as
-// the socket lives. `lookup` is replaceable for tests.
-export function createPeerCache({ lookup = lookupPeer } = {}) {
+// When the process `pid` started, in milliseconds since the epoch (to the
+// second), from `ps -o lstart=`, read in the C locale; null when it cannot be
+// read.
+export function startOf(pid) {
+  return new Promise((done) => {
+    execFile('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 3000, env: { ...process.env, LC_ALL: 'C' } }, (err, stdout) => {
+      const t = err ? NaN : Date.parse(String(stdout).trim().replace(/\s+/g, ' '))
+      done(Number.isFinite(t) ? t : null)
+    })
+  })
+}
+
+// A cache of each socket's peer, `{ pid, start }`: looked up once per socket,
+// for as long as the socket lives. A lookup that fails, or finds no process,
+// is logged and tried again at the next call. `lookup` and `start` are
+// replaceable for tests.
+export function createPeerCache({ lookup = lookupPeer, start = startOf, log = () => {} } = {}) {
   const known = new WeakMap()
   return async function peerOf(socket) {
     if (!socket) return null
     if (known.has(socket)) return known.get(socket)
     const ports = { clientPort: socket.remotePort, serverPort: socket.localPort }
     if (!ports.clientPort || !ports.serverPort) return null
-    const pending = Promise.resolve(lookup(ports)).catch(() => null)
+    const pending = (async () => {
+      let pid
+      try {
+        pid = await lookup(ports)
+      } catch (err) {
+        log(`peer lookup failed for 127.0.0.1:${ports.clientPort}: ${err?.message ?? err}`)
+        return null
+      }
+      if (!pid) {
+        log(`peer lookup: no process holds 127.0.0.1:${ports.clientPort}`)
+        return null
+      }
+      return { pid, start: await Promise.resolve(start(pid)).catch(() => null) }
+    })()
     known.set(socket, pending)
-    const pid = await pending
-    // A failed lookup is tried again at the next call.
-    if (!pid) known.delete(socket)
-    return pid
+    const peer = await pending
+    if (!peer) known.delete(socket)
+    return peer
   }
 }

@@ -151,10 +151,18 @@ export async function runningSessions() {
 }
 
 // The session run by the Claude Code whose process id is `pid`: the one
-// recorded last for it.
-export async function sessionOfProcess(pid) {
+// recorded last for it. With `since`, the time that process started, a
+// record last made before it is passed over: it belongs to an earlier
+// process that had the same id. The start time is known to the second, so a
+// record made up to two seconds before it is still taken.
+export async function sessionOfProcess(pid, { since = null } = {}) {
+  const checked = Number.isFinite(since)
   let best = null
-  for (const r of await allSessions()) if (r.pid === pid && (!best || later(r, best))) best = r
+  for (const r of await allSessions()) {
+    if (r.pid !== pid) continue
+    if (checked && !(Date.parse(r.seenAt ?? r.at ?? '') >= since - 2000)) continue
+    if (!best || later(r, best)) best = r
+  }
   return best
 }
 
