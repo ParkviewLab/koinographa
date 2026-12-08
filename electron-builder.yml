@@ -40,7 +40,8 @@ linux:
     - deb
   category: Utility
   maintainer: Gary Frattarola <garyf@parkviewlab.ai>
-# electron-builder's default list plus ALSA, which Electron loads at start.
+# electron-builder's default list plus ALSA, which Electron loads at start, and
+# curl, which the Claude Code plugin's hooks use to reach the app.
 deb:
   depends:
     - libgtk-3-0
@@ -53,6 +54,7 @@ deb:
     - libuuid1
     - libsecret-1-0
     - libasound2t64 | libasound2
+    - curl
 npmRebuild: false
 # Ship the generated license/notice bundle (run `npm run legal` first; CI does
 # this before packaging). electron-builder deletes LICENSES.chromium.html from the

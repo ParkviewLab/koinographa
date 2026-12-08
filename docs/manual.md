@@ -108,7 +108,7 @@ claude plugin install koinographa@koinographa
 
 Adding `--scope local` to the install command limits the plugin to the repository in which the command is run. The installation changes Claude Code's own settings only; nothing is written into `~/.claude/CLAUDE.md`.
 
-The plugin needs no Node.js: its hooks are bash scripts that use `ps` and `curl`. macOS has both; on Ubuntu, install `curl` (`sudo apt install curl`) if it is missing. A session started whilst Koinographa is closed is still recorded, and is known to Koinographa when it opens; its watcher waits, asking again every few seconds, until Koinographa is open, and ends when the session's Claude Code ends. If another program already uses port 35877, Koinographa says so once at its start, and carries on without the board tools.
+The plugin needs no Node.js: its hooks are bash scripts that use `ps` and `curl`. macOS has both; on Ubuntu, the `.deb` package installs `curl` with Koinographa, and with the AppImage, install it (`sudo apt install curl`) if it is missing. A session started whilst Koinographa is closed is still recorded, and is known to Koinographa when it opens; its watcher waits, asking again every few seconds, until Koinographa is open, and ends when the session's Claude Code ends. If another program already uses port 35877, Koinographa says so once at its start, and carries on without the board tools.
 
 ### Attaching a board to a session
 
