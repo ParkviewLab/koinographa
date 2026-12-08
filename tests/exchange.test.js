@@ -254,9 +254,13 @@ describe('a note that grows as the board is read', () => {
   const below = () => shape('s2', 100, 312, 200, 60)
   const tag = (e) => e.customData?.koinographa
 
-  it('grows to its text in the fixture, as a stand-in face leaves it', () => {
+  it('grows to its text in the fixture, as a stand-in face leaves it, and stays beside its balloon', () => {
+    // the first read grew the note, and it stayed where it was though it stands
+    // within 8 units of its balloon: it was as near before it grew
+    expect(place(at(shrunk(), 'a-q1'))).toEqual({ x: 100, y: 210 })
     const read = inExchangeLook(shrunk(), X.convertToExcalidrawElements)
     expect(at(read, 'a-q1').height).toBeGreaterThan(150)
+    expect(at(read, 'a-q1').y + at(read, 'a-q1').height).toBeLessThan(700)
   })
   it('moves clear of what it then covers, beside its question, with its text', () => {
     const els = shrunk([below()])
@@ -297,15 +301,28 @@ describe('a note that grows as the board is read', () => {
     expect(at(read, 'a-q1').height).toBeGreaterThan(at(els, 'a-q1').height)
     expect(place(at(read, 'a-q1'))).toEqual(place(at(els, 'a-q1')))
   })
+  it('stays when, grown, it meets only a follow-up\'s arm that points at it', () => {
+    // a follow-up below, its arm running up to the note's foot as it was before
+    // it grew, where its tip handle stands: the grown note reaches over both
+    const b2 = { ...shape('b-q2', 100, 800, 240, 70), boundElements: [{ id: 't3', type: 'text' }], customData: { koinographa: { role: 'question', qid: 'q2', exchange: 'x1', follows: 'q1', tip: { target: 'a-q1', edge: true } } } }
+    const t3 = { ...at(oldExchange(), 't1'), id: 't3', x: 110, y: 820, containerId: 'b-q2', customData: { koinographa: { role: 'question-text', exchange: 'x1' } } }
+    const arm = { ...at(oldExchange(), 'b-q1-wedge'), id: 'b-q2-wedge', x: 220, y: 786, points: [[0, 0], [10, -506]], width: 10, height: 506, customData: { koinographa: { role: 'arm', of: 'b-q2', exchange: 'x1' } } }
+    const handle = { ...at(oldExchange(), 'b-q1-tip'), id: 'b-q2-tip', x: 224, y: 274, customData: { koinographa: { role: 'tip', of: 'b-q2', exchange: 'x1' } } }
+    const els = shrunk([b2, t3, arm, { ...arm, id: 'b-q2-sides' }, handle])
+    const read = inExchangeLook(els, X.convertToExcalidrawElements)
+    expect(at(read, 'a-q1').height).toBeGreaterThan(at(els, 'a-q1').height)
+    expect(place(at(read, 'a-q1'))).toEqual(place(at(els, 'a-q1')))
+  })
   it('with no free place within the limit, stays unless another place covers less', () => {
-    // a shape under the whole board and well beyond: every place covers as much
-    const big = shape('big', -3000, -3000, 7000, 7000)
-    const els = shrunk([big])
+    // two shapes under the whole board and well beyond, the lower one met only
+    // once the note grows: every place covers as much as where the note is
+    const big = [shape('top', -3000, -3000, 7000, 3304), shape('bottom', -3000, 304, 7000, 3696)]
+    const els = shrunk(big)
     const read = inExchangeLook(els, X.convertToExcalidrawElements)
     expect(at(read, 'a-q1').height).toBeGreaterThan(at(els, 'a-q1').height)
     expect(place(at(read, 'a-q1'))).toEqual(place(at(els, 'a-q1')))
     // a shape under the part that grew: elsewhere it covers less, and it moves
-    const els2 = shrunk([big, shape('s3', 150, 340, 40, 40)])
+    const els2 = shrunk([...big, shape('s3', 150, 340, 40, 40)])
     const read2 = inExchangeLook(els2, X.convertToExcalidrawElements)
     const note = at(read2, 'a-q1')
     expect(place(note)).not.toEqual(place(at(els2, 'a-q1')))

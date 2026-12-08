@@ -655,33 +655,52 @@ export function withExchangeFaces(els, convert) {
 }
 
 // An answer's note that grew as the board was read (`before` the elements as
-// read, `after` them with their faces), and then covers something, moved with
-// its text to the nearest free place beside its question, by the rule that
-// places a new answer whose real size is larger than its estimate (`placeNote`,
-// the note sized by its outline). Where no place within the limit is free, it
+// read, `after` them with their faces), and by growing came to cover something
+// (by the box round its outline, within 8 units, as placeAnswers judges a note
+// that grew), moved with its text to the nearest free place beside its
+// question, by the rule that places a new answer whose real size is larger than
+// its estimate (`placeNote`, the note sized by its outline). What it covered
+// before it grew does not move it. Where no place within the limit is free, it
 // moves to the place that covers least only if that covers less than where it
 // is; otherwise it stays. Only a note that grew moves, each in turn, the
-// others counting where they then are; its outline and pointer follow when the
-// exchange's look is applied.
+// others counting where they then are (a grown note by the box round its
+// outline at its size and place now, since its outline is drawn only after);
+// its outline and pointer follow when the exchange's look is applied.
 export function withGrownNotesClear(before, after) {
   if (before === after) return after
   const was = new Map(before.map((e) => [e.id, e]))
   const O = NOTE_OUTSET
   const outer = (e) => ({ x: e.x - O.left, y: e.y - O.top, width: e.width + O.left + O.right, height: e.height + O.top + O.bottom })
+  const grew = (n) => !n.isDeleted && tag(n)?.role === 'answer' && n.height > (was.get(n.id)?.height ?? Infinity) + 0.5
+  const grown = new Set(after.filter(grew).map((n) => n.id))
   let out = after
   for (const n of after) {
     const g = tag(n)
-    if (n.isDeleted || g?.role !== 'answer' || !(n.height > (was.get(n.id)?.height ?? Infinity) + 0.5)) continue
+    if (!grown.has(n.id)) continue
     const b = out.find((e) => !e.isDeleted && tag(e)?.role === 'question' && tag(e).qid === g.qid)
     if (!b) continue
+    const live = out.filter((e) => !e.isDeleted)
+    const byId = new Map(live.map((e) => [e.id, e]))
+    // The questions whose arm points at the note, as a follow-up's points at
+    // the answer it follows: their balloons count, their arms and tips do not.
+    const pointing = new Set(live.filter((e) => tag(e)?.role === 'question' && tag(e).tip?.target === n.id).map((e) => e.id))
+    const boxes = (e) => {
+      const of = tag(e)?.of
+      if (pointing.has(e.id)) return [balloonBox(e)]
+      if (pointing.has(of)) return []
+      if (grown.has(of)) return e.id === `${of}-wedge` ? [outer(byId.get(of))] : []
+      return boxesOf(e)
+    }
     // What is round it: every live element but the note's own pieces, its
-    // balloon (kept clear by placeNote itself) and the old links, which the
-    // look takes off.
-    const others = out.filter((e) => !e.isDeleted && !e.containerId && e.id !== n.id && e.id !== b.id && tag(e)?.of !== n.id && tag(e)?.role !== 'link').flatMap((e) => boxesOf(e))
-    const note = out.find((e) => e.id === n.id)
+    // balloon (kept clear by placeNote itself), an arrow bound to the note, and
+    // the old links, which the look takes off.
+    const bound = (e) => e.startBinding?.elementId === n.id || e.endBinding?.elementId === n.id
+    const others = live.filter((e) => !e.containerId && e.id !== n.id && e.id !== b.id && tag(e)?.of !== n.id && tag(e)?.role !== 'link' && !bound(e)).flatMap(boxes)
+    const note = byId.get(n.id)
     const here = outer(note)
     const round = [...others, balloonBox(b)]
-    if (!overlapsAny(here, round, 8)) continue
+    const prev = outer({ ...note, height: was.get(n.id).height })
+    if (!round.some((o) => overlapsAny(here, [o], 8) && !overlapsAny(prev, [o], 8))) continue
     const p = placeNote({ balloon: balloonBox(b), size: { width: here.width, height: here.height }, others })
     const there = { ...here, x: p.x, y: p.y }
     // Covering less means by a square unit or more, not by a rounding error.
