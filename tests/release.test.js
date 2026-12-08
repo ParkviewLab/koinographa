@@ -9,6 +9,7 @@ import { existsSync, readFileSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { licensesPage } from '../src/main/licenses-page.js'
+import { LICENCES } from '../scripts/fonts.mjs'
 import { manualHtml, inline } from '../src/main/manual-page.js'
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
@@ -43,6 +44,7 @@ describe('the licences page', () => {
     expect(html).toContain('THIRD-PARTY-NOTICES.txt')
     expect(html).toContain('FONTS.txt')
     expect(html).not.toContain('Liberation')
+    for (const { name } of Object.values(LICENCES)) expect(html).toContain(name)
   })
 
   it('says how to make the bundle when it is missing', () => {
