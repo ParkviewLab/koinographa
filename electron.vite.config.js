@@ -3,18 +3,22 @@
 import { resolve } from 'node:path'
 import { cpSync } from 'node:fs'
 import { defineConfig } from 'electron-vite'
+import { FONTS_DIR, copiedFont } from './scripts/fonts.mjs'
 
 // Every process is bundled with its dependencies (only Electron and Node's
 // built-ins stay external), so the package needs no node_modules at run time.
 // Excalidraw's fonts are copied beside the page, so the board loads them from
-// the app and not from a network.
+// the app and not from a network; the families LEFT_OUT (Liberation Sans, whose
+// licence is not compatible with the GPL) are not copied, for the reason given
+// in scripts/fonts.mjs, which also records each shipped family's licence.
 //
 // The three plugins below are garnet-scoping's (at 44879d2), from which the
 // board was taken.
 const excalidrawFonts = {
   name: 'excalidraw-fonts',
   writeBundle(options) {
-    cpSync(resolve('node_modules/@excalidraw/excalidraw/dist/prod/fonts'), resolve(options.dir, 'fonts'), { recursive: true })
+    const from = resolve(FONTS_DIR)
+    cpSync(from, resolve(options.dir, 'fonts'), { recursive: true, filter: copiedFont(from) })
   },
 }
 

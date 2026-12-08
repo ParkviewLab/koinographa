@@ -9,14 +9,17 @@
 // on Win/Linux), so we ship our own copy for one stable, cross-platform path.
 // The npm-dependency notices (THIRD-PARTY-NOTICES.txt) and the structured list
 // (oss-licenses.json) are produced by the `legal:notices` / `legal:list` npm
-// scripts; this file only does fs copies so it stays dependency-free.
+// scripts. This file also writes FONTS.txt, the notice of the fonts shipped
+// with the board, from the font files (scripts/fonts.mjs); it uses only Node's
+// built-ins, so it stays dependency-free.
 //
 // legal/ is gitignored — it is a build artifact, regenerated before packaging.
 
-import { rm, mkdir, copyFile, cp } from 'node:fs/promises'
+import { rm, mkdir, copyFile, cp, writeFile } from 'node:fs/promises'
 import { existsSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join, dirname } from 'node:path'
+import { FONTS_DIR, fontsNotice } from './fonts.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const legal = join(root, 'legal')
@@ -30,6 +33,9 @@ await copyFile(join(root, 'LICENSE'), join(legal, 'LICENSE.txt'))
 await copyFile(join(root, 'LICENSING.md'), join(legal, 'LICENSING.md'))
 
 await cp(join(root, 'LICENSES'), join(legal, 'LICENSES'), { recursive: true })
+
+// The fonts shipped with the board: their copyrights and the full texts of their licences.
+await writeFile(join(legal, 'FONTS.txt'), fontsNotice(join(root, FONTS_DIR)))
 
 // Electron's bundled Chromium/Node notices (electron-builder drops LICENSES.chromium.html from
 // the mac .app, so we ship our own copy). These come from node_modules/electron/dist. electron 43
@@ -51,4 +57,4 @@ if (!existsSync(chromiumNotices) || statSync(chromiumNotices).size < 1_000_000 |
 await copyFile(chromiumNotices, join(legal, 'LICENSES.chromium.html'))
 await copyFile(electronLicense, join(legal, 'LICENSE.electron.txt'))
 
-console.log('legal/ prepared (project licenses + Electron Chromium/Node notices)')
+console.log('legal/ prepared (project licenses, fonts notice, Electron Chromium/Node notices)')

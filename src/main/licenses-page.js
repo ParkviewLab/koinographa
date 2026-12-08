@@ -19,7 +19,7 @@ const HIGHLIGHTS = [
 ]
 
 const FONTS =
-  'Excalidraw’s fonts, bundled with the board: Excalifont, Virgil, Assistant, Cascadia Code, Liberation, Lilita One, Nunito and Xiaolai under the SIL Open Font License 1.1; Comic Shanns under the MIT licence. They come with Excalidraw’s package, listed below.'
+  'Excalidraw’s fonts, bundled with the board: Assistant, Cascadia Code, Excalifont, Lilita One, Nunito, Virgil and Xiaolai under the SIL Open Font License 1.1; Comic Shanns under the MIT licence. They come with Excalidraw’s package, listed below.'
 
 const STYLE = `
   :root{color-scheme:dark;--bg:#17181a;--panel:#1e1f22;--fg:#dcddde;--muted:#8b8e94;--line:#2f3237;--accent:#e8899a}
@@ -61,7 +61,7 @@ export function licensesPage(dir) {
       .join('')
     body =
       `<div class="st">Key components</div><div class="cards">${cards}</div>` +
-      `<div class="st">Fonts</div><div class="cards"><div class="card"><div class="hr">${esc(FONTS)}</div></div></div>` +
+      `<div class="st">Fonts</div><div class="cards"><div class="card"><div class="hr">${esc(FONTS)}</div><div class="hm">Copyrights and full licence texts: <a href="${href('FONTS.txt')}" target="_blank">FONTS.txt</a></div></div></div>` +
       `<div class="st">All bundled packages (${list.length})</div>` +
       `<table><thead><tr><th>Package</th><th>Version</th><th>Licence</th></tr></thead><tbody>${rows}</tbody></table>` +
       `<p class="foot">Chromium and Node.js notices: <a href="${href('LICENSES.chromium.html')}" target="_blank">LICENSES.chromium.html</a> · full texts: <a href="${href('THIRD-PARTY-NOTICES.txt')}" target="_blank">THIRD-PARTY-NOTICES.txt</a> · this app: <a href="${href('LICENSE.txt')}" target="_blank">AGPL-3.0-or-later</a> · <a href="${esc(SOURCE_URL)}" target="_blank">source code</a></p>`
