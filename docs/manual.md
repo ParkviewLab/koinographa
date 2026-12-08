@@ -77,7 +77,7 @@ Koinographa does not merge two versions of a board: one of them stands, as one c
 
 ## Working with agents
 
-An agent reads and changes a board through three tools, `board_read`, `board_change` and `board_answer`, which Koinographa itself serves whilst it is open, at `http://127.0.0.1:35877/mcp` (an MCP server over Streamable HTTP, reachable from this computer only). While Koinographa is closed, the tools are not available, and an agent that calls them is told that the server cannot be reached. For Claude Code, Koinographa provides a plugin that connects each session to those tools, a watcher that wakes a session when one asks for a Review, and a short set of rules that tells each session how boards work. Another MCP client can use the tools without the plugin, by connecting to the same address; it has no session, so it names each board by its name or its path.
+An agent reads and changes a board through three tools, `board_read`, `board_change` and `board_answer`, which Koinographa itself serves whilst it is open, at `http://127.0.0.1:35877/mcp` (an MCP server over Streamable HTTP, reachable from this computer only). While Koinographa is closed, the tools are not available. For Claude Code, Koinographa provides a plugin that connects each session to those tools, a watcher that wakes a session when one asks for a Review, and a short set of rules that tells each session how boards work. Another MCP client can use the tools without the plugin, by connecting to the same address; it has no session, so it names each board by its name or its path.
 
 ### Installing the plugin
 
