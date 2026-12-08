@@ -89,6 +89,7 @@ export async function rewake(record, { signal = null, intervalMs = 1000 } = {}) 
     const text = [
       'Koinographa: the person signalled on a board of this session.',
       ...fresh.map((t) => `- ${t}`),
+      'If the board tools are missing because Koinographa was closed when this session started, and it is open now, connect to them with a ToolSearch whose query is exactly `plugin:koinographa:koinographa`.',
       'Handle it as the Koinographa rules given at the start of this session say. The watcher restarts by itself at the end of your turn; do not start one.',
     ].join('\n')
     return { code: 2, text }

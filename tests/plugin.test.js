@@ -24,7 +24,7 @@ import { readSession, registerSession, sessionOfProcess, sessionsDir } from '../
 import { look, watch, seenFile } from '../src/main/watch.js'
 import { claimWatch, watching, removeStaleClaimFiles } from '../src/main/mcp/hooks.js'
 import { createMcpService, allowed, MAX_BODY } from '../src/main/mcp/index.js'
-import { createPeerCache, lookupPeer, parseLsof, parseProcNetTcp, startOf } from '../src/main/mcp/peer.js'
+import { createPeerCache, lookupPeer, parseLsof, parseProcNetTcp, startOf, parseLstart } from '../src/main/mcp/peer.js'
 import { parseRecord, ingestIncoming, incomingDir } from '../src/main/incoming.js'
 
 let dir
@@ -191,6 +191,11 @@ describe('the peer of a connection', () => {
   })
 
   it("knows when a process started, so that a session of an earlier process of its id is not taken for its own", async () => {
+    // ps is run in UTC and read as UTC, so that the hour repeated when
+    // daylight saving ends is not read an hour out.
+    expect(parseLstart('Sun Nov  1 01:30:00 2026')).toBe(Date.UTC(2026, 10, 1, 1, 30, 0))
+    expect(parseLstart('Tue Dec  8 22:01:31 2026\n')).toBe(Date.UTC(2026, 11, 8, 22, 1, 31))
+    expect(parseLstart('yesterday')).toBeNull()
     const started = Date.now() - process.uptime() * 1000
     expect(Math.abs((await startOf(process.pid)) - started)).toBeLessThan(3000)
     expect(await startOf(999999)).toBeNull()
@@ -373,6 +378,7 @@ describe("the watcher's endpoint", () => {
     const { status, body } = await waking
     expect(status).toBe(200)
     expect(body).toMatch(/^2\nKoinographa: the person signalled on a board of this session\.\n- Review on the board One/)
+    expect(body).toContain('connect to them with a ToolSearch whose query is exactly `plugin:koinographa:koinographa`.')
     expect(watching('s1')).toBe(false)
   })
 

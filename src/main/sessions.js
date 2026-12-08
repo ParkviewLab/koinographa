@@ -18,6 +18,7 @@ import { join, basename } from 'node:path'
 import { home, writeAtomic } from './files.js'
 import { cleanId } from './settings.js'
 import { alive } from './lock.js'
+import { startOf } from './mcp/peer.js'
 
 export const sessionsDir = () => join(home(), 'sessions')
 export const sessionFile = (id) => join(sessionsDir(), `${id}.json`)
@@ -139,11 +140,17 @@ const later = (a, b) => (a.seenAt ?? a.at ?? '') > (b.seenAt ?? b.at ?? '')
 // The sessions running now: those whose Claude Code is running, the one
 // recorded last for each Claude Code (a cleared session continues in the same
 // process under a new id; a resumed one, under its earlier id). Most recent
-// first.
-export async function runningSessions() {
+// first. A record last made before its process started belongs to an
+// earlier process that had the same id, and is not running: each process's
+// start time is read once per listing (`start`, replaceable for tests).
+export async function runningSessions({ start = startOf } = {}) {
   const byPid = new Map()
+  const started = new Map()
   for (const r of await allSessions()) {
     if (!alive(r.pid)) continue
+    if (!started.has(r.pid)) started.set(r.pid, await Promise.resolve(start(r.pid)).catch(() => null))
+    const since = started.get(r.pid)
+    if (Number.isFinite(since) && !(Date.parse(r.seenAt ?? r.at ?? '') >= since - 2000)) continue
     const have = byPid.get(r.pid)
     if (!have || later(r, have)) byPid.set(r.pid, r)
   }

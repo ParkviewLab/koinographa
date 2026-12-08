@@ -91,14 +91,23 @@ export function lookupPeer(ports, platform = process.platform) {
   return Promise.reject(new Error(`no way to find a connection's process on ${platform}`))
 }
 
+// The time `ps -o lstart=` gives ("Tue Dec  8 22:01:31 2026", in the C
+// locale), read as UTC: in milliseconds since the epoch, or null.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+export function parseLstart(text) {
+  const m = /^\w{3}\s+(\w{3})\s+(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2})\s+(\d{4})$/.exec(String(text ?? '').trim())
+  const month = m ? MONTHS.indexOf(m[1]) : -1
+  return month < 0 ? null : Date.UTC(Number(m[6]), month, Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]))
+}
+
 // When the process `pid` started, in milliseconds since the epoch (to the
-// second), from `ps -o lstart=`, read in the C locale; null when it cannot be
-// read.
+// second), from `ps -o lstart=`, run in the C locale and in UTC, so that a
+// start in the hour repeated when daylight saving ends is not read an hour
+// out; null when it cannot be read.
 export function startOf(pid) {
   return new Promise((done) => {
-    execFile('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 3000, env: { ...process.env, LC_ALL: 'C' } }, (err, stdout) => {
-      const t = err ? NaN : Date.parse(String(stdout).trim().replace(/\s+/g, ' '))
-      done(Number.isFinite(t) ? t : null)
+    execFile('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 3000, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }, (err, stdout) => {
+      done(err ? null : parseLstart(stdout))
     })
   })
 }

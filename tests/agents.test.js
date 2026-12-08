@@ -231,6 +231,13 @@ describe('sessions', () => {
     await registerSession({ id: 'new', cwd: folder, pid: process.pid })
     await registerSession({ id: 'gone', cwd: folder, pid: 999999 })
     expect((await runningSessions()).map((r) => r.id)).toEqual(['new'])
+    // A record made before its process started is of an earlier process of
+    // that id, which is not running; each process's start is read once.
+    const asked = []
+    const future = async (pid) => (asked.push(pid), Date.now() + 60000)
+    expect(await runningSessions({ start: future })).toEqual([])
+    expect(asked).toEqual([process.pid])
+    expect((await runningSessions({ start: async () => Date.now() - 60000 })).map((r) => r.id)).toEqual(['new'])
     expect((await sessionOfProcess(process.pid)).id).toBe('new')
     // Recorded again at the end of a turn: the time it was first recorded stays.
     const first = (await readSession('old')).at
