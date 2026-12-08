@@ -19,10 +19,10 @@
 
 import { resolve, isAbsolute } from 'node:path'
 import { stat } from 'node:fs/promises'
-import { pairOf, drawingFor, exists, sameFile, cleanName, SIDECAR } from '../main/files.js'
-import { boardsOf, knownBoards, boardsNamed, newSessionBoard } from '../main/attachments.js'
-import { readBoard, answerOnDisk } from '../main/agentside.js'
-import { writeRequest, waitOutcome, appState, pendingRequests, askToShow, MAX_IMAGE_BYTES } from '../main/requests.js'
+import { pairOf, drawingFor, exists, sameFile, cleanName, SIDECAR } from '../files.js'
+import { boardsOf, knownBoards, boardsNamed, newSessionBoard } from '../attachments.js'
+import { readBoard, answerOnDisk } from '../agentside.js'
+import { writeRequest, waitOutcome, appState, pendingRequests, askToShow, MAX_IMAGE_BYTES } from '../requests.js'
 
 // The short name the person may use, said in each tool's description.
 const KOINO = 'The person may call a Koinographa board a "koino board".'

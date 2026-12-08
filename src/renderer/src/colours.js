@@ -16,7 +16,7 @@ export function colour(name, v) {
 }
 
 // The keys an item of `add` and of `style` takes (the tool's descriptions in
-// src/plugin/tools.js), and those the app itself puts on an image item when it
+// src/main/mcp/tools.js), and those the app itself puts on an image item when it
 // reads and sizes the file.
 export const ADD_KEYS = ['id', 'kind', 'text', 'x', 'y', 'path', 'width', 'height', 'color', 'fill', 'from', 'to']
 export const STYLE_KEYS = ['id', 'color', 'fill']

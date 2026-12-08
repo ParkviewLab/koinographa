@@ -4,7 +4,7 @@
 // The size of what an agent adds.
 import { describe, it, expect } from 'vitest'
 import { shapeSize, imageSize } from '../src/renderer/src/sizing.js'
-import { TOOLS } from '../src/plugin/tools.js'
+import { TOOLS } from '../src/main/mcp/tools.js'
 
 const DEF = { width: 180, height: 80 }
 

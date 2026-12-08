@@ -17,7 +17,7 @@ import { loadSettings } from '../src/main/settings.js'
 import { writeAppMarker, clearAppMarker, appState, takeShowAsks, askToShow, pendingRequests, finishRequest, writeRequest, waitOutcome } from '../src/main/requests.js'
 import { createRegistry, openCheck, openIfFree, openPlanned, settleEvery, createRecorder, clashMessage, renameRefusal, takeAsks, startPlan, saveOpenRecord, readOpenRecord, cleanOpenRecord } from '../src/main/tabs.js'
 import { createSlot } from '../src/main/slot.js'
-import { createTools } from '../src/plugin/tools.js'
+import { createTools } from '../src/main/mcp/tools.js'
 
 let dir
 let folder

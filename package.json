@@ -19,8 +19,7 @@
   },
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build && npm run build:plugin",
-    "build:plugin": "vite build -c plugin.vite.config.js",
+    "build": "electron-vite build",
     "lint": "eslint .",
     "test": "vitest run",
     "icon": "sips -s format png build/icon.svg --out build/icon.png",
@@ -32,7 +31,6 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "electron": "^43.1.1",
     "electron-builder": "^26.16.1",
     "electron-vite": "^5.0.0",
@@ -45,6 +43,7 @@
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   }

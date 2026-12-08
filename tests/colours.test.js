@@ -6,8 +6,8 @@ import { describe, it, expect } from 'vitest'
 import { colour, itemColours, strangeKeys, ADD_KEYS, STYLE_KEYS } from '../src/renderer/src/colours.js'
 import { offStyle, straighten, EXPLICIT, INK } from '../src/renderer/src/look.js'
 import { rendition } from '../src/main/board.js'
-import { TOOLS } from '../src/plugin/tools.js'
-import { describeOutcome } from '../src/plugin/tools.js'
+import { TOOLS } from '../src/main/mcp/tools.js'
+import { describeOutcome } from '../src/main/mcp/tools.js'
 import { agentNotice } from '../src/renderer/src/notices.js'
 
 describe('hex colours an agent gives', () => {

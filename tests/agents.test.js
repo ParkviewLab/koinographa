@@ -16,9 +16,9 @@ import { attach, detach, attachmentsOf, moveAttachments, boardsOf, knownBoards, 
 import { registerSession, readSession, runningSessions, sessionOfProcess, sessionLabel } from '../src/main/sessions.js'
 import { writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, clearAppMarkerSync, appState, takeShowAsks } from '../src/main/requests.js'
 import { applyAnswer, answerOnDisk, readBoard, carryOutRequests } from '../src/main/agentside.js'
-import { createTools } from '../src/plugin/tools.js'
+import { createTools } from '../src/main/mcp/tools.js'
 import { createWindowAsk } from '../src/main/windowask.js'
-import { sessionContext } from '../src/plugin/context.js'
+import { contextOfPeer } from '../src/main/mcp/index.js'
 
 const rect = (id, text) => [
   { id, type: 'rectangle', x: 0, y: 0, width: 100, height: 50, version: 1, boundElements: [{ id: `${id}-t`, type: 'text' }] },
@@ -240,11 +240,15 @@ describe('sessions', () => {
     expect(await registerSession({ id: '../x', cwd: folder, pid: 1 })).toBeNull()
   })
 
-  it('give the server its session from its parent process, the environment, or none', async () => {
+  it('give the server the session recorded last for the process at the other end of a call, or none', async () => {
     await registerSession({ id: 's1', cwd: folder, pid: 4242 })
-    expect(await sessionContext({ env: {}, ppid: 4242, cwd: dir })).toEqual({ session: 's1', cwd: folder })
-    expect((await sessionContext({ env: { CLAUDE_CODE_SESSION_ID: 's1' }, ppid: 1, cwd: dir })).session).toBe('s1')
-    expect(await sessionContext({ env: {}, ppid: 1, cwd: folder })).toEqual({ session: null, cwd: folder })
+    expect(await contextOfPeer(4242)).toEqual({ session: 's1', cwd: folder })
+    // A /clear: the same process, recorded later under a new id.
+    await new Promise((r) => setTimeout(r, 5))
+    await registerSession({ id: 's2', cwd: folder, pid: 4242 })
+    expect(await contextOfPeer(4242)).toEqual({ session: 's2', cwd: folder })
+    expect(await contextOfPeer(1)).toEqual({ session: null, cwd: null })
+    expect(await contextOfPeer(null)).toEqual({ session: null, cwd: null })
   })
 })
 

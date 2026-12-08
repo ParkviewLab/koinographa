@@ -3,17 +3,18 @@
 //
 // The Claude Code sessions on this machine, as Koinographa's plugin records
 // them: at each session's start, resume, clear and compaction, and at the end
-// of each turn, its hooks write `~/.koinographa/sessions/<id>.json` with the
-// session's folder and the process id of the Claude Code that runs it. The app lists the sessions running, to attach a board to one;
-// the board tools' server, started by that same Claude Code, finds its
-// session by its parent's process id.
+// of each turn, its hooks leave a record that the app reads (incoming.js) and
+// keeps as `~/.koinographa/sessions/<id>.json`, with the session's folder and
+// the process id of the Claude Code that runs it. The app lists the sessions
+// running, to attach a board to one; the board tools' server finds the
+// session of a call by the process at the other end of its connection, which
+// is that same Claude Code.
 //
 // This module imports nothing from Electron.
 
 import { readFile, readdir, mkdir, unlink, open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, basename } from 'node:path'
-import { execFileSync } from 'node:child_process'
 import { home, writeAtomic } from './files.js'
 import { cleanId } from './settings.js'
 import { alive } from './lock.js'
@@ -22,32 +23,6 @@ export const sessionsDir = () => join(home(), 'sessions')
 export const sessionFile = (id) => join(sessionsDir(), `${id}.json`)
 // Records of sessions whose Claude Code has ended are removed after a week.
 const KEEP_MS = 7 * 24 * 3600 * 1000
-
-// A process's parent and command name, from `ps`; null when it cannot be read.
-function psLookup(pid) {
-  try {
-    const out = execFileSync('ps', ['-o', 'ppid=', '-o', 'comm=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 }).trim()
-    const m = /^(\d+)\s+(.*)$/.exec(out)
-    return m ? { ppid: Number(m[1]), comm: m[2] } : null
-  } catch {
-    return null
-  }
-}
-
-// The Claude Code a hook or the board tools' server runs under: the parent
-// process, or, when Claude Code started it through a shell that did not hand
-// its process over (`sh -c …`), the first parent that is not a shell, at most
-// three levels up.
-const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh'])
-export function ownerPid(start = process.ppid, lookup = psLookup) {
-  let pid = start
-  for (let i = 0; i < 3; i++) {
-    const p = lookup(pid)
-    if (!p || !SHELLS.has(basename(p.comm).replace(/^-/, '')) || !(p.ppid > 1)) break
-    pid = p.ppid
-  }
-  return pid
-}
 
 // Records a session, keeping the time it was first recorded; `seenAt` is the
 // last time it was recorded, which tells the session a Claude Code runs now

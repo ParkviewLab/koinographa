@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// What the release wiring promises: the plugin's launcher is outside a top-level
-// bin/ folder and everything that names it finds it; the licences page is made
+// What the release wiring promises: the plugin has no top-level bin/ folder and
+// no Node program, its hooks are bash scripts that everything naming them
+// finds, and its MCP server is the app's, over HTTP; the licences page is made
 // from the legal/ bundle and says how to make it when it is missing; no
 // Windows installer is configured anywhere.
 import { describe, it, expect } from 'vitest'
@@ -16,18 +17,24 @@ const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 const PLUGIN = 'plugin/koinographa'
 
 describe('the plugin folder', () => {
-  it('has no top-level bin/ folder, and keeps its launcher in hooks/', () => {
+  it('has no top-level bin/ folder, and no Node program', () => {
     expect(existsSync(new URL(`../${PLUGIN}/bin`, import.meta.url))).toBe(false)
-    expect(existsSync(new URL(`../${PLUGIN}/hooks/node.sh`, import.meta.url))).toBe(true)
+    expect(existsSync(new URL(`../${PLUGIN}/dist`, import.meta.url))).toBe(false)
+    expect(existsSync(new URL(`../${PLUGIN}/hooks/node.sh`, import.meta.url))).toBe(false)
   })
 
-  it('has the hooks and the MCP server run the launcher where it is', () => {
+  it('runs its hooks with bash, from scripts that are there, and names the app\'s server', () => {
     const hooks = JSON.parse(read(`${PLUGIN}/hooks/hooks.json`))
     const commands = Object.values(hooks.hooks).flatMap((es) => es.flatMap((e) => e.hooks.map((h) => h.command)))
     expect(commands.length).toBeGreaterThan(0)
-    for (const c of commands) expect(c).toContain('${CLAUDE_PLUGIN_ROOT}/hooks/node.sh')
+    for (const c of commands) {
+      const m = /^bash "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks\/[a-z-]+\.sh)"$/.exec(c)
+      expect(m, c).toBeTruthy()
+      expect(existsSync(new URL(`../${PLUGIN}/${m[1]}`, import.meta.url))).toBe(true)
+      expect(read(`${PLUGIN}/${m[1]}`)).not.toMatch(/\bnode\b/)
+    }
     const mcp = JSON.parse(read(`${PLUGIN}/.mcp.json`))
-    expect(mcp.mcpServers.koinographa.args[0]).toBe('${CLAUDE_PLUGIN_ROOT}/hooks/node.sh')
+    expect(mcp).toEqual({ mcpServers: { koinographa: { type: 'http', url: 'http://127.0.0.1:35877/mcp' } } })
   })
 })
 
@@ -65,7 +72,7 @@ describe('the packaging', () => {
 
   it('takes the version from package.json alone', () => {
     const pkg = JSON.parse(read('package.json'))
-    expect(read('plugin.vite.config.js')).toContain('pkg.version')
+    expect(read('electron.vite.config.js')).toContain('pkg.version')
     expect(pkg.scripts.legal).toContain('legal:prepare')
   })
 })

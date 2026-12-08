@@ -1,8 +1,5 @@
 {
   "mcpServers": {
-    "koinographa": {
-      "command": "bash",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/node.sh", "${CLAUDE_PLUGIN_ROOT}/dist/server.mjs"]
-    }
+    "koinographa": { "type": "http", "url": "http://127.0.0.1:35877/mcp" }
   }
 }
