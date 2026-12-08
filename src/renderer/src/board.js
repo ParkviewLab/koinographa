@@ -21,6 +21,7 @@ import { connectionType, connectionHeads, kindOf } from './connections.js'
 import { agentNotice, nounOf, removalNotice } from './notices.js'
 import { oneAtATime } from './queue.js'
 import { shapeSize, imageSize } from './sizing.js'
+import { withRelabel } from './relabel.js'
 import '@excalidraw/excalidraw/index.css'
 
 const SHAPES = new Set(['rectangle', 'ellipse', 'diamond'])
@@ -405,7 +406,7 @@ export function applyRequest(req, { fit = true, plainLines = false, font = NORMA
       done.problems.push(`relabel ${r.id}: no labelled shape with that id`)
       continue
     }
-    els = els.map((e) => (e.id === textId ? bump(e, { text: String(r.text ?? ''), originalText: String(r.text ?? '') }) : e))
+    els = withRelabel(els, shape, textId, String(r.text ?? ''), convertToExcalidrawElements)
     done.relabelled += 1
   }
 
