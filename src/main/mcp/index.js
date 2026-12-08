@@ -35,7 +35,7 @@ export const HOST = '127.0.0.1'
 export const PORT = 35877
 
 export const INSTRUCTIONS =
-  "Koinographa's board tools. A board is two files kept where the person chooses: a drawing, Name.excalidraw, and its side-car, Name.board.json. These tools act on those files only; tools of the same names from another server act on other boards. Name the board with \"board\" (its path, or the name of any board this machine knows); it may be left out when one board is attached to the session. A new board is made only with newBoard in board_change."
+  "Koinographa's board tools. A board is two files kept where the person chooses: a drawing, Name.excalidraw, and its side-car, Name.board.json. These tools act on those files only; tools of the same names from another server act on other boards. Name the board with \"board\" (its path, or the name of any board this machine knows); it may be left out when one board is attached to the session. A new board is made only with newBoard in board_change. The tools are served by the Koinographa app whilst it is open."
 
 // An MCP server for one client's session, whose session context is given by
 // `context`.

@@ -470,17 +470,17 @@ describe('the board tools', () => {
   it('make a new board of a given name on request, beside the boards a session has', async () => {
     const one = await makeBoard('One')
     await attach({ board: one, session: 's1' })
-    const t = tools()
+    // The app is asked to open each board, and here never does.
+    const t = createTools({ context: async () => ctx, waitMs: 100, openMs: 100 })
     const out = await t.call('board_change', { newBoard: 'Sketch', add: [{ kind: 'ellipse', text: 'Switch' }] })
     expect(out).toMatch(/Made a new board for this session, Sketch: a draft/)
-    expect(out).toMatch(/Queued: Koinographa is not running/)
+    expect(out).toMatch(/Koinographa was asked to open it, and has not yet\.\nQueued: Koinographa was asked to open the board, and has not yet/)
     const made = join(draftsDir(), 'Sketch.excalidraw')
     const mine = (await boardsOf({ session: 's1' })).map((b) => b.board)
     expect(mine).toContain(one)
     expect(mine).toContain(made)
     expect((await pendingRequests(made))[0].request.add).toEqual([{ kind: 'ellipse', text: 'Switch' }])
     // It is asked to be opened in front, once: the person asked for it.
-    expect(out).toMatch(/Koinographa opens it, in front, when it next starts/)
     expect(await takeShowAsks()).toEqual([{ board: made, front: true }])
     expect(await takeShowAsks()).toEqual([])
     // A name already taken gets a number, as other drafts do.
@@ -488,25 +488,22 @@ describe('the board tools', () => {
     expect(empty).toMatch(/Made a new board for this session, Sketch 2: /)
     expect(empty).toMatch(/Nothing to change\.$/)
     expect(await takeShowAsks()).toEqual([{ board: join(draftsDir(), 'Sketch 2.excalidraw'), front: true }])
-    // With Koinographa not running, a change of the agent's own choosing asks
-    // for nothing to be opened, and waits.
+    // A change of the agent's own choosing asks for the board to be opened behind.
     const own = await t.call('board_change', { board: made, unasked: true, add: [{ kind: 'text', text: 'Later' }] })
-    expect(own).toMatch(/Queued: Koinographa is not running/)
-    expect(own).not.toMatch(/opens it|has it open/)
-    expect(await takeShowAsks()).toEqual([])
-    // A later change the person asked for asks for the board to be opened again.
+    expect(own).toMatch(/Queued: Koinographa was asked to open the board, and has not yet/)
+    expect(await takeShowAsks()).toEqual([{ board: made, front: false }])
+    // A later change the person asked for asks for it in front.
     const again = await t.call('board_change', { board: made, add: [{ kind: 'text', text: 'Asked' }] })
-    expect(again).toMatch(/Koinographa opens it, in front, when it next starts\.\nQueued: Koinographa is not running/)
+    expect(again).toMatch(/Koinographa was asked to open it, and has not yet\.\nQueued: Koinographa was asked to open the board, and has not yet/)
     expect(await takeShowAsks()).toEqual([{ board: made, front: true }])
     expect(await t.call('board_read', { board: made })).toMatch(/3 changes from agents wait for Koinographa to open this board/)
     // A board there is, is not asked for when there is nothing to change on it.
     expect(await t.call('board_change', { board: made })).toMatch(/\)\nNothing to change\.$/)
     expect(await takeShowAsks()).toEqual([])
-    // A board the agent makes of its own choosing, with Koinographa not
-    // running, is not asked to be opened.
+    // A board the agent makes of its own choosing is asked to be opened behind.
     const ownBoard = await t.call('board_change', { newBoard: 'Own', unasked: true })
-    expect(ownBoard).toMatch(/Made a new board for this session, Own: .* elsewhere\.\nNothing to change\.$/)
-    expect(await takeShowAsks()).toEqual([])
+    expect(ownBoard).toMatch(/Made a new board for this session, Own: .* elsewhere\. Koinographa was asked to open it, and has not yet\.\nNothing to change\.$/)
+    expect(await takeShowAsks()).toEqual([{ board: join(draftsDir(), 'Own.excalidraw'), front: false }])
     // Numbered against every board this machine knows, not only the drafts.
     await makeBoard('switch', { where: join(folder, 'deep') })
     await addFolder(folder)
