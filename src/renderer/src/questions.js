@@ -8,6 +8,7 @@
 // `-sides`, the stroked outline, both following one closed path.
 
 import { tag, tagged, bump, QC, AC, SEE_THROUGH, PLAIN, QUESTION_FONT, ANSWER_FONT } from './look.js'
+import { placeNote, boxesOf, overlapsAny, coverage, MARGIN } from './placing.js'
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const HALF = 12 // half the width of the arm where it leaves the balloon
@@ -653,12 +654,50 @@ export function withExchangeFaces(els, convert) {
   return changed.size ? els.map((e) => (changed.has(e.id) ? bump(e, changed.get(e.id)) : e)) : els
 }
 
+// An answer's note that grew as the board was read (`before` the elements as
+// read, `after` them with their faces), and then covers something, moved with
+// its text to the nearest free place beside its question, by the rule that
+// places a new answer whose real size is larger than its estimate (`placeNote`,
+// the note sized by its outline). Where no place within the limit is free, it
+// moves to the place that covers least only if that covers less than where it
+// is; otherwise it stays. Only a note that grew moves, each in turn, the
+// others counting where they then are; its outline and pointer follow when the
+// exchange's look is applied.
+export function withGrownNotesClear(before, after) {
+  if (before === after) return after
+  const was = new Map(before.map((e) => [e.id, e]))
+  const O = NOTE_OUTSET
+  const outer = (e) => ({ x: e.x - O.left, y: e.y - O.top, width: e.width + O.left + O.right, height: e.height + O.top + O.bottom })
+  let out = after
+  for (const n of after) {
+    const g = tag(n)
+    if (n.isDeleted || g?.role !== 'answer' || !(n.height > (was.get(n.id)?.height ?? Infinity) + 0.5)) continue
+    const b = out.find((e) => !e.isDeleted && tag(e)?.role === 'question' && tag(e).qid === g.qid)
+    if (!b) continue
+    // What is round it: every live element but the note's own pieces, its
+    // balloon (kept clear by placeNote itself) and the old links, which the
+    // look takes off.
+    const others = out.filter((e) => !e.isDeleted && !e.containerId && e.id !== n.id && e.id !== b.id && tag(e)?.of !== n.id && tag(e)?.role !== 'link').flatMap((e) => boxesOf(e))
+    const note = out.find((e) => e.id === n.id)
+    const here = outer(note)
+    const round = [...others, balloonBox(b)]
+    if (!overlapsAny(here, round, 8)) continue
+    const p = placeNote({ balloon: balloonBox(b), size: { width: here.width, height: here.height }, others })
+    const there = { ...here, x: p.x, y: p.y }
+    // Covering less means by a square unit or more, not by a rounding error.
+    if (overlapsAny(there, others, MARGIN) && coverage(there, others) > coverage(here, round) - 1) continue
+    out = moveAnswer(out, n.id, { x: p.x + O.left, y: p.y + O.top })
+  }
+  return out
+}
+
 // The questions and answers of a drawing as it is read, in their look: their
-// faces, their outlines (made where an answer has none), and the link that
-// once joined an answer to its question taken off. `convert` is Excalidraw's
+// faces, an answer's note that grew and then covers something moved clear,
+// their outlines (made where an answer has none), and the link that once
+// joined an answer to its question taken off. `convert` is Excalidraw's
 // convertToExcalidrawElements, passed in so that this module loads without the
 // editor.
-export const inExchangeLook = (els, convert) => withExchangeLook(withOutlines(withExchangeFaces(els, convert), convert))
+export const inExchangeLook = (els, convert) => withExchangeLook(withOutlines(withGrownNotesClear(els, withExchangeFaces(els, convert)), convert))
 
 // A drawing as the board reads it: in the exchanges' look, and then through
 // Excalidraw's `restoreElements` (passed in as `restore`), which gives the
