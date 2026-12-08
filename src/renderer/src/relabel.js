@@ -25,7 +25,7 @@ export function withRelabel(els, shape, textId, text, convert) {
   }
   const linear = shape.type === 'arrow' || shape.type === 'line'
   const skeleton = linear
-    ? { type: shape.type, x: shape.x, y: shape.y, width: shape.width, height: shape.height, points: shape.points, label }
+    ? { type: shape.type, x: shape.x, y: shape.y, width: shape.width, height: shape.height, points: shape.points, roundness: shape.roundness ?? null, label }
     : { type: shape.type, x: shape.x, y: shape.y, width: shape.width, height: shape.height, label }
   const made = convert([skeleton], { regenerateIds: true })
   const n = made.find((e) => e.type === 'text')
@@ -35,6 +35,6 @@ export function withRelabel(els, shape, textId, text, convert) {
   // converted container's height is the new height, and the text is placed in it.
   const changes = new Map()
   if (!linear && r.height !== shape.height) changes.set(shape.id, { height: r.height })
-  changes.set(textId, { text: n.text, originalText: text, width: n.width, height: n.height, lineHeight: n.lineHeight, x: n.x, y: n.y })
+  changes.set(textId, { text: n.text, originalText: n.originalText ?? text, width: n.width, height: n.height, lineHeight: n.lineHeight, x: n.x, y: n.y })
   return els.map((e) => (changes.has(e.id) ? bump(e, changes.get(e.id)) : e))
 }
