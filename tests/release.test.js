@@ -41,6 +41,8 @@ describe('the licences page', () => {
     expect(html).toContain('&lt;b&gt;x')
     expect(html).not.toContain('<b>x')
     expect(html).toContain('THIRD-PARTY-NOTICES.txt')
+    expect(html).toContain('FONTS.txt')
+    expect(html).not.toContain('Liberation')
   })
 
   it('says how to make the bundle when it is missing', () => {
