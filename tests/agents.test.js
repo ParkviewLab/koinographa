@@ -14,7 +14,7 @@ import { drawingText, openBoard } from '../src/main/board.js'
 import { loadSettings, updateSettings, noteRecent, settingsFile } from '../src/main/settings.js'
 import { attach, detach, attachmentsOf, moveAttachments, boardsOf, knownBoards, boardsNamed, newDraftPath, addFolder, newSessionBoard } from '../src/main/attachments.js'
 import { registerSession, readSession, runningSessions, sessionOfProcess, sessionLabel } from '../src/main/sessions.js'
-import { writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, clearAppMarkerSync, appState, takeShowAsks } from '../src/main/requests.js'
+import { newRequestId, writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, clearAppMarkerSync, appState, takeShowAsks } from '../src/main/requests.js'
 import { applyAnswer, answerOnDisk, readBoard, carryOutRequests } from '../src/main/agentside.js'
 import { createTools } from '../src/main/mcp/tools.js'
 import { createWindowAsk } from '../src/main/windowask.js'
@@ -253,6 +253,11 @@ describe('sessions', () => {
 })
 
 describe('requests', () => {
+  it('have ids that sort in the order they were made', () => {
+    const ids = Array.from({ length: 2000 }, () => newRequestId())
+    expect([...ids].sort()).toEqual(ids)
+  })
+
   it('are kept one file each, in order, and their outcomes read once', async () => {
     const b = await makeBoard('One')
     const r1 = await writeRequest(b, { add: [{ kind: 'text', text: 'a' }] })
