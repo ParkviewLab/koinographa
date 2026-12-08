@@ -8,6 +8,7 @@
 // `-sides`, the stroked outline, both following one closed path.
 
 import { tag, tagged, bump, QC, AC, SEE_THROUGH, PLAIN, QUESTION_FONT, ANSWER_FONT } from './look.js'
+import { placeNote, boxesOf, overlapsAny, coverage, MARGIN } from './placing.js'
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const HALF = 12 // half the width of the arm where it leaves the balloon
@@ -471,6 +472,10 @@ export function shapeName(type, label, max = 40) {
   return KINDS[type] ?? 'a shape'
 }
 
+// The size of a question's tip handle, a small dot the person drags, centred
+// on the point its arm reaches.
+export const HANDLE = 12
+
 // The point a question's arm reaches, among the elements `byId`: where its
 // `tip` says. A tip whose target shape is gone (deleted by the person or an
 // agent) keeps the point it last had, which is where its handle stands; the
@@ -653,12 +658,123 @@ export function withExchangeFaces(els, convert) {
   return changed.size ? els.map((e) => (changed.has(e.id) ? bump(e, changed.get(e.id)) : e)) : els
 }
 
+// An answer's note that grew as the board was read (`before` the elements as
+// read, `after` them with their faces), and by growing came to cover an
+// element it did not cover before (by the box round its outline, within 8
+// units, as placeAnswers judges a note that grew; an element none of whose
+// boxes the note met before it grew), moved with its text to the nearest free
+// place beside its question, by the rule that places a new answer whose real
+// size is larger than its estimate (`placeNote`, the note sized by its
+// outline). What it covered before it grew does not move it. Where no place
+// within the limit is free, it moves to the place that covers least only if
+// that covers less than where it is; otherwise it stays. Only a note that grew
+// moves, each in turn, the others counting where they then are (a grown note
+// by the box round its outline at its size and place now, since its outline is
+// drawn only after, its pointer not counted); the bound ends of an arrow bound
+// to it follow it, and its outline and pointer, and the arm of a question
+// pointing at it, follow when the exchange's look is applied.
+export function withGrownNotesClear(before, after) {
+  if (before === after) return after
+  const was = new Map(before.map((e) => [e.id, e]))
+  const O = NOTE_OUTSET
+  const outer = (e) => ({ x: e.x - O.left, y: e.y - O.top, width: e.width + O.left + O.right, height: e.height + O.top + O.bottom })
+  const grew = (n) => !n.isDeleted && tag(n)?.role === 'answer' && n.height > (was.get(n.id)?.height ?? Infinity) + 0.5
+  const grown = new Set(after.filter(grew).map((n) => n.id))
+  let out = after
+  for (const n of after) {
+    const g = tag(n)
+    if (!grown.has(n.id)) continue
+    const b = out.find((e) => !e.isDeleted && tag(e)?.role === 'question' && tag(e).qid === g.qid)
+    if (!b) continue
+    const live = out.filter((e) => !e.isDeleted)
+    const byId = new Map(live.map((e) => [e.id, e]))
+    // The questions whose arm points at the note, as a follow-up's points at
+    // the answer it follows: their balloons count, their arms and tips do not.
+    const pointing = new Set(live.filter((e) => tag(e)?.role === 'question' && tag(e).tip?.target === n.id).map((e) => e.id))
+    const boxes = (e) => {
+      const of = tag(e)?.of
+      if (pointing.has(e.id)) return [balloonBox(e)]
+      if (pointing.has(of)) return []
+      if (grown.has(e.id)) return [outer(e)]
+      if (grown.has(of)) return []
+      return boxesOf(e)
+    }
+    // What is round it, element by element: every live element but the note's
+    // own pieces, its balloon (kept clear by placeNote itself), an arrow bound
+    // to the note, and the old links, which the look takes off.
+    const bound = (e) => e.startBinding?.elementId === n.id || e.endBinding?.elementId === n.id
+    const groups = live.filter((e) => !e.containerId && e.id !== n.id && e.id !== b.id && tag(e)?.of !== n.id && tag(e)?.role !== 'link' && !bound(e)).map(boxes)
+    const others = groups.flat()
+    const note = byId.get(n.id)
+    const here = outer(note)
+    const round = [...groups, [balloonBox(b)]]
+    const prev = outer({ ...note, height: was.get(n.id).height })
+    if (!round.some((boxes) => overlapsAny(here, boxes, 8) && !overlapsAny(prev, boxes, 8))) continue
+    const p = placeNote({ balloon: balloonBox(b), size: { width: here.width, height: here.height }, others })
+    const there = { ...here, x: p.x, y: p.y }
+    // Covering less means by a square unit or more, not by a rounding error.
+    if (overlapsAny(there, others, MARGIN) && coverage(there, others) > coverage(here, [...others, balloonBox(b)]) - 1) continue
+    const spot = { x: p.x + O.left, y: p.y + O.top }
+    out = withBoundEnds(moveAnswer(out, n.id, spot), n.id, spot.x - note.x, spot.y - note.y)
+  }
+  return out
+}
+
+// The elements with the ends of each line or arrow bound to `id` moved by
+// `dx`, `dy` (both ends where both are bound), the rest of its points where
+// they were: its first point stays at [0, 0], at its `x` and `y`.
+function withBoundEnds(els, id, dx, dy) {
+  return els.map((e) => {
+    const s = e.startBinding?.elementId === id
+    const t = e.endBinding?.elementId === id
+    if (e.isDeleted || (!s && !t) || !Array.isArray(e.points) || e.points.length < 2) return e
+    const last = e.points.length - 1
+    const shift = (i) => (i === 0 && s) || (i === last && t)
+    const pts = e.points.map((q, i) => ({ x: e.x + q[0] + (shift(i) ? dx : 0), y: e.y + q[1] + (shift(i) ? dy : 0) }))
+    const line = asLine(pts)
+    return bump(e, { x: line.x, y: line.y, points: line.points, width: line.width, height: line.height })
+  })
+}
+
+// The tip handle of each question whose balloon, or the shape its arm points
+// at, changed place or size as the board was read (`before` the elements as
+// read, `after` them as changed), put where its arm now reaches, as the board
+// puts it when it draws the arms (`updateArms`), so that opening a board leaves
+// it nothing to change. A tip whose shape is gone is left to the board.
+export function withTipHandles(before, after) {
+  if (before === after) return after
+  const was = new Map(before.map((e) => [e.id, e]))
+  const shifted = (e) => {
+    const w = was.get(e.id)
+    return !w || ['x', 'y', 'width', 'height'].some((k) => Math.abs((w[k] ?? 0) - (e[k] ?? 0)) >= 0.5)
+  }
+  const live = after.filter((e) => !e.isDeleted)
+  const byId = new Map(live.map((e) => [e.id, e]))
+  const changed = new Map()
+  for (const b of live) {
+    const tip = tag(b)?.role === 'question' ? tag(b).tip : null
+    const h = byId.get(`${b.id}-tip`)
+    const target = tip?.target ? byId.get(tip.target) : null
+    if (!h || !target || !(shifted(target) || shifted(b))) continue
+    const at = tipPoint(b, byId)
+    if (!at || at.lost) continue
+    const want = { x: at.x - HANDLE / 2, y: at.y - HANDLE / 2 }
+    if (Math.abs(h.x - want.x) > 0.5 || Math.abs(h.y - want.y) > 0.5) changed.set(h.id, want)
+  }
+  return changed.size ? after.map((e) => (changed.has(e.id) ? bump(e, changed.get(e.id)) : e)) : after
+}
+
 // The questions and answers of a drawing as it is read, in their look: their
-// faces, their outlines (made where an answer has none), and the link that
-// once joined an answer to its question taken off. `convert` is Excalidraw's
+// faces, an answer's note that grew and then covers something moved clear,
+// the tip handles that point at what grew or moved put where their arms reach,
+// their outlines (made where an answer has none), and the link that once
+// joined an answer to its question taken off. `convert` is Excalidraw's
 // convertToExcalidrawElements, passed in so that this module loads without the
 // editor.
-export const inExchangeLook = (els, convert) => withExchangeLook(withOutlines(withExchangeFaces(els, convert), convert))
+export function inExchangeLook(els, convert) {
+  const read = withGrownNotesClear(els, withExchangeFaces(els, convert))
+  return withExchangeLook(withOutlines(withTipHandles(els, read), convert))
+}
 
 // A drawing as the board reads it: in the exchanges' look, and then through
 // Excalidraw's `restoreElements` (passed in as `restore`), which gives the

@@ -4,7 +4,7 @@
 // Where an answer's note goes, and how the view moves to show a question with
 // its answer. Pure: boxes are { x, y, width, height } in scene coordinates.
 
-const MARGIN = 14 // kept between the note and what is around it
+export const MARGIN = 14 // kept between the note and what is around it
 const STEP = 24 // how far further out each try goes
 const LIMIT = 600 // the farthest the note is put from its question
 const SLIDES = [0, 1, -1, 2, -2, 3, -3, 4, -4] // tries along a side, in steps of half the note's length
@@ -14,6 +14,9 @@ const meets = (a, b, pad) => a.x - pad < b.x + b.width && a.x + a.width + pad > 
 
 // Whether `box` lies over (or, with `pad`, too near) any of `others`.
 export const overlapsAny = (box, others, pad = 0) => others.some((o) => meets(box, o, pad))
+
+// How much of `others` `box` covers: the sum of the areas where it lies over each.
+export const coverage = (box, others) => others.reduce((sum, o) => sum + overlap(box, o), 0)
 
 // The boxes an element occupies, in scene coordinates. A line, an arrow or a
 // balloon's outline is a set of points about its `x` and `y` (which may run
@@ -71,7 +74,7 @@ export function placeNote({ balloon, size, others, margin = MARGIN, limit = LIMI
     // The balloon itself is always kept clear.
     if (meets(t.box, balloon, margin)) continue
     if (!others.some((o) => meets(t.box, o, margin))) return t.p
-    const covered = others.reduce((sum, o) => sum + overlap(t.box, o), 0)
+    const covered = coverage(t.box, others)
     if (!best || covered < best.covered) best = { ...t.p, covered }
   }
   // Nothing free within the limit: where it covers least, else just below.

@@ -6,9 +6,9 @@
 // Excalidraw's own `restoreElements` and `convertToExcalidrawElements`.
 import { describe, it, expect, beforeAll } from 'vitest'
 import { loadExcalidraw } from './helpers/excalidraw.js'
-import { balloonPath, asLine, exchangeChanges, withExchangeLook, orderPieces, orphanedExchanges, moveAnswer, tipPoint, isPiece, inExchangeLook, asRead } from '../src/renderer/src/questions.js'
+import { balloonPath, asLine, exchangeChanges, withExchangeLook, orderPieces, orphanedExchanges, moveAnswer, tipPoint, isPiece, inExchangeLook, asRead, balloonBox, NOTE_OUTSET, HANDLE, withGrownNotesClear } from '../src/renderer/src/questions.js'
 import { markInks } from '../src/renderer/src/colours.js'
-import { boxesOf, placeNote } from '../src/renderer/src/placing.js'
+import { boxesOf, placeNote, overlapsAny, MARGIN } from '../src/renderer/src/placing.js'
 import { EXPLICIT, QC, AC, INK, straighten, QUESTION_FONT, ANSWER_FONT } from '../src/renderer/src/look.js'
 
 let X
@@ -224,5 +224,248 @@ describe('the pieces of an exchange', () => {
   it('are told by the exchange their tag carries', () => {
     expect(oldExchange().filter(isPiece).map((e) => e.id)).toEqual(['b-q1', 't1', 'b-q1-wedge', 'b-q1-sides', 'b-q1-tip', 'a-q1', 't2', 'l1'])
     expect(isPiece({ id: 'x', customData: { explicitInk: true } })).toBe(false)
+  })
+})
+
+describe('a note that grows as the board is read', () => {
+  const O = NOTE_OUTSET
+  const outer = (e) => ({ x: e.x - O.left, y: e.y - O.top, width: e.width + O.left + O.right, height: e.height + O.top + O.bottom })
+  const at = (els, id) => els.find((e) => e.id === id)
+  const place = (e) => ({ x: e.x, y: e.y })
+  const long = 'Agent: ' + 'the answer runs on '.repeat(12).trim()
+  // An exchange as a board made before the faces kept it, `oy` lower than the
+  // first, with a long answer, its arm pointing up and to the left, clear of
+  // the note. The first keeps the ids of oldExchange; another is named by `qid`.
+  function exchangeAt(qid, oy) {
+    const ren = (id) => (qid === 'q1' ? id : ({ 'b-q1': `b-${qid}`, t1: `${qid}t1`, t2: `${qid}t2`, 'a-q1': `a-${qid}`, l1: `${qid}l1`, 'b-q1-wedge': `b-${qid}-wedge`, 'b-q1-sides': `b-${qid}-sides`, 'b-q1-tip': `b-${qid}-tip` })[id] ?? id)
+    const bind = (b) => (b ? { ...b, elementId: ren(b.elementId) } : b)
+    return oldExchange({ target: null })
+      .filter((e) => e.id !== 's1')
+      .map((e) => {
+        const g = tag(e)
+        const out = { ...e, id: ren(e.id), y: e.y + oy, containerId: e.containerId ? ren(e.containerId) : e.containerId, boundElements: (e.boundElements ?? []).map((x) => ({ ...x, id: ren(x.id) })), startBinding: bind(e.startBinding), endBinding: bind(e.endBinding) }
+        out.customData = { koinographa: { ...g, exchange: qid === 'q1' ? 'x1' : `x-${qid}`, ...(g.qid ? { qid } : {}), ...(g.of ? { of: ren(g.of) } : {}), ...(g.role === 'question' ? { tip: { x: -150, y: 40 + oy } } : {}) } }
+        if (e.id === 'b-q1-tip') Object.assign(out, { x: -156, y: 34 + oy })
+        if (e.id === 't2') Object.assign(out, { text: long, originalText: long })
+        return out
+      })
+  }
+  // A board read once with those exchanges; then each note as a stand-in face
+  // had left it, 70 tall, with `extra` shapes added.
+  function shrunk(extra = [], exchanges = [['q1', 0]]) {
+    const once = inExchangeLook(restore(exchanges.flatMap(([qid, oy]) => exchangeAt(qid, oy))), X.convertToExcalidrawElements)
+    const notes = new Map(once.filter((e) => tag(e)?.role === 'answer').map((e) => [e.id, e]))
+    const stale = once.map((e) => (notes.has(e.id) ? { ...e, height: 70 } : notes.has(e.containerId) ? { ...e, text: long, width: e.width * 0.6, height: 50, y: notes.get(e.containerId).y + 10 } : e))
+    return restore([...stale, ...extra])
+  }
+  // What the board's updateArms would change on opening: a tip handle that is
+  // not where its arm reaches, or a piece not in its look.
+  const armsSettled = (els) => {
+    const live = els.filter((e) => !e.isDeleted)
+    const byId = new Map(live.map((e) => [e.id, e]))
+    for (const b of live.filter((e) => tag(e)?.role === 'question')) {
+      const h = byId.get(`${b.id}-tip`)
+      const p = tipPoint(b, byId)
+      if (h && p && (Math.abs(h.x + HANDLE / 2 - p.x) > 0.5 || Math.abs(h.y + HANDLE / 2 - p.y) > 0.5)) return false
+    }
+    return exchangeChanges(live).size === 0
+  }
+  // A follow-up of q1 at (x, y), its arm and handle pointing at the note's
+  // edge where they stood before the note grew (they are put right as read).
+  function followUp(x, y, tipAt) {
+    const b2 = { ...shape('b-q2', x, y, 240, 70), boundElements: [{ id: 't3', type: 'text' }], customData: { koinographa: { role: 'question', qid: 'q2', exchange: 'x1', follows: 'q1', tip: { target: 'a-q1', edge: true } } } }
+    const t3 = { ...at(oldExchange(), 't1'), id: 't3', x: x + 10, y: y + 20, containerId: 'b-q2', customData: { koinographa: { role: 'question-text', exchange: 'x1' } } }
+    const arm = { ...at(oldExchange(), 'b-q1-wedge'), id: 'b-q2-wedge', x: x + 120, y: y - 14, points: [[0, 0], [tipAt.x - x - 120, tipAt.y - y + 14]], width: Math.abs(tipAt.x - x - 120), height: Math.abs(tipAt.y - y + 14), customData: { koinographa: { role: 'arm', of: 'b-q2', exchange: 'x1' } } }
+    const handle = { ...at(oldExchange(), 'b-q1-tip'), id: 'b-q2-tip', x: tipAt.x - HANDLE / 2, y: tipAt.y - HANDLE / 2, customData: { koinographa: { role: 'tip', of: 'b-q2', exchange: 'x1' } } }
+    return [b2, t3, arm, { ...arm, id: 'b-q2-sides' }, handle]
+  }
+  const shape = (id, x, y, width, height) => ({ ...base, id, type: 'rectangle', x, y, width, height, strokeColor: INK, backgroundColor: 'transparent' })
+  // Just below the note as stored: clear of it until it grows.
+  const below = () => shape('s2', 100, 312, 200, 60)
+  const tag = (e) => e.customData?.koinographa
+
+  it('grows to its text in the fixture, as a stand-in face leaves it, and stays beside its balloon', () => {
+    // the first read grew the note, and it stayed where it was though it stands
+    // within 8 units of its balloon: it was as near before it grew
+    expect(place(at(shrunk(), 'a-q1'))).toEqual({ x: 100, y: 210 })
+    const read = inExchangeLook(shrunk(), X.convertToExcalidrawElements)
+    expect(at(read, 'a-q1').height).toBeGreaterThan(150)
+    expect(at(read, 'a-q1').y + at(read, 'a-q1').height).toBeLessThan(700)
+  })
+  it('moves clear of what it then covers, beside its question, with its text', () => {
+    const els = shrunk([below()])
+    const read = inExchangeLook(els, X.convertToExcalidrawElements)
+    const note = at(read, 'a-q1')
+    const b = at(read, 'b-q1')
+    // where it was, grown, it would cover the shape below
+    expect(overlapsAny(outer({ ...at(els, 'a-q1'), height: note.height }), [at(read, 's2')])).toBe(true)
+    expect(place(note)).not.toEqual(place(at(els, 'a-q1')))
+    // where placeNote puts a note of its size beside the balloon, clear of everything else
+    const others = read.filter((e) => !e.isDeleted && !e.containerId && !['a-q1', 'b-q1', 'a-q1-wedge', 'a-q1-sides'].includes(e.id) && tag(e)?.role !== 'link').flatMap((e) => boxesOf(e))
+    const box = outer(note)
+    expect(overlapsAny(box, others, MARGIN)).toBe(false)
+    expect(overlapsAny(box, [balloonBox(b)], MARGIN)).toBe(false)
+    const spot = placeNote({ balloon: balloonBox(b), size: { width: box.width, height: box.height }, others })
+    expect(box.x).toBeCloseTo(spot.x)
+    expect(box.y).toBeCloseTo(spot.y)
+    // its text went with it, and its outline and pointer were drawn at the new place
+    const t2 = at(read, 't2')
+    expect(t2.x - note.x).toBeCloseTo(at(els, 't2').x - at(els, 'a-q1').x, 0)
+    expect(t2.y).toBeGreaterThanOrEqual(note.y)
+    expect(t2.y + t2.height).toBeLessThanOrEqual(note.y + note.height)
+    expect(at(read, 'a-q1-sides').x).toBeLessThan(note.x)
+    expect(exchangeChanges(read.filter((e) => !e.isDeleted)).size).toBe(0)
+  })
+  it('keeps every id, and moves nothing but the note and its text and outline', () => {
+    const els = shrunk([below()])
+    const read = inExchangeLook(els, X.convertToExcalidrawElements)
+    expect(new Set(ids(read))).toEqual(new Set(ids(els).filter((id) => id !== 'l1')))
+    for (const id of ['b-q1', 't1', 'b-q1-wedge', 'b-q1-sides', 'b-q1-tip', 's2']) expect(place(at(read, id))).toEqual(place(at(els, id)))
+    expect(at(read, 'a-q1').customData.koinographa).toMatchObject({ role: 'answer', qid: 'q1', exchange: 'x1' })
+    expect(at(read, 't2')).toMatchObject({ containerId: 'a-q1', customData: { koinographa: { role: 'answer-text', exchange: 'x1' } } })
+    expect([...orphanedExchanges(read.filter((e) => !e.isDeleted))]).toEqual([])
+  })
+  it('stays where it is when, grown, it covers nothing', () => {
+    const els = shrunk()
+    const read = inExchangeLook(els, X.convertToExcalidrawElements)
+    expect(at(read, 'a-q1').height).toBeGreaterThan(at(els, 'a-q1').height)
+    expect(place(at(read, 'a-q1'))).toEqual(place(at(els, 'a-q1')))
+  })
+  it('stays when, grown, it meets only a follow-up\'s arm that points at it', () => {
+    // a follow-up below, its arm running up to the note's foot as it was before
+    // it grew, where its tip handle stands: the grown note reaches over both
+    const els = shrunk(followUp(100, 800, { x: 230, y: 280 }))
+    const read = inExchangeLook(els, X.convertToExcalidrawElements)
+    expect(at(read, 'a-q1').height).toBeGreaterThan(at(els, 'a-q1').height)
+    expect(place(at(read, 'a-q1'))).toEqual(place(at(els, 'a-q1')))
+    // the handle is put at the grown note's foot, where the arm now reaches
+    const h = at(read, 'b-q2-tip')
+    expect(h.y + HANDLE / 2).toBeCloseTo(at(read, 'a-q1').y + at(read, 'a-q1').height)
+    expect(armsSettled(read)).toBe(true)
+  })
+  it('takes a follow-up\'s tip handle with it when it moves, leaving the board nothing to change', () => {
+    const els = shrunk([below(), ...followUp(900, 250, { x: 360, y: 250 })])
+    const read = inExchangeLook(els, X.convertToExcalidrawElements)
+    const note = at(read, 'a-q1')
+    expect(place(note)).not.toEqual(place(at(els, 'a-q1')))
+    const byId = new Map(read.filter((e) => !e.isDeleted).map((e) => [e.id, e]))
+    const p = tipPoint(at(read, 'b-q2'), byId)
+    // the follow-up's arm, which follows the note, does not keep it from the
+    // nearest place, to the right of its balloon, across where that arm ran
+    const bb = balloonBox(at(read, 'b-q1'))
+    expect(note.x - O.left).toBeCloseTo(bb.x + bb.width + MARGIN)
+    // the tip is on the moved note's edge, and the handle on the tip
+    expect(p.x).toBeCloseTo(note.x + note.width)
+    expect(at(read, 'b-q2-tip').x + HANDLE / 2).toBeCloseTo(p.x)
+    expect(at(read, 'b-q2-tip').y + HANDLE / 2).toBeCloseTo(p.y)
+    expect(armsSettled(read)).toBe(true)
+    expect(inExchangeLook(read, X.convertToExcalidrawElements)).toBe(read)
+  })
+  it('stays when, grown, it meets more of a long line it already stood beside', () => {
+    // a vertical line 5 units right of the note's outline, from y 150 to 650
+    const right = at(shrunk(), 'a-q1').x + at(shrunk(), 'a-q1').width + O.right + 5
+    const line = { ...base, id: 'v1', type: 'line', x: right, y: 150, points: [[0, 0], [0, 500]], width: 0, height: 500, strokeColor: INK, backgroundColor: 'transparent' }
+    const els = shrunk([line])
+    const read = inExchangeLook(els, X.convertToExcalidrawElements)
+    expect(at(read, 'a-q1').height).toBeGreaterThan(at(els, 'a-q1').height)
+    expect(place(at(read, 'a-q1'))).toEqual(place(at(els, 'a-q1')))
+  })
+  it('takes the bound end of a person\'s arrow with it', () => {
+    // an arrow from a shape lower left to the note's foot, bound at both ends
+    const from = { ...shape('s4', -400, 600, 100, 60), boundElements: [{ id: 'ar', type: 'arrow' }] }
+    const arrow = { ...base, id: 'ar', type: 'arrow', x: -300, y: 620, points: [[0, 0], [200, -100], [430, -330]], width: 430, height: 330, strokeColor: INK, backgroundColor: 'transparent', startBinding: { elementId: 's4', focus: 0, gap: 4 }, endBinding: { elementId: 'a-q1', focus: 0, gap: 4 }, startArrowhead: null, endArrowhead: 'arrow' }
+    const els = shrunk([below(), from, arrow])
+    const before = at(els, 'ar')
+    const read = inExchangeLook(els, X.convertToExcalidrawElements)
+    const dx = at(read, 'a-q1').x - at(els, 'a-q1').x
+    const dy = at(read, 'a-q1').y - at(els, 'a-q1').y
+    expect(Math.hypot(dx, dy)).toBeGreaterThan(10)
+    const a = at(read, 'ar')
+    const scene = (e) => e.points.map((q) => [e.x + q[0], e.y + q[1]])
+    const [s0, s1, s2] = scene(before)
+    const [r0, r1, r2] = scene(a)
+    // the start and the middle stay, the end moves with the note
+    expect(r0[0]).toBeCloseTo(s0[0])
+    expect(r0[1]).toBeCloseTo(s0[1])
+    expect(r1[0]).toBeCloseTo(s1[0])
+    expect(r1[1]).toBeCloseTo(s1[1])
+    expect(r2[0]).toBeCloseTo(s2[0] + dx)
+    expect(r2[1]).toBeCloseTo(s2[1] + dy)
+    expect(a.points[0]).toEqual([0, 0])
+    expect(a.width).toBeCloseTo(Math.max(...a.points.map((q) => q[0])) - Math.min(...a.points.map((q) => q[0])))
+    expect(a.height).toBeCloseTo(Math.max(...a.points.map((q) => q[1])) - Math.min(...a.points.map((q) => q[1])))
+    expect(a.endBinding.elementId).toBe('a-q1')
+    expect(place(at(read, 's4'))).toEqual(place(at(els, 's4')))
+  })
+  it('moves several grown notes at once, each clear of the others', () => {
+    const els = shrunk([below(), shape('s5', 100, 912, 200, 60)], [['q1', 0], ['q2', 600]])
+    const read = inExchangeLook(els, X.convertToExcalidrawElements)
+    const n1 = at(read, 'a-q1')
+    const n2 = at(read, 'a-q2')
+    expect(place(n1)).not.toEqual(place(at(els, 'a-q1')))
+    expect(place(n2)).not.toEqual(place(at(els, 'a-q2')))
+    expect(overlapsAny(outer(n1), [outer(n2)], MARGIN)).toBe(false)
+    expect(overlapsAny(outer(n1), [at(read, 's2'), at(read, 's5')])).toBe(false)
+    expect(overlapsAny(outer(n2), [at(read, 's2'), at(read, 's5')])).toBe(false)
+    expect(armsSettled(read)).toBe(true)
+    expect(inExchangeLook(read, X.convertToExcalidrawElements)).toBe(read)
+  })
+  it('counts another grown note that has no outline yet by the box round its outline', () => {
+    const k2 = (d) => ({ customData: { koinographa: d } })
+    const el = (id, x, y, width, height, d) => ({ ...base, id, type: 'rectangle', x, y, width, height, strokeColor: INK, backgroundColor: 'transparent', ...(d ? k2(d) : {}) })
+    const before = [
+      el('b-q1', 60, 100, 240, 70, { role: 'question', qid: 'q1', exchange: 'x1' }),
+      el('a-q1', 100, 210, 260, 70, { role: 'answer', qid: 'q1', exchange: 'x1' }),
+      el('s2', 100, 400, 200, 60),
+      el('b-q2', 2000, 100, 240, 70, { role: 'question', qid: 'q2', exchange: 'x2' }),
+      // the second note's rectangle stands 24 below the place right of q1's
+      // balloon, its outline 2 below it
+      el('a-q2', 400, 444, 260, 70, { role: 'answer', qid: 'q2', exchange: 'x2' }),
+    ]
+    const after = before.map((e) => (e.id.startsWith('a-') ? { ...e, height: 300 } : e))
+    const out = withGrownNotesClear(before, after)
+    const n1 = at(out, 'a-q1')
+    expect(place(n1)).not.toEqual({ x: 100, y: 210 })
+    expect(place(at(out, 'a-q2'))).toEqual({ x: 400, y: 444 })
+    expect(overlapsAny(outer(n1), [outer(at(out, 'a-q2'))], MARGIN)).toBe(false)
+    expect(overlapsAny(outer(n1), [at(out, 's2')])).toBe(false)
+  })
+  it('on an old board with no outline, moves the note and draws its outline at the new place', () => {
+    const old = restore([...exchangeAt('q1', 0), below()])
+    expect(old.some((e) => e.id === 'a-q1-wedge')).toBe(false)
+    const read = inExchangeLook(old, X.convertToExcalidrawElements)
+    const note = at(read, 'a-q1')
+    expect(note.height).toBeGreaterThan(150)
+    expect(place(note)).not.toEqual(place(at(old, 'a-q1')))
+    expect(overlapsAny(outer(note), [at(read, 's2')])).toBe(false)
+    expect(at(read, 'l1').isDeleted).toBe(true)
+    expect(at(read, 'a-q1-sides').x).toBeLessThan(note.x)
+    expect(armsSettled(read)).toBe(true)
+    expect(inExchangeLook(read, X.convertToExcalidrawElements)).toBe(read)
+  })
+  it('with no free place within the limit, stays unless another place covers less', () => {
+    // two shapes under the whole board and well beyond, the lower one met only
+    // once the note grows: every place covers as much as where the note is
+    const big = [shape('top', -3000, -3000, 7000, 3304), shape('bottom', -3000, 304, 7000, 3696)]
+    const els = shrunk(big)
+    const read = inExchangeLook(els, X.convertToExcalidrawElements)
+    expect(at(read, 'a-q1').height).toBeGreaterThan(at(els, 'a-q1').height)
+    expect(place(at(read, 'a-q1'))).toEqual(place(at(els, 'a-q1')))
+    // a shape under the part that grew: elsewhere it covers less, and it moves
+    const els2 = shrunk([...big, shape('s3', 150, 340, 40, 40)])
+    const read2 = inExchangeLook(els2, X.convertToExcalidrawElements)
+    const note = at(read2, 'a-q1')
+    expect(place(note)).not.toEqual(place(at(els2, 'a-q1')))
+    expect(overlapsAny(outer(note), [at(read2, 's3')])).toBe(false)
+  })
+  it('moves only on reading: read twice, the board is the same, and opening marks nothing changed', () => {
+    const once = inExchangeLook(shrunk([below()]), X.convertToExcalidrawElements)
+    expect(inExchangeLook(once, X.convertToExcalidrawElements)).toBe(once)
+    const again = inExchangeLook(restore(once), X.convertToExcalidrawElements)
+    expect(again.map((e) => [e.id, e.x, e.y, e.height])).toEqual(restore(once).map((e) => [e.id, e.x, e.y, e.height]))
+    const read = asRead(shrunk([below()]), X.convertToExcalidrawElements, X.restoreElements)
+    const version = (els) => els.reduce((n, e) => n + e.version, 0)
+    expect(version(X.restoreElements(read, null, { repairBindings: true }))).toBe(version(read))
+    expect(place(at(read, 'a-q1'))).toEqual(place(at(once, 'a-q1')))
   })
 })
