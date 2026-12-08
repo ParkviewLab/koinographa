@@ -20,6 +20,9 @@ files:
   - '!LICENSES/**'
   - '!plugin/**'
   - '!out/plugin/**'
+  # Excalidraw's package is copied into app.asar whole; the fonts LEFT_OUT in
+  # scripts/fonts.mjs are left out of it too (tests/fonts.test.js checks this).
+  - '!node_modules/@excalidraw/excalidraw/dist/*/fonts/Liberation/**'
   - '!{electron.vite.config.js,plugin.vite.config.js,eslint.config.mjs,electron-builder.yml,REUSE.toml,LICENSING.md,CHANGELOG.md,README.md,AGENTS.md,CLAUDE.md,.gitignore}'
 mac:
   category: public.app-category.productivity

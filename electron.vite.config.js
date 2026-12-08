@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { relative, resolve, sep } from 'node:path'
+import { resolve } from 'node:path'
 import { cpSync } from 'node:fs'
 import { defineConfig } from 'electron-vite'
-import { FONTS_DIR, LEFT_OUT } from './scripts/fonts.mjs'
+import { FONTS_DIR, copiedFont } from './scripts/fonts.mjs'
 
 // Every process is bundled with its dependencies (only Electron and Node's
 // built-ins stay external), so the package needs no node_modules at run time.
@@ -18,8 +18,7 @@ const excalidrawFonts = {
   name: 'excalidraw-fonts',
   writeBundle(options) {
     const from = resolve(FONTS_DIR)
-    const shipped = (src) => !relative(from, src).split(sep).some((part) => LEFT_OUT.includes(part))
-    cpSync(from, resolve(options.dir, 'fonts'), { recursive: true, filter: shipped })
+    cpSync(from, resolve(options.dir, 'fonts'), { recursive: true, filter: copiedFont(from) })
   },
 }
 
