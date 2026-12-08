@@ -16,8 +16,8 @@ Different kinds of content carry different licenses (encoded in [`REUSE.toml`](R
 | Bucket | License |
 |---|---|
 | Code, build scripts, configs, lockfiles, workflows | `AGPL-3.0-or-later` |
-| Documentation and repository metadata (`docs/`, `site/`, `README.md`, `CHANGELOG.md`, this file, `REUSE.toml`, `.gitignore`, `AGENTS.md`, `CLAUDE.md`) | `CC-BY-4.0` |
-| The app icon and other marks (`build/`) | `LicenseRef-AllRightsReserved` (all rights reserved); none exists yet |
+| Documentation and repository metadata (`docs/`, `site/` apart from the icon's copy, `README.md`, `CHANGELOG.md`, this file, `REUSE.toml`, `.gitignore`, `AGENTS.md`, `CLAUDE.md`) | `CC-BY-4.0` |
+| The app icon (`build/`, and its copy `site/assets/icon.svg`) | `LicenseRef-AllRightsReserved` (all rights reserved, apart from unmodified redistribution with an unmodified copy of Koinographa or its repository) |
 
 ## REUSE compliance
 

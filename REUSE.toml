@@ -20,11 +20,11 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Gary Frattarola <garyf@parkviewlab.ai>"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
 
-# --- The app icon and other brand artwork are marks: all rights reserved ---
+# --- The app icon is a mark: all rights reserved ----------------------------
 # build/ is the brand bucket: the app's icon, drawn in build/icon.svg and
 # rendered to build/icon.png (1024 x 1024), from which electron-builder derives
-# the rest; site/assets/icon.svg is its copy for the site. Its licence text is LICENSES/LicenseRef-AllRightsReserved.txt (the
-# handbook's).
+# the rest; site/assets/icon.svg is its copy for the site. Its licence text is
+# LICENSES/LicenseRef-AllRightsReserved.txt.
 [[annotations]]
 path = ["build/**", "site/assets/icon.svg"]
 precedence = "override"
