@@ -3,7 +3,7 @@ LicenseRef-AllRightsReserved
 Copyright (c) 2026 Gary Frattarola. All rights reserved.
 
 The files covered by this license, Koinographa's icon (the files in build/,
-and its copy site/assets/icon.svg), are NOT released under an open-source or
+its copy site/assets/icon.svg, and the copies of it in the packaged app), are NOT released under an open-source or
 open-content license. No permission is granted to use, copy, modify, or
 distribute them except as expressly authorized in writing by the copyright
 holder.
