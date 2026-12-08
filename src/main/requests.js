@@ -31,8 +31,11 @@ const OUTCOME = '.outcome.json'
 const OUTCOME_KEEP_MS = 3600 * 1000
 
 let counter = 0
-// Ids sort in the order the requests were made.
-export const newRequestId = () => `r${Date.now().toString(36).padStart(9, '0')}-${process.pid.toString(36)}-${(counter++).toString(36)}`
+// Ids sort in the order the requests were made: the counter is of fixed
+// width, so that one made in the same millisecond as another sorts after it
+// whatever the count (the app makes every request now, and its count only
+// grows).
+export const newRequestId = () => `r${Date.now().toString(36).padStart(9, '0')}-${process.pid.toString(36)}-${(counter++).toString(36).padStart(8, '0')}`
 // Any file's name in the folder, never a path out of it.
 const validId = (id) => typeof id === 'string' && id.length > 0 && id.length <= 200 && !id.startsWith('.') && !/[/\\\0]/.test(id)
 

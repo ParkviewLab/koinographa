@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { resolve } from 'node:path'
-import { cpSync } from 'node:fs'
+import { resolve, join } from 'node:path'
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { defineConfig } from 'electron-vite'
 import { FONTS_DIR, copiedFont } from './scripts/fonts.mjs'
 
@@ -59,8 +59,36 @@ const boardImageColours = {
   },
 }
 
+// Koinographa's Claude Code plugin, assembled into out/plugin/ with the main
+// process: the plugin folder (plugin/koinographa/, copied; bash scripts and
+// JSON, nothing to build) and a local marketplace naming it. The plugin's
+// version is the app's with a build stamp after it, so that each build is a
+// version Claude Code takes as new; a build in CI (GITHUB_ACTIONS set) takes
+// the app's version as it is, a release's or a dev build's own, and its
+// marketplace is `koinographa`, a local build's being `koinographa-dev`, so
+// that the two can be known to one machine together. The folder is made
+// afresh at every build, so that nothing of an earlier build stays in it.
+const pluginFolder = {
+  name: 'koinographa-plugin-folder',
+  closeBundle() {
+    const out = resolve('out/plugin')
+    const root = join(out, 'koinographa')
+    const pkg = JSON.parse(readFileSync(resolve('package.json'), 'utf8'))
+    const ci = Boolean(process.env.GITHUB_ACTIONS)
+    rmSync(out, { recursive: true, force: true })
+    cpSync(resolve('plugin/koinographa'), root, { recursive: true })
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+    const manifest = JSON.parse(readFileSync(resolve('plugin/koinographa/.claude-plugin/plugin.json'), 'utf8'))
+    const version = ci ? pkg.version : `${pkg.version}-dev.${stamp}`
+    writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ ...manifest, version }, null, 2) + '\n')
+    mkdirSync(join(out, '.claude-plugin'), { recursive: true })
+    const market = { name: ci ? 'koinographa' : 'koinographa-dev', owner: { name: 'ParkviewLab' }, plugins: [{ name: 'koinographa', source: './koinographa', description: manifest.description, version }] }
+    writeFileSync(join(out, '.claude-plugin', 'marketplace.json'), JSON.stringify(market, null, 2) + '\n')
+  },
+}
+
 export default defineConfig({
-  main: { build: { externalizeDeps: false } },
+  main: { plugins: [pluginFolder], build: { externalizeDeps: false } },
   // Two pages: a board's, one per tab, and a window's tab bar, each with its
   // own preload.
   preload: { build: { externalizeDeps: false, rollupOptions: { input: { index: resolve('src/preload/index.js'), tabbar: resolve('src/preload/tabbar.js') } } } },

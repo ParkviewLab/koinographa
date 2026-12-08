@@ -48,7 +48,7 @@ A PR can't be merged until the required checks pass on a branch up to date with 
 
 To prove the packaging locally without signing, run `CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:dist` (the installers land in the untracked `dist/`). A change to `.github/workflows/release.yml` or `dev-release.yml` is made in the handbook's parts and assembled with dev-tools' `assemble-workflows --handbook <handbook>`; `--check` reports a difference, and the repository's one declared slot (no Windows installer, in `.github/workflows/.assembly.toml`) is restored by hand after an assembly. Run `actionlint` on the result.
 
-The app's icon is `build/icon.png` (1024 by 1024, all rights reserved: `build/**` and the site's copy `site/assets/icon.svg` are the brand bucket in `REUSE.toml`, whose text is `LICENSES/LicenseRef-AllRightsReserved.txt`). The plugin's launcher is `plugin/koinographa/hooks/node.sh`; keep no top-level `bin/` in the plugin folder.
+The app's icon is `build/icon.png` (1024 by 1024, all rights reserved: `build/**` and the site's copy `site/assets/icon.svg` are the brand bucket in `REUSE.toml`, whose text is `LICENSES/LicenseRef-AllRightsReserved.txt`). The plugin's hooks are bash scripts in `plugin/koinographa/hooks/` that need only `ps` and `curl`, never Node.js; check them with `shellcheck -x` where it is installed, and keep no top-level `bin/` in the plugin folder. The board tools' server runs in the app's main process (`src/main/mcp/`) on port 35877, so a development build (`npm run dev`) and an installed copy cannot both serve the tools: run one at a time. The tests start the server on a free port and point the hook scripts at it with `KOINOGRAPHA_PORT`, a variable for the tests alone.
 
 ## Versioning
 

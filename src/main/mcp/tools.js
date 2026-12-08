@@ -5,24 +5,26 @@
 // of garnet-scoping's board tools, acting on Koinographa's board files. Each
 // names the board it acts on (a path, or the name of any board this machine
 // knows; it may be left out when one board is attached to the session), and
-// answers at once with what became of the call.
+// answers at once with what became of the call. The tools are served by the
+// app (index.js), so they run only whilst it is open.
 //
-// `board_read` reads the board's two files, with or without the app.
+// `board_read` reads the board's two files.
 // `board_answer` is carried out by the app when it has the board open, in
 // front or not, and is otherwise written straight to the side-car.
 // `board_change` is carried out by the board's page in the app, which draws
 // the shapes: a board not open is opened for it, in a tab in front for a
 // change the person asked for and in a tab behind for one of the agent's own
 // choosing, and a board open behind is brought to the front for a change the
-// person asked for. A change waits when the app is not running, or when the
-// board cannot be opened because a board of its name is open.
+// person asked for. A change waits when the board cannot be opened because a
+// board of its name is open, or while the person chooses between their edits
+// and the copy on disk.
 
 import { resolve, isAbsolute } from 'node:path'
 import { stat } from 'node:fs/promises'
-import { pairOf, drawingFor, exists, sameFile, cleanName, SIDECAR } from '../main/files.js'
-import { boardsOf, knownBoards, boardsNamed, newSessionBoard } from '../main/attachments.js'
-import { readBoard, answerOnDisk } from '../main/agentside.js'
-import { writeRequest, waitOutcome, appState, pendingRequests, askToShow, MAX_IMAGE_BYTES } from '../main/requests.js'
+import { pairOf, drawingFor, exists, sameFile, cleanName, SIDECAR } from '../files.js'
+import { boardsOf, knownBoards, boardsNamed, newSessionBoard } from '../attachments.js'
+import { readBoard, answerOnDisk } from '../agentside.js'
+import { writeRequest, waitOutcome, appState, pendingRequests, askToShow, MAX_IMAGE_BYTES } from '../requests.js'
 
 // The short name the person may use, said in each tool's description.
 const KOINO = 'The person may call a Koinographa board a "koino board".'
@@ -42,13 +44,13 @@ export const TOOLS = [
   {
     name: 'board_change',
     description:
-      "Changes a Koinographa board's drawing: add shapes, text, images and connections (a shape takes an optional width and height: equal width and height make a circle from an ellipse and a square from a rectangle; with neither, the default size); relabel, recolour (style) or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or why the change waits. Koinographa opens each board in a tab: for a change the person asked for, it opens the board in a tab in front, or brings its tab to the front; for one that is your own initiative (say unasked), it opens the board in a tab behind the one in use, or makes the change where the board is. A change waits only when Koinographa is not running, when another board of the same name is open there, or when the person must first choose between their edits and the copy on disk. Without a board, acts on the one board attached to this session. To make a new board, give newBoard, a name that says what the board is for. " + KOINO,
+      "Changes a Koinographa board's drawing: add shapes, text, images and connections (a shape takes an optional width and height: equal width and height make a circle from an ellipse and a square from a rectangle; with neither, the default size); relabel, recolour (style) or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or why the change waits. Koinographa opens each board in a tab: for a change the person asked for, it opens the board in a tab in front, or brings its tab to the front; for one that is your own initiative (say unasked), it opens the board in a tab behind the one in use, or makes the change where the board is. A change waits only when another board of the same name is open in Koinographa, or when the person must first choose between their edits and the copy on disk. Without a board, acts on the one board attached to this session. To make a new board, give newBoard, a name that says what the board is for. " + KOINO,
     inputSchema: {
       type: 'object',
       properties: {
         board: BOARD,
         newBoard: { type: 'string', description: "A name for a new Koinographa board, saying what it is for; numbered if another board has it. The board is made for this session as a draft in Koinographa, opened in a tab (in front, or behind when unasked), and the change is made on it. Give it in place of board." },
-        unasked: { type: 'boolean', description: 'True when the person did not ask for this change and it is your own initiative: Koinographa then brings nothing to the front, opening a board that is not open in a tab behind the one in use; with Koinographa not running, the change waits until the board is next opened. Leave it out for a change the person asked for: Koinographa then opens the board in a tab in front, or brings its tab to the front (at its next start, when it is not running).' },
+        unasked: { type: 'boolean', description: 'True when the person did not ask for this change and it is your own initiative: Koinographa then brings nothing to the front, opening a board that is not open in a tab behind the one in use. Leave it out for a change the person asked for: Koinographa then opens the board in a tab in front, or brings its tab to the front.' },
         add: { type: 'array', description: 'Items: { id?, kind: rectangle|ellipse|diamond|text|image|arrow|line, text?, x?, y?, path? (image: an absolute path to a png, jpg, gif, webp or svg), width?, color?, fill? (HTML hex codes #rgb, #rgba, #rrggbb or #rrggbbaa, any case, the last digits being the transparency, as in #00112277: color for the outline and label, the letters of a text, the stroke of a line or arrow; fill for the inside of a rectangle, ellipse or diamond; a shape given neither keeps the ink of the board, a code not of those forms is not taken and is said under Problems), height? (rectangle, ellipse, diamond, image: in board units, at most 20000 a side; a value that is not a number above 0 is not taken, and one over 20000 is cut to it, each said under Problems in the reply; give both and equal for a circle or a square; an image given one of the two keeps its proportions, given both is drawn at exactly that size and may be distorted), from?, to? (arrow, line: shape ids); a key not listed here is ignored and named under Problems in the reply, the rest of the item being applied }', items: { type: 'object' } },
         style: { type: 'array', description: 'Recolour shapes already on the board: { id, color?, fill? }, the same hex codes as in add. color is the outline and the label (the letters of a text, the stroke of a line or arrow); fill is the inside of a rectangle, ellipse or diamond. A key other than these is ignored and named under Problems in the reply.', items: { type: 'object', properties: { id: { type: 'string' }, color: { type: 'string' }, fill: { type: 'string' } } } },
         relabel: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } } } },
@@ -101,7 +103,7 @@ const looksLikePath = (s) => /[/\\]/.test(s) || s.endsWith('.excalidraw') || s.e
 const LIST_MAX = 30
 
 // `ctx` is the session's `{ session, cwd }`, either of them null.
-export function createTools({ context, waitMs = 4000 }) {
+export function createTools({ context, waitMs = 4000, openMs = 3000 }) {
   // The board named by `arg`, or the session's one attached board: `{ board }`,
   // or `{ none }` when no board is attached to the session, `{ several }` when
   // more than one is, or `{ error }`. A name means the board of that name
@@ -171,13 +173,12 @@ export function createTools({ context, waitMs = 4000 }) {
     return null
   }
 
-  // After the app is asked to open a board, waits up to three seconds for it
-  // to be open (and in front of its window, when `front`), so that the change
-  // is made at once.
+  // After the app is asked to open a board, waits up to `openMs` (three
+  // seconds) for it to be open (and in front of its window, when `front`), so
+  // that the change is made at once.
   async function waitOpen(board, front) {
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < openMs / 100; i++) {
       const app = await appState()
-      if (!app.running) return false
       const e = await openEntry(app, board)
       if (e && (!front || e.front)) return true
       await new Promise((r) => setTimeout(r, 100))
@@ -252,7 +253,7 @@ export function createTools({ context, waitMs = 4000 }) {
     // A board there is, is opened only when there is a change to make on it;
     // a board just made is opened whatever it holds.
     const has = Object.keys(request).length > 0
-    let why = 'Koinographa is not running'
+    let why = 'Koinographa was asked to open the board, and has not yet'
     let opening = null
     if (made || has) {
       const app = await appState()
@@ -267,23 +268,17 @@ export function createTools({ context, waitMs = 4000 }) {
           await waitOpen(t.board, true)
           opening = 'front'
         }
-      } else if (app.running) {
+      } else {
         await askToShow(t.board, { front: asked })
-        why = 'Koinographa was asked to open the board, and has not yet'
         await waitOpen(t.board, asked)
         opening = asked ? 'front' : 'behind'
-      } else if (asked) {
-        // Opened, in front, when Koinographa next starts.
-        await askToShow(t.board, { front: true })
-        opening = 'start'
       }
     }
     const reported = problems.length ? ` Problems: ${problems.join('; ')}.` : ''
     const result = has ? await send(t.board, request, why) : 'Nothing to change.'
     // Where the board is, said after the change from the app's state then.
     let where = ''
-    if (opening === 'start') where = 'Koinographa opens it, in front, when it next starts.'
-    else if (opening || (!asked && has)) {
+    if (opening || (!asked && has)) {
       const app = await appState()
       const e = await openEntry(app, t.board)
       // In front of its own window, but not in the window in use: the person is not looking at it.

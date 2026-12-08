@@ -17,7 +17,7 @@ import { loadSettings } from '../src/main/settings.js'
 import { writeAppMarker, clearAppMarker, appState, takeShowAsks, askToShow, pendingRequests, finishRequest, writeRequest, waitOutcome } from '../src/main/requests.js'
 import { createRegistry, openCheck, openIfFree, openPlanned, settleEvery, createRecorder, clashMessage, renameRefusal, takeAsks, startPlan, saveOpenRecord, readOpenRecord, cleanOpenRecord } from '../src/main/tabs.js'
 import { createSlot } from '../src/main/slot.js'
-import { createTools } from '../src/plugin/tools.js'
+import { createTools } from '../src/main/mcp/tools.js'
 
 let dir
 let folder
@@ -341,12 +341,12 @@ describe('the board tools, with several boards open', () => {
     expect(await pendingRequests(other)).toHaveLength(1)
   })
 
-  it('ask, with the app not running, for the board of a change asked for to be opened in front at the next start, and for nothing for one unasked', async () => {
+  it('ask the app to open a board not open, in front for a change asked for and behind for one unasked, and say that it waits until then', async () => {
     const b = await makeBoard('Later')
-    const t = tools()
-    expect(await t.call('board_change', { board: b, unasked: true, add: [{ kind: 'text', text: 'x' }] })).toMatch(/\nQueued: Koinographa is not running/)
-    expect(await takeShowAsks()).toEqual([])
-    expect(await t.call('board_change', { board: b, add: [{ kind: 'text', text: 'y' }] })).toMatch(/\nKoinographa opens it, in front, when it next starts\.\nQueued: Koinographa is not running/)
+    const t = createTools({ context: async () => ({ session: 's1', cwd: folder }), waitMs: 100, openMs: 100 })
+    expect(await t.call('board_change', { board: b, unasked: true, add: [{ kind: 'text', text: 'x' }] })).toMatch(/\nKoinographa was asked to open it, and has not yet\.\nQueued: Koinographa was asked to open the board, and has not yet/)
+    expect(await takeShowAsks()).toEqual([{ board: b, front: false }])
+    expect(await t.call('board_change', { board: b, add: [{ kind: 'text', text: 'y' }] })).toMatch(/\nKoinographa was asked to open it, and has not yet\.\nQueued: Koinographa was asked to open the board, and has not yet/)
     expect(await takeShowAsks()).toEqual([{ board: b, front: true }])
     await askToShow(b, { front: false })
     expect(await takeShowAsks()).toEqual([{ board: b, front: false }])

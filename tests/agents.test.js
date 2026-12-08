@@ -14,11 +14,11 @@ import { drawingText, openBoard } from '../src/main/board.js'
 import { loadSettings, updateSettings, noteRecent, settingsFile } from '../src/main/settings.js'
 import { attach, detach, attachmentsOf, moveAttachments, boardsOf, knownBoards, boardsNamed, newDraftPath, addFolder, newSessionBoard } from '../src/main/attachments.js'
 import { registerSession, readSession, runningSessions, sessionOfProcess, sessionLabel } from '../src/main/sessions.js'
-import { writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, clearAppMarkerSync, appState, takeShowAsks } from '../src/main/requests.js'
+import { newRequestId, writeRequest, pendingRequests, finishRequest, takeOutcome, moveRequests, requestsDir, writeAppMarker, clearAppMarker, clearAppMarkerSync, appState, takeShowAsks } from '../src/main/requests.js'
 import { applyAnswer, answerOnDisk, readBoard, carryOutRequests } from '../src/main/agentside.js'
-import { createTools } from '../src/plugin/tools.js'
+import { createTools } from '../src/main/mcp/tools.js'
 import { createWindowAsk } from '../src/main/windowask.js'
-import { sessionContext } from '../src/plugin/context.js'
+import { contextOfPeer } from '../src/main/mcp/index.js'
 
 const rect = (id, text) => [
   { id, type: 'rectangle', x: 0, y: 0, width: 100, height: 50, version: 1, boundElements: [{ id: `${id}-t`, type: 'text' }] },
@@ -231,6 +231,13 @@ describe('sessions', () => {
     await registerSession({ id: 'new', cwd: folder, pid: process.pid })
     await registerSession({ id: 'gone', cwd: folder, pid: 999999 })
     expect((await runningSessions()).map((r) => r.id)).toEqual(['new'])
+    // A record made before its process started is of an earlier process of
+    // that id, which is not running; each process's start is read once.
+    const asked = []
+    const future = async (pid) => (asked.push(pid), Date.now() + 60000)
+    expect(await runningSessions({ start: future })).toEqual([])
+    expect(asked).toEqual([process.pid])
+    expect((await runningSessions({ start: async () => Date.now() - 60000 })).map((r) => r.id)).toEqual(['new'])
     expect((await sessionOfProcess(process.pid)).id).toBe('new')
     // Recorded again at the end of a turn: the time it was first recorded stays.
     const first = (await readSession('old')).at
@@ -240,15 +247,24 @@ describe('sessions', () => {
     expect(await registerSession({ id: '../x', cwd: folder, pid: 1 })).toBeNull()
   })
 
-  it('give the server its session from its parent process, the environment, or none', async () => {
+  it('give the server the session recorded last for the process at the other end of a call, or none', async () => {
     await registerSession({ id: 's1', cwd: folder, pid: 4242 })
-    expect(await sessionContext({ env: {}, ppid: 4242, cwd: dir })).toEqual({ session: 's1', cwd: folder })
-    expect((await sessionContext({ env: { CLAUDE_CODE_SESSION_ID: 's1' }, ppid: 1, cwd: dir })).session).toBe('s1')
-    expect(await sessionContext({ env: {}, ppid: 1, cwd: folder })).toEqual({ session: null, cwd: folder })
+    expect(await contextOfPeer(4242)).toEqual({ session: 's1', cwd: folder })
+    // A /clear: the same process, recorded later under a new id.
+    await new Promise((r) => setTimeout(r, 5))
+    await registerSession({ id: 's2', cwd: folder, pid: 4242 })
+    expect(await contextOfPeer(4242)).toEqual({ session: 's2', cwd: folder })
+    expect(await contextOfPeer(1)).toEqual({ session: null, cwd: null })
+    expect(await contextOfPeer(null)).toEqual({ session: null, cwd: null })
   })
 })
 
 describe('requests', () => {
+  it('have ids that sort in the order they were made', () => {
+    const ids = Array.from({ length: 2000 }, () => newRequestId())
+    expect([...ids].sort()).toEqual(ids)
+  })
+
   it('are kept one file each, in order, and their outcomes read once', async () => {
     const b = await makeBoard('One')
     const r1 = await writeRequest(b, { add: [{ kind: 'text', text: 'a' }] })
@@ -466,17 +482,17 @@ describe('the board tools', () => {
   it('make a new board of a given name on request, beside the boards a session has', async () => {
     const one = await makeBoard('One')
     await attach({ board: one, session: 's1' })
-    const t = tools()
+    // The app is asked to open each board, and here never does.
+    const t = createTools({ context: async () => ctx, waitMs: 100, openMs: 100 })
     const out = await t.call('board_change', { newBoard: 'Sketch', add: [{ kind: 'ellipse', text: 'Switch' }] })
     expect(out).toMatch(/Made a new board for this session, Sketch: a draft/)
-    expect(out).toMatch(/Queued: Koinographa is not running/)
+    expect(out).toMatch(/Koinographa was asked to open it, and has not yet\.\nQueued: Koinographa was asked to open the board, and has not yet/)
     const made = join(draftsDir(), 'Sketch.excalidraw')
     const mine = (await boardsOf({ session: 's1' })).map((b) => b.board)
     expect(mine).toContain(one)
     expect(mine).toContain(made)
     expect((await pendingRequests(made))[0].request.add).toEqual([{ kind: 'ellipse', text: 'Switch' }])
     // It is asked to be opened in front, once: the person asked for it.
-    expect(out).toMatch(/Koinographa opens it, in front, when it next starts/)
     expect(await takeShowAsks()).toEqual([{ board: made, front: true }])
     expect(await takeShowAsks()).toEqual([])
     // A name already taken gets a number, as other drafts do.
@@ -484,25 +500,22 @@ describe('the board tools', () => {
     expect(empty).toMatch(/Made a new board for this session, Sketch 2: /)
     expect(empty).toMatch(/Nothing to change\.$/)
     expect(await takeShowAsks()).toEqual([{ board: join(draftsDir(), 'Sketch 2.excalidraw'), front: true }])
-    // With Koinographa not running, a change of the agent's own choosing asks
-    // for nothing to be opened, and waits.
+    // A change of the agent's own choosing asks for the board to be opened behind.
     const own = await t.call('board_change', { board: made, unasked: true, add: [{ kind: 'text', text: 'Later' }] })
-    expect(own).toMatch(/Queued: Koinographa is not running/)
-    expect(own).not.toMatch(/opens it|has it open/)
-    expect(await takeShowAsks()).toEqual([])
-    // A later change the person asked for asks for the board to be opened again.
+    expect(own).toMatch(/Queued: Koinographa was asked to open the board, and has not yet/)
+    expect(await takeShowAsks()).toEqual([{ board: made, front: false }])
+    // A later change the person asked for asks for it in front.
     const again = await t.call('board_change', { board: made, add: [{ kind: 'text', text: 'Asked' }] })
-    expect(again).toMatch(/Koinographa opens it, in front, when it next starts\.\nQueued: Koinographa is not running/)
+    expect(again).toMatch(/Koinographa was asked to open it, and has not yet\.\nQueued: Koinographa was asked to open the board, and has not yet/)
     expect(await takeShowAsks()).toEqual([{ board: made, front: true }])
     expect(await t.call('board_read', { board: made })).toMatch(/3 changes from agents wait for Koinographa to open this board/)
     // A board there is, is not asked for when there is nothing to change on it.
     expect(await t.call('board_change', { board: made })).toMatch(/\)\nNothing to change\.$/)
     expect(await takeShowAsks()).toEqual([])
-    // A board the agent makes of its own choosing, with Koinographa not
-    // running, is not asked to be opened.
+    // A board the agent makes of its own choosing is asked to be opened behind.
     const ownBoard = await t.call('board_change', { newBoard: 'Own', unasked: true })
-    expect(ownBoard).toMatch(/Made a new board for this session, Own: .* elsewhere\.\nNothing to change\.$/)
-    expect(await takeShowAsks()).toEqual([])
+    expect(ownBoard).toMatch(/Made a new board for this session, Own: .* elsewhere\. Koinographa was asked to open it, and has not yet\.\nNothing to change\.$/)
+    expect(await takeShowAsks()).toEqual([{ board: join(draftsDir(), 'Own.excalidraw'), front: false }])
     // Numbered against every board this machine knows, not only the drafts.
     await makeBoard('switch', { where: join(folder, 'deep') })
     await addFolder(folder)

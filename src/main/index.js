@@ -30,6 +30,8 @@ import { loadBoardSessions, loadAttachedNames } from './boardsessions.js'
 import { moveRequests, writeAppMarker, clearAppMarkerSync, showDir, takeShowAsks } from './requests.js'
 import { createRegistry, openCheck, openIfFree, openPlanned, settleEvery, createRecorder, clashMessage, renameRefusal, takeAsks, startPlan, readOpenRecord, saveOpenRecord } from './tabs.js'
 import { createSlot } from './slot.js'
+import { createMcpService } from './mcp/index.js'
+import { ingestIncoming, ensureIncomingDir, incomingDir } from './incoming.js'
 
 const isMac = process.platform === 'darwin'
 // Under Wayland the positions an app is given are not real ones (the tabs
@@ -809,6 +811,35 @@ async function watchHome() {
   }
 }
 
+// The sessions the plugin's hooks report (incoming.js): read at start, as
+// they appear, and at every sweep, since file events can be missed.
+const ingest = () => ingestIncoming().catch(() => {})
+async function watchIncoming() {
+  try {
+    await ensureIncomingDir()
+    const w = watch(incomingDir(), (_event, name) => {
+      if (!name || !name.startsWith('.')) ingest()
+    })
+    w.on('error', () => {})
+    homeWatchers.push(w)
+  } catch {}
+  await ingest()
+}
+
+// The board tools' server (mcp/index.js), started at launch and stopped at
+// quitting. A port taken by another program is told to the person once; the
+// app then carries on without the tools.
+const mcp = createMcpService({ version: VERSION, log: (line) => console.log(`[koinographa mcp] ${line}`) })
+async function startMcp() {
+  const s = await mcp.start()
+  if (s.running || !s.error) return
+  await dialog.showMessageBox({
+    type: 'warning',
+    message: 'The board tools are not available.',
+    detail: `Koinographa serves its board tools to agents at ${s.url}, but ${s.error}. Boards open and work as usual; agents cannot read or change them, and the watcher does not wake their sessions, until the port is free and Koinographa is started again.`,
+  })
+}
+
 // The menu's commands run one at a time; a failure is shown, not lost.
 let commands = Promise.resolve()
 function command(fn) {
@@ -1176,12 +1207,15 @@ app.whenReady().then(() => {
   registerIpc()
   command(launch)
   watchHome()
+  watchIncoming()
+  startMcp().catch(() => {})
   // File events can be missed, so waiting requests and asks are also looked
   // for every two seconds.
   setInterval(() => {
     for (const { slot } of views.values()) slot.takeRequests()
     showAsked().catch(() => {})
     record().catch(() => {})
+    ingest()
   }, 2000)
   watchShowAsks()
   app.on('activate', () => {
@@ -1189,8 +1223,10 @@ app.whenReady().then(() => {
   })
 })
 
-// The board tools' server learns that the app has ended.
+// The board tools' server stops, and the record of the boards open is
+// removed, so that nothing takes the app to be running.
 app.on('will-quit', () => {
+  mcp.stop().catch(() => {})
   for (const w of homeWatchers) w.close()
   for (const { slot } of views.values()) slot.close()
   clearAppMarkerSync()

@@ -6,20 +6,20 @@
 // signal on one of them (Review, which brings the questions asked since the
 // last; or an answer to a note the agent pinned), and then answers what it
 // saw. A signal already reported is not reported again; one no longer
-// standing is forgotten, so that a signal given again is new. Run by the
-// plugin's hook (hooks.js), which wakes the session with what it answers.
+// standing is forgotten, so that a signal given again is new. Run by the app
+// for the plugin's watcher hook (mcp/hooks.js), which wakes the session with
+// what it answers.
 
-import { readFile, mkdir, open, unlink, stat } from 'node:fs/promises'
+import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { pairOf, readSidecar, writeAtomic } from '../main/files.js'
-import { cleanState } from '../main/board.js'
-import { boardsOf } from '../main/attachments.js'
-import { sessionsDir } from '../main/sessions.js'
-import { alive } from '../main/lock.js'
+import { pairOf, readSidecar, writeAtomic } from './files.js'
+import { cleanState } from './board.js'
+import { boardsOf } from './attachments.js'
+import { sessionsDir } from './sessions.js'
+import { alive } from './lock.js'
 
 const one = (t) => String(t ?? '').replace(/\s+/g, ' ').slice(0, 300)
 export const seenFile = (id) => join(sessionsDir(), `${id}.watched`)
-export const pidFile = (id) => join(sessionsDir(), `${id}.watcher.pid`)
 
 // The signals standing on the boards, each `{ key, board, text }`: the key
 // names the signal, its board and when it was given, tab-separated. Answers
@@ -75,13 +75,21 @@ export async function look(id, boards) {
 // Watches until a new signal stands on one of the session's boards (answers
 // their descriptions), or until `owner`, the Claude Code running the
 // session, has ended, or `current()` says it runs another session now
-// (answers null). The session's boards are looked up again every
-// `refreshMs`, since they may be attached while it watches.
-export async function watch({ id, context, owner = null, current = null, intervalMs = 1000, refreshMs = 15000 }) {
+// (answers null), or until `signal` (an AbortSignal) is aborted, which ends
+// it before it looks again (answers null). The session's boards are looked up
+// again every `refreshMs`, since they may be attached while it watches.
+export async function watch({ id, context, owner = null, current = null, signal = null, intervalMs = 1000, refreshMs = 15000 }) {
   let boards = []
   let found = 0
   let checked = Date.now()
+  const pause = () =>
+    new Promise((r) => {
+      const done = () => (clearTimeout(t), signal?.removeEventListener('abort', done), r())
+      const t = setTimeout(done, intervalMs)
+      signal?.addEventListener('abort', done, { once: true })
+    })
   for (;;) {
+    if (signal?.aborted) return null
     if (owner && !alive(owner)) return null
     if (current && Date.now() - checked >= Math.min(refreshMs, 5000)) {
       checked = Date.now()
@@ -91,35 +99,9 @@ export async function watch({ id, context, owner = null, current = null, interva
       boards = await boardsOf(await context()).catch(() => boards)
       found = Date.now()
     }
+    if (signal?.aborted) return null
     const fresh = await look(id, boards)
     if (fresh.length) return fresh
-    await new Promise((r) => setTimeout(r, intervalMs))
+    await pause()
   }
-}
-
-// One watcher per session: answers a release function, or null when another
-// watcher of the session is running.
-export async function claimWatcher(id) {
-  const file = pidFile(id)
-  await mkdir(sessionsDir(), { recursive: true })
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const h = await open(file, 'wx')
-      await h.writeFile(String(process.pid))
-      await h.close()
-      return async () => {
-        const pid = Number((await readFile(file, 'utf8').catch(() => '')).trim())
-        if (pid === process.pid) await unlink(file).catch(() => {})
-      }
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err
-      const pid = Number((await readFile(file, 'utf8').catch(() => '')).trim())
-      if (alive(pid)) return null
-      // A file just made, whose maker has not yet written its id in it.
-      const age = await stat(file).then((s) => Date.now() - s.mtimeMs, () => Infinity)
-      if (!(pid > 0) && age < 2000) return null
-      await unlink(file).catch(() => {})
-    }
-  }
-  return null
 }
