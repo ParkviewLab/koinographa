@@ -122,6 +122,14 @@ A board's questions, answers and Review go to the sessions to which the board is
 
 A session may have several boards, and a board several sessions. A session's watcher watches the boards attached to it and no others. It starts at the end of each of the session's turns and when the session is resumed, and wakes the session as soon as one asks for a Review or answers one of its notes. A new session is watched only after its first turn has ended.
 
+### The sound for an agent's change
+
+Koinographa plays a short sound of its own whenever an agent makes a visible change to a board that is open: a `board_change` that altered the drawing (a shape added, relabelled, recoloured or removed, an exchange removed), or an answer placed on the board. The sound is there because the only other sign of an agent's change is the notice in the board's header, which one sees only when looking at that board; it is heard whichever tab or window the board is in, and whether the board is in front or not. One's own changes play nothing; neither does a request that was refused in full or that waits, an answer written to the side-car of a board that is not open, or a Review cleared or a note pinned without an answer.
+
+The sound plays at once at the first agent change; further changes stay silent until 1.5 seconds have passed with no agent change (each change restarts the 1.5 seconds), whatever board they are on, so that a burst of changes, or changes to two boards, give one sound. It is four soft, plucked notes, like a kalimba, made by Koinographa when it plays (the application has no sound file), and not the system's beep.
+
+**Board > Sound When an Agent Changes a Board** turns the sound off and on; a tick shows that it is on, as it is at first. The choice is kept in the settings of the computer.
+
 ### Folders where boards are kept
 
 **Board > Folders Where Boards Are Kept** lists the folders in which Koinographa looks for boards when an agent names one. Add Folder… adds a folder, and Remove Folder takes one off the list; no file is touched. The folders are searched four levels down, leaving out hidden folders, `node_modules` and the `Library` folder of one's home folder, and stopping after 4000 folders. Boards opened recently (the twelve most recent entries, drafts counting among them) and the boards beside them are known without being listed.
@@ -160,7 +168,7 @@ Boards are kept where one puts them. Koinographa keeps its own files in `~/.koin
 - `locks/` holds the short-lived lock files kept while a board's derived files are rewritten.
 - `requests/` holds changes agents have asked for that wait for a board to be opened, and `show/` the boards agents have asked to have opened.
 - `sessions/` holds, for each Claude Code session on the computer, its record (its folder, the process of its Claude Code, when it was first and last recorded), a file of the signals the watcher has already reported to it, and, whilst a watcher waits for Koinographa to open, a file holding the process number of the session's newest watcher (`<id>.rewake.pid`), so that the older ones end. The plugin's hooks leave their reports in `sessions/incoming/`, which Koinographa reads and empties. The records of sessions whose Claude Code ended are removed after a week.
-- `settings.json` holds this computer's list of recent boards, the attachments of boards to sessions, the folders where boards are kept, and the boards that are open, so that they open again at the next start. `settings.json.lock` is the lock kept while it is written.
+- `settings.json` holds this computer's list of recent boards, the attachments of boards to sessions, the folders where boards are kept, whether the sound for an agent's change is on (`sound`), and the boards that are open, so that they open again at the next start. `settings.json.lock` is the lock kept while it is written.
 - `app.json` names the boards the application has open and the one in front; it is removed when the application quits.
 
 If `KOINOGRAPHA_HOME` is set, it must name the same folder for the application and for Claude Code, whose hooks leave their reports there, or the application will not know Claude Code's sessions. Only one copy of Koinographa runs at a time: starting a second brings the first forward.
