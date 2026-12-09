@@ -257,9 +257,13 @@ function agentChanged(tabId) {
 }
 
 async function toggleSound() {
-  const next = await updateSettings((s) => ({ ...s, sound: !s.sound }))
-  soundOn = next.sound
-  await buildMenu()
+  // The menu is rebuilt whatever happens, so that its tick shows what is stored.
+  try {
+    const next = await updateSettings((s) => ({ ...s, sound: !s.sound }))
+    soundOn = next.sound
+  } finally {
+    await buildMenu()
+  }
 }
 
 // Opens a tab for the board at `drawing` in window `winId`, in front unless

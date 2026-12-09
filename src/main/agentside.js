@@ -139,9 +139,16 @@ const has = (req, keys) => keys.some((k) => (k === 'reviewed' ? req[k] === true 
 // requests whose waiting has been reported, so that it is reported once.
 // `changed()` is called as each part of a request that made a visible change
 // to the open board is carried out: an answer placed, or a change that altered
-// the drawing. A part refused in full, or left to wait, calls nothing.
+// the drawing. A part refused in full, or left to wait, calls nothing, and a
+// `changed` that throws is ignored.
 export async function carryOutRequests({ board, askWindow, current = () => true, told = new Set(), changed = () => {} }) {
   const drawing = board.paths.drawing
+  // Telling of a change never affects carrying the request out.
+  const tell = () => {
+    try {
+      changed()
+    } catch {}
+  }
   for (const { id, request, error } of await pendingRequests(drawing)) {
     if (!current() || board.paths.drawing !== drawing) return
     if (error) {
@@ -162,7 +169,7 @@ export async function carryOutRequests({ board, askWindow, current = () => true,
         const o = await board.update((state, elements) => applyAnswer(state, request, { elements }))
         Object.assign(outcome, o, { problems: [...outcome.problems, ...(o.problems ?? [])] })
         rest = Object.fromEntries(Object.entries(request).filter(([k]) => !STATE_PARTS.includes(k)))
-        if (Number(o.answered) > 0) changed()
+        if (Number(o.answered) > 0) tell()
       }
       if (has(rest, DRAWING_PARTS)) {
         if (!current()) return await leave()
@@ -187,7 +194,7 @@ export async function carryOutRequests({ board, askWindow, current = () => true,
           return
         }
         for (const k of ['added', 'relabelled', 'restyled', 'removed']) outcome[k] += Number(d?.[k]) || 0
-        if (['added', 'relabelled', 'restyled', 'removed'].some((k) => Number(d?.[k]) > 0)) changed()
+        if (['added', 'relabelled', 'restyled', 'removed'].some((k) => Number(d?.[k]) > 0)) tell()
         outcome.problems.push(...(Array.isArray(d?.problems) ? d.problems.map(String) : []))
       }
     } catch (err) {

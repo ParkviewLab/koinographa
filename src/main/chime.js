@@ -11,11 +11,12 @@
 
 export const QUIET_MS = 1500
 
-// `now()` is the clock in milliseconds. `change(enabled, play)` is told of an
+// `now()` is a monotonic clock in milliseconds (the default is `performance.now`,
+// which a change of the wall clock does not move). `change(enabled, play)` is told of an
 // agent's change: `enabled` is whether the setting allows a sound, and `play`
 // plays it. A change made while the sound is off plays nothing and does not
 // begin a quiet period.
-export function createChime({ quietMs = QUIET_MS, now = Date.now } = {}) {
+export function createChime({ quietMs = QUIET_MS, now = () => performance.now() } = {}) {
   let quietUntil = -Infinity
   return {
     change(enabled, play) {

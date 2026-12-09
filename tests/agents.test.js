@@ -710,7 +710,9 @@ describe("the app's side of the requests", () => {
   })
 
   it('tell of each part that visibly changed the board: an answer placed, a change that altered the drawing', async () => {
-    const one = await makeBoard('One', { state: { questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'open' }] } })
+    const one = await makeBoard('One', {
+      state: { questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'open' }, { id: 'q2', exchange: 'x2', text: 'How?', status: 'open' }] },
+    })
     const b = openBoard(one)
     await b.load()
     let changes = 0
@@ -719,13 +721,32 @@ describe("the app's side of the requests", () => {
     await carryOutRequests({ board: b, askWindow: async () => ({}), changed })
     expect(changes).toBe(1)
     // An answer and a change in one request are two parts, each told.
-    await writeRequest(one, { answers: [{ id: 'nope', text: 'Hm.' }], remove: ['a'] })
+    await writeRequest(one, { answers: [{ id: 'q2', text: 'Thus.' }], remove: ['a'] })
     await carryOutRequests({ board: b, askWindow: async () => ({ removed: 1 }), changed })
-    expect(changes).toBe(2)
+    expect(changes).toBe(3)
     await writeRequest(one, { relabel: [{ id: 'a', text: 'B' }] })
     await carryOutRequests({ board: b, askWindow: async () => ({ relabelled: 1 }), changed })
-    expect(changes).toBe(3)
+    expect(changes).toBe(4)
     b.close()
+  })
+
+  it('carry a request out whole when telling of its change throws', async () => {
+    const one = await makeBoard('One', { state: { questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'open' }] } })
+    const b = openBoard(one)
+    await b.load()
+    const id = await writeRequest(one, { answers: [{ id: 'q1', text: 'Because.' }], remove: ['a'] })
+    let asked = 0
+    await carryOutRequests({
+      board: b,
+      askWindow: async () => (asked++, { removed: 1 }),
+      changed: () => {
+        throw new Error('no sound')
+      },
+    })
+    b.close()
+    expect(asked).toBe(1)
+    expect(await takeOutcome(one, id)).toMatchObject({ answered: 1, removed: 1 })
+    expect(await pendingRequests(one)).toEqual([])
   })
 
   it('tell of nothing for a request refused in full, one that waits, one that altered nothing, or a Review cleared', async () => {
