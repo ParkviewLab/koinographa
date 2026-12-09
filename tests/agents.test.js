@@ -65,6 +65,18 @@ describe('settings', () => {
     expect((await loadSettings()).attachments).toEqual([{ board: '/y.excalidraw', session: 's' }])
   })
 
+  it('keep the sound on unless it is set to false', async () => {
+    await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
+    expect((await loadSettings()).sound).toBe(true)
+    await writeFile(settingsFile(), JSON.stringify({ sound: 'no' }))
+    expect((await loadSettings()).sound).toBe(true)
+    await updateSettings((s) => ({ ...s, sound: false }))
+    expect((await loadSettings()).sound).toBe(false)
+    expect(JSON.parse(await readFile(settingsFile(), 'utf8')).sound).toBe(false)
+    await noteRecent(join(folder, 'One.excalidraw'))
+    expect((await loadSettings()).sound).toBe(false)
+  })
+
   it("drop an earlier version's attachments to a project when read, and so from the file at its next write, keeping folders and recent boards", async () => {
     await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
     const raw = { recent: ['/b/One.excalidraw'], folders: ['/b'], attachments: [{ board: '/b/One.excalidraw', project: 'koinographa' }, { board: '/b/One.excalidraw', session: 's1' }] }
@@ -695,6 +707,44 @@ describe("the app's side of the requests", () => {
     expect(o.answered).toBe(1)
     expect(o.problems.join()).toMatch(/held in Koinographa until the person settles it/)
     expect((await sidecarOf(one)).questions[0].status).toBe('open')
+  })
+
+  it('tell of each part that visibly changed the board: an answer placed, a change that altered the drawing', async () => {
+    const one = await makeBoard('One', { state: { questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'open' }] } })
+    const b = openBoard(one)
+    await b.load()
+    let changes = 0
+    const changed = () => changes++
+    await writeRequest(one, { answers: [{ id: 'q1', text: 'Because.' }] })
+    await carryOutRequests({ board: b, askWindow: async () => ({}), changed })
+    expect(changes).toBe(1)
+    // An answer and a change in one request are two parts, each told.
+    await writeRequest(one, { answers: [{ id: 'nope', text: 'Hm.' }], remove: ['a'] })
+    await carryOutRequests({ board: b, askWindow: async () => ({ removed: 1 }), changed })
+    expect(changes).toBe(2)
+    await writeRequest(one, { relabel: [{ id: 'a', text: 'B' }] })
+    await carryOutRequests({ board: b, askWindow: async () => ({ relabelled: 1 }), changed })
+    expect(changes).toBe(3)
+    b.close()
+  })
+
+  it('tell of nothing for a request refused in full, one that waits, one that altered nothing, or a Review cleared', async () => {
+    const one = await makeBoard('One', { state: { review: true, reviewAt: 'T' } })
+    const b = openBoard(one)
+    await b.load()
+    let changes = 0
+    const changed = () => changes++
+    for (const answer of [{ refused: true }, { timeout: true }, { wait: 'later' }]) {
+      await writeRequest(one, { remove: ['a'] })
+      await carryOutRequests({ board: b, askWindow: async () => answer, changed })
+      for (const r of await pendingRequests(one)) await finishRequest(one, r.id, {})
+    }
+    await writeRequest(one, { add: [{ kind: 'rectangle', id: 'a' }] })
+    await carryOutRequests({ board: b, askWindow: async () => ({ added: 0, problems: ['id "a" is already on the board'] }), changed })
+    await writeRequest(one, { reviewed: true })
+    await carryOutRequests({ board: b, askWindow: async () => ({}), changed })
+    b.close()
+    expect(changes).toBe(0)
   })
 
   it('stop when the board is no longer shown', async () => {

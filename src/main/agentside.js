@@ -137,7 +137,10 @@ const has = (req, keys) => keys.some((k) => (k === 'reviewed' ? req[k] === true 
 // is left in its folder, without the part already carried out, to be carried
 // out later; and the requests after it wait behind it. `told` holds the ids of
 // requests whose waiting has been reported, so that it is reported once.
-export async function carryOutRequests({ board, askWindow, current = () => true, told = new Set() }) {
+// `changed()` is called as each part of a request that made a visible change
+// to the open board is carried out: an answer placed, or a change that altered
+// the drawing. A part refused in full, or left to wait, calls nothing.
+export async function carryOutRequests({ board, askWindow, current = () => true, told = new Set(), changed = () => {} }) {
   const drawing = board.paths.drawing
   for (const { id, request, error } of await pendingRequests(drawing)) {
     if (!current() || board.paths.drawing !== drawing) return
@@ -159,6 +162,7 @@ export async function carryOutRequests({ board, askWindow, current = () => true,
         const o = await board.update((state, elements) => applyAnswer(state, request, { elements }))
         Object.assign(outcome, o, { problems: [...outcome.problems, ...(o.problems ?? [])] })
         rest = Object.fromEntries(Object.entries(request).filter(([k]) => !STATE_PARTS.includes(k)))
+        if (Number(o.answered) > 0) changed()
       }
       if (has(rest, DRAWING_PARTS)) {
         if (!current()) return await leave()
@@ -183,6 +187,7 @@ export async function carryOutRequests({ board, askWindow, current = () => true,
           return
         }
         for (const k of ['added', 'relabelled', 'restyled', 'removed']) outcome[k] += Number(d?.[k]) || 0
+        if (['added', 'relabelled', 'restyled', 'removed'].some((k) => Number(d?.[k]) > 0)) changed()
         outcome.problems.push(...(Array.isArray(d?.problems) ? d.problems.map(String) : []))
       }
     } catch (err) {

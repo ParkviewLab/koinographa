@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld('koinographa', {
     onSidecar: on('board:sidecar'),
     onFlush: on('board:flush'),
     onPlaced: on('board:placed'),
+    // The sound for an agent's change: the main process decides when it plays.
+    onSound: on('board:sound'),
     onStatus: on('board:status'),
     onRenamePrompt: on('board:rename-prompt'),
     // A request for the board of another generation (this page shows

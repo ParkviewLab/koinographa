@@ -4,8 +4,9 @@
 // Koinographa's settings on this machine, in its own folder: what belongs to
 // one machine is kept here and never in a board's files. The boards opened
 // most recently, most recent first; the attachments of boards to sessions;
-// and the folders where this machine keeps boards, searched for boards by
-// name. Keys this version does not know are kept.
+// the folders where this machine keeps boards, searched for boards by name;
+// and whether a sound is played when an agent changes an open board (`sound`,
+// on unless it is false). Keys this version does not know are kept.
 //
 // The app, the board tools' server of each session and the plugin's hooks
 // all write this file, so every change is made under a lock, from the file as
@@ -45,7 +46,7 @@ export function cleanSettings(raw) {
     attachments.push(a)
   }
   const folders = [...new Set((Array.isArray(rest.folders) ? rest.folders : []).filter((f) => typeof f === 'string' && f))]
-  return { ...rest, recent: [...new Set(recent)].slice(0, RECENT), attachments, folders }
+  return { ...rest, recent: [...new Set(recent)].slice(0, RECENT), attachments, folders, sound: rest.sound !== false }
 }
 
 // The settings as on disk: `{ settings }`, the defaults when there is no
