@@ -89,14 +89,14 @@ const pluginFolder = {
 
 export default defineConfig({
   main: { plugins: [pluginFolder], build: { externalizeDeps: false } },
-  // Two pages: a board's, one per tab, and a window's tab bar, each with its
-  // own preload.
-  preload: { build: { externalizeDeps: false, rollupOptions: { input: { index: resolve('src/preload/index.js'), tabbar: resolve('src/preload/tabbar.js') } } } },
+  // Three pages: a board's, one per tab, a window's tab bar, and the Settings
+  // window's, each with its own preload.
+  preload: { build: { externalizeDeps: false, rollupOptions: { input: { index: resolve('src/preload/index.js'), tabbar: resolve('src/preload/tabbar.js'), settings: resolve('src/preload/settings.js') } } } },
   renderer: {
     plugins: [excalidrawFonts, boardFullLayout, boardImageColours],
     build: {
       rollupOptions: {
-        input: { index: resolve('src/renderer/index.html'), tabbar: resolve('src/renderer/tabbar.html') },
+        input: { index: resolve('src/renderer/index.html'), tabbar: resolve('src/renderer/tabbar.html'), settings: resolve('src/renderer/settings.html') },
       },
     },
   },

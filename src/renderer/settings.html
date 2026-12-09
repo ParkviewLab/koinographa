@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai> -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'" />
+    <meta name="color-scheme" content="dark" />
+    <title>Settings</title>
+    <style>
+      :root { color-scheme: dark; --bg: #17181a; --panel: #1e1f22; --raised: #26282c; --fg: #dcddde; --muted: #8b8e94; --line: #2f3237; --accent: #e8899a; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.55 system-ui, sans-serif; user-select: none; }
+      main { padding: 22px 24px; }
+      h1 { margin: 0 0 12px; font-size: 10px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+      .card { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px; }
+      label { display: flex; align-items: center; gap: 9px; font-weight: 600; }
+      input[type='checkbox'] { margin: 0; accent-color: var(--accent); }
+      .help { margin: 4px 0 0 25px; font-size: 12px; color: var(--muted); }
+      .row { margin: 12px 0 0 25px; }
+      button { font: inherit; color: var(--fg); background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 3px 14px; }
+      button:hover { border-color: var(--muted); }
+      :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Sound</h1>
+      <div class="card">
+        <label><input type="checkbox" id="sound" disabled /> Play a sound when an agent changes a board</label>
+        <p class="help">A short kalimba turn, once for each burst of changes, for any open board, whether its tab is in front or behind.</p>
+        <div class="row"><button type="button" id="play">Play</button></div>
+      </div>
+    </main>
+    <script type="module" src="./src/settings.js"></script>
+  </body>
+</html>
