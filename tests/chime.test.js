@@ -101,11 +101,11 @@ function stubContext({ state = 'running' } = {}) {
 const near = (a, b) => expect(a).toBeCloseTo(b, 9)
 
 describe("Koinographa's sound", () => {
-  it('is four kalimba notes G4, B4, D5, B4, 95 ms apart, a triangle and a sine at 2.01 times the pitch in each', () => {
+  it('is five kalimba notes D4, G4, B4, D5, B4, 95 ms apart, a triangle and a sine at 2.01 times the pitch in each', () => {
     const { ctx, log } = stubContext()
     scheduleTurn(ctx)
-    expect(log.oscillators).toHaveLength(8)
-    const pitches = [392, 494, 587, 494]
+    expect(log.oscillators).toHaveLength(10)
+    const pitches = [294, 392, 494, 587, 494]
     pitches.forEach((f, j) => {
       const [tri, sine] = log.oscillators.slice(j * 2, j * 2 + 2)
       const start = 2 + 0.03 + j * 0.095
@@ -127,7 +127,7 @@ describe("Koinographa's sound", () => {
     const [master, ...envs] = log.gains
     expect(master.gain.value).toBe(0.8)
     expect(master.to).toBe(ctx.destination)
-    expect(envs).toHaveLength(4)
+    expect(envs).toHaveLength(5)
     envs.forEach((g, j) => {
       const start = 2 + 0.03 + j * 0.095
       const [set, up, down] = g.gain.calls
@@ -158,6 +158,6 @@ describe("Koinographa's sound", () => {
     await playAgentSound(Stub)
     expect(made).toHaveLength(1)
     expect(made[0].resumed).toBe(1)
-    expect(made[0].log.oscillators).toHaveLength(16)
+    expect(made[0].log.oscillators).toHaveLength(20)
   })
 })

@@ -3,12 +3,13 @@
 //
 // Koinographa's own sound for an agent's change to a board, synthesised with
 // the Web Audio API when it is played: no sound file is shipped, and the
-// system beep is not used. A kalimba turn of four notes, G4, B4, D5, B4, 95 ms
-// apart; each note is a triangle wave at its pitch and a sine at 2.01 times
-// its pitch, both through one envelope that rises in 3 ms and dies away over
-// 0.40 s, with the sine stopped at 0.55 of the note's length.
+// system beep is not used. A kalimba turn of five notes, D4, G4, B4, D5, B4
+// (a pickup from below, then G4, B4, D5, B4), 95 ms apart; each note is a
+// triangle wave at its pitch and a sine at 2.01 times its pitch, both through
+// one envelope that rises in 3 ms and dies away over 0.40 s, with the sine
+// stopped at 0.55 of the note's length.
 
-export const NOTES = [392, 494, 587, 494]
+export const NOTES = [294, 392, 494, 587, 494]
 export const STEP = 0.095
 export const LENGTH = 0.4
 export const PEAK = 0.22
