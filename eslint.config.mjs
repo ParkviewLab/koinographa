@@ -20,7 +20,7 @@ export default [
     languageOptions: { globals: { ...globals.node } },
   },
   {
-    files: ['src/renderer/**'],
+    files: ['src/renderer/**', 'src/preload/**'],
     languageOptions: { globals: { ...globals.browser } },
   },
 ]
