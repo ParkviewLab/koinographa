@@ -38,8 +38,8 @@ import { createMcpService } from './mcp/index.js'
 import { ingestIncoming, ensureIncomingDir, incomingDir } from './incoming.js'
 
 const isMac = process.platform === 'darwin'
-// Under Wayland the positions an app is given are not real ones (the tabs
-// trial, 2026-11-24), so no tab leaves its window there.
+// Under Wayland the positions an app is given are not real ones (found in
+// trying tabs by hand, 2026-11-24), so no tab leaves its window there.
 const wayland = process.platform === 'linux' && (process.env.XDG_SESSION_TYPE === 'wayland' || Boolean(process.env.WAYLAND_DISPLAY)) && !process.argv.some((a) => /ozone-platform(-hint)?=x11/.test(a))
 const FILTERS = [{ name: 'Boards (Excalidraw drawings)', extensions: ['excalidraw'] }]
 const BAR = 34
