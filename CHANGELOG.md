@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to this project are recorded here.
+
+## [Unreleased]
+
+## [v0.1.0] - 2026-12-08
+
+### Highlights
+
+First release of Koinographa, a desktop app (macOS `.dmg`, Ubuntu `.AppImage` and `.deb`) in which a board is a pair of files — a standard Excalidraw drawing with a side-car holding questions, answers and notes — opened in tabs that can be torn out into windows, with reload-or-ask handling for boards changed on disk. Claude Code sessions attach to boards through a bundled plugin and read, change and answer them with board tools served by the running app, drawing coloured shapes and leaving answers that sit in free space and point back to their questions, with an optional sound when an agent changes an open board. The release also ships a manual and licence notices in-app, an icon, and a documentation site with a download page.
+
+### Features
+
+- Scaffold the Koinographa Electron app (#1)
+- Boards as files, a one-window app with reload-or-ask for outside edits (#3)
+- Agents read and change boards through board tools and a Claude Code plugin (#5)
+- Open boards in tabs that tear out into windows and go back (#6)
+- Wire the first release (installers, signing, licence notices, plugin) (#7)
+- Add the manual, the documentation site and a download page (#8)
+- Sessions on a board, colours, answers in free space, see-through exchanges (#12)
+- Answers point to their questions, in their own colours and faces (#13)
+- The app's icon (#14)
+- Serve the board tools over Streamable HTTP from the app, with bash hooks (#23)
+- Play a sound when an agent changes an open board (#26)
+
+### Bug fixes
+
+- Keep an answered question and its answer when a board is opened again (#10)
+- Nine findings of the hand trial (#11)
+- An answer's pointer ends at its question's edge (#16)
+- Findings of the second hand trial: removal from a question, undone with Cmd-Z; unknown keys named (#17)
+- The fonts' licence texts shipped, Liberation Sans left out, and the icon on the download page (#19)
+- An answer's note that grows on reading moves clear of what it covers (#20)
+- Measure and place a label again when it is relabelled (#24)
+
+### Docs
+
+- Add the northstar (#2)
+- Record merging edits from two machines as an in-flight idea (#4)
+- Idea: an animated manual, as garnet-scoping has (#9)
+- Two ideas: a board opens where it was left, and a sound for an agent's change (#15)
+- Reword the current files for a public repository (#18)
+- Point the README's plugin section to the manual's install (#21)
+- Describe the icon in the all-rights-reserved licence text (#22)
+- State the first release in the README, correct two stale decisions and reword private detail (#27)
+
+### Tests
+
+- Check a curved arrow's relabel on a deep curve (#25)
+
+### Direct commits
+
+- Initial commit (de997dc)
