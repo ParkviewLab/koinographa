@@ -47,3 +47,31 @@ contextBridge.exposeInMainWorld('koinographa', {
     onRequest: (fn) => ipcRenderer.on('board:request', (_e, p) => (p && p.generation === generation ? fn(p) : ipcRenderer.invoke('board:request-done', generation, p?.seq, { refused: true }))),
   },
 })
+
+// Under Wayland a tab is dragged with the system's drag and drop, carrying
+// only this data type of the app's own (the tab bar, src/renderer/src/tabbar.js,
+// names the same). A tab let go on this page is reported to the main process,
+// which moves it into this page's window. The page takes such a drag here, on
+// the window in the capture phase, before the board's editor sees it, and
+// stops it there; every other drag and drop reaches the editor as before.
+const TAB_TYPE = 'application/x-koinographa-tab'
+const carriesTab = (e) => [...(e.dataTransfer?.types ?? [])].includes(TAB_TYPE)
+const takeTab = (e) => {
+  if (!carriesTab(e)) return false
+  e.stopImmediatePropagation()
+  if (e.type !== 'dragleave') {
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+  }
+  return true
+}
+for (const type of ['dragenter', 'dragover', 'dragleave']) window.addEventListener(type, takeTab, true)
+window.addEventListener(
+  'drop',
+  (e) => {
+    if (!takeTab(e)) return
+    const id = Number(e.dataTransfer.getData(TAB_TYPE))
+    if (Number.isInteger(id)) ipcRenderer.send('tabs:drop-on-page', id)
+  },
+  true,
+)

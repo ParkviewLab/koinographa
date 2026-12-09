@@ -13,7 +13,9 @@
 // it came from it moves within the bar, and elsewhere it tears out into a
 // window of its own. A view moves between windows without its page being
 // reloaded. Under Wayland an app is not told where the pointer or its windows
-// are, so there the tabs stay within one window and a drag only reorders them.
+// are, so there a tab is dragged with the system's drag and drop, and where
+// it goes is decided by which tab bar or board page took the drop (tabdrop.js);
+// a tab no surface took tears out into a window the system places.
 
 import { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, dialog, Menu, shell, session, screen } from 'electron'
 import { join, basename } from 'node:path'
@@ -34,12 +36,14 @@ import { loadBoardSessions, loadAttachedNames } from './boardsessions.js'
 import { moveRequests, writeAppMarker, clearAppMarkerSync, showDir, takeShowAsks } from './requests.js'
 import { createRegistry, openCheck, openIfFree, openPlanned, settleEvery, createRecorder, clashMessage, renameRefusal, takeAsks, startPlan, readOpenRecord, saveOpenRecord } from './tabs.js'
 import { createSlot } from './slot.js'
+import { dropOutcome, createDropTracker, DROP_WAIT_MS } from './tabdrop.js'
 import { createMcpService } from './mcp/index.js'
 import { ingestIncoming, ensureIncomingDir, incomingDir } from './incoming.js'
 
 const isMac = process.platform === 'darwin'
 // Under Wayland the positions an app is given are not real ones (found in
-// trying tabs by hand, 2026-11-24), so no tab leaves its window there.
+// trying tabs by hand, 2026-11-24), so a tab is dragged there with the
+// system's drag and drop, decided by the surface that takes the drop.
 const wayland = process.platform === 'linux' && (process.env.XDG_SESSION_TYPE === 'wayland' || Boolean(process.env.WAYLAND_DISPLAY)) && !process.argv.some((a) => /ozone-platform(-hint)?=x11/.test(a))
 const FILTERS = [{ name: 'Boards (Excalidraw drawings)', extensions: ['excalidraw'] }]
 const BAR = 34
@@ -123,7 +127,7 @@ function pushBar(winId) {
   const w = wins.get(winId)
   if (!w || !live(w.bar.webContents)) return
   const tabs = reg.tabsOf(winId).map((id) => ({ id, ...(slotOf(id)?.describe() ?? { name: '', draft: false }), sessions: attachedNow.get(slotOf(id)?.drawing) ?? [] }))
-  w.bar.webContents.send('tabs:state', { tabs, front: reg.frontOf(winId) })
+  w.bar.webContents.send('tabs:state', { tabs, front: reg.frontOf(winId), systemDrag: wayland })
 }
 
 function title(winId) {
@@ -1047,12 +1051,6 @@ async function dragEnd(tabId, index) {
   const d = stopDrag({ dropped: true })
   const t = reg.tab(tabId)
   if (!t || !wins.has(t.win)) return
-  if (wayland) {
-    // The tabs stay within one window: a drag only reorders them.
-    if (Number.isInteger(index)) moveTab(tabId, t.win, index)
-    else focusFront(t.win)
-    return
-  }
   const point = screen.getCursorScreenPoint()
   const own = t.win
   const over = Number.isInteger(index) ? own : barAt(point, own)
@@ -1074,18 +1072,52 @@ async function dragEnd(tabId, index) {
 
 // A tab let go where no window of the app is: a window of its own, starting
 // at the picture's place and growing to full size. A window's only tab moves
-// the window instead.
-function tearOut(tabId, point, startAt) {
+// the window instead. With no point (under Wayland) the system places the new
+// window, and a window's only tab leaves its window where it is.
+function tearOut(tabId, point = null, startAt = null) {
   const t = reg.tab(tabId)
   const from = wins.get(t.win)
-  const position = { x: Math.round(point.x - 120), y: Math.round(point.y - BAR / 2) }
+  const position = point && { x: Math.round(point.x - 120), y: Math.round(point.y - BAR / 2) }
   if (reg.tabsOf(t.win).length === 1) {
-    from.win.setPosition(position.x, position.y)
+    if (position) from.win.setPosition(position.x, position.y)
     return
   }
   const id = createWindow({ bounds: startAt ?? position })
   moveTab(tabId, id, 0)
   if (startAt) wins.get(id).win.setBounds({ x: startAt.x, y: startAt.y, ...SIZE }, true)
+}
+
+// ---- the system's drag, under Wayland ----
+
+// The system carries the drag between windows; each window's tab bar and
+// each board's page reports a drop of a tab on it, and the tab bar the drag
+// began in reports its end.
+const dropped = createDropTracker()
+
+// Carries out what dropOutcome answers for tab `tabId`, `drop` being the
+// surface that took it or null.
+function settleDrop(tabId, drop) {
+  const t = reg.tab(tabId)
+  if (!t || !wins.has(t.win)) return
+  const out = dropOutcome({ from: t.win, drop, alone: reg.tabsOf(t.win).length === 1 })
+  if (out.move) moveTab(tabId, out.move.win, out.move.index)
+  else if (out.tearOut) tearOut(tabId)
+  else focusFront(t.win)
+}
+
+// A surface took the tab: it goes there at once.
+function dropTaken(tabId, drop) {
+  if (!reg.tab(tabId) || !wins.has(drop.win)) return
+  dropped.took(tabId)
+  settleDrop(tabId, drop)
+}
+
+// The drag ended. A drop may be reported just after the end, so the main
+// process waits a moment; a tab no surface took by then is torn out.
+function systemDragEnd(tabId) {
+  setTimeout(() => {
+    if (!dropped.ended(tabId)) settleDrop(tabId, null)
+  }, DROP_WAIT_MS)
 }
 
 // ---- the pages' messages ----
@@ -1159,17 +1191,34 @@ function registerIpc() {
   ipcMain.on('tabs:close', (e, id) => {
     if (windowOfBar(e.sender) != null && reg.tab(id)) command(() => closeTab(id))
   })
+  // The pointer drag, everywhere but under Wayland.
   ipcMain.on('tabs:drag-start', (e, id) => {
-    if (windowOfBar(e.sender) == null) return
+    if (wayland || windowOfBar(e.sender) == null) return
     // The keys go to the bar during a drag, so that Escape gives it up.
     e.sender.focus()
     dragStart(id).catch(() => {})
   })
   ipcMain.on('tabs:drag-cancel', (e, id) => {
-    if (windowOfBar(e.sender) != null) dragCancel(id)
+    if (!wayland && windowOfBar(e.sender) != null) dragCancel(id)
   })
   ipcMain.on('tabs:drag-end', (e, msg) => {
-    if (windowOfBar(e.sender) != null) dragEnd(msg?.id, Number.isInteger(msg?.index) ? msg.index : null).catch(() => {})
+    if (!wayland && windowOfBar(e.sender) != null) dragEnd(msg?.id, Number.isInteger(msg?.index) ? msg.index : null).catch(() => {})
+  })
+  // The system's drag, under Wayland only: a drag begins in a tab bar, a tab
+  // is let go on a tab bar or on a board's page, and the drag ends.
+  ipcMain.on('tabs:system-drag-start', (e, id) => {
+    if (wayland && windowOfBar(e.sender) != null && reg.tab(id)) dropped.start(id)
+  })
+  ipcMain.on('tabs:drop', (e, msg) => {
+    const winId = windowOfBar(e.sender)
+    if (wayland && winId != null) dropTaken(msg?.id, { surface: 'bar', win: winId, index: msg?.index })
+  })
+  ipcMain.on('tabs:drop-on-page', (e, id) => {
+    const winId = reg.tab(tabOfSender(e.sender))?.win
+    if (wayland && winId != null) dropTaken(id, { surface: 'page', win: winId })
+  })
+  ipcMain.on('tabs:system-drag-end', (e, id) => {
+    if (wayland && windowOfBar(e.sender) != null && reg.tab(id)) systemDragEnd(id)
   })
 }
 
