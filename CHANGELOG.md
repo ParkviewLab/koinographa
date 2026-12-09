@@ -4,6 +4,20 @@ All notable changes to this project are recorded here.
 
 ## [Unreleased]
 
+## [v0.2.1] - 2026-12-09
+
+### Highlights
+
+Pressing Escape during a tab drag under Wayland now leaves the tab where it was instead of tearing it out into a new window; the fix watches for Escape on tab bars and board pages while a drag is open or in the wait that follows, and the wait after a drag ends rises from 150 to 250 ms, so a tab dropped on the desktop opens its window about a quarter of a second after release. Escape held past that wait still tears the tab out, and macOS and X11 are unchanged. The README states the current version and what was tried by hand on Ubuntu, and `docs/tabs-under-wayland.md` records the fault, its cause in Chromium, the trial and how to repeat it.
+
+### Bug fixes
+
+- Escape during a tab drag under Wayland keeps the tab where it was (#34)
+
+### Docs
+
+- State version 0.2.1 and what was tried by hand on Ubuntu (#35)
+
 ## [v0.2.0] - 2026-12-08
 
 ### Highlights
