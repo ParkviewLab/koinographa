@@ -23,7 +23,11 @@ import { VERSION } from './version.js'
 import { ICON, setDockIcon } from './icon.js'
 import { helpMenu } from './legal.js'
 import { home, pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, movePair, DRAWING, SIDECAR } from './files.js'
-import { loadSettings, noteRecent as recordRecent } from './settings.js'
+import { loadSettings, updateSettings, noteRecent as recordRecent } from './settings.js'
+import { createChime } from './chime.js'
+import { createSoundSetting } from './soundsetting.js'
+import { appMenu, fileMenuEnd } from './appmenu.js'
+import { openSettingsWindow, fromSettingsWindow } from './settingswin.js'
 import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder, newSessionBoard, newDraftPath } from './attachments.js'
 import { runningSessions, sessionsDir, sessionLabel } from './sessions.js'
 import { loadBoardSessions, loadAttachedNames } from './boardsessions.js'
@@ -243,14 +247,30 @@ function guardPage(wc) {
   })
 }
 
+// ---- the sound for an agent's change to an open board ----
+
+// One quiet period for the whole app. Whether the sound is on is read from the
+// settings at the start and when the Settings window's switch is used; a board's
+// page plays it, the one whose board the agent changed, in front or not.
+const chime = createChime()
+let soundOn = true
+loadSettings().then((s) => (soundOn = s.sound), () => {})
+function agentChanged(tabId) {
+  chime.change(soundOn, () => sendTo(tabId, 'board:sound'))
+}
+
+// What the Settings window asks of the main process about it: a change is
+// written, and takes effect at once.
+const soundSetting = createSoundSetting({ load: loadSettings, update: updateSettings, applied: (on) => (soundOn = on) })
+
 // Opens a tab for the board at `drawing` in window `winId`, in front unless
 // `front` is false. The board's page lives in the tab for the tab's life.
 function openTab(winId, drawing, { front = true } = {}) {
   // Not throttled when behind, so that its saves and agents' changes go on.
-  const view = new WebContentsView({ webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false } })
+  const view = new WebContentsView({ webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' } })
   view.setBackgroundColor('#17181a')
   const id = reg.addTab(winId, drawing, { front })
-  const slot = createSlot(drawing, { send: (channel, payload) => live(view.webContents) && view.webContents.send(channel, payload) })
+  const slot = createSlot(drawing, { send: (channel, payload) => live(view.webContents) && view.webContents.send(channel, payload), onAgentChange: () => agentChanged(id) })
   views.set(id, { view, slot })
   guardPage(view.webContents)
   wins.get(winId).win.contentView.addChildView(view)
@@ -879,7 +899,7 @@ async function buildMenu() {
   if (n !== menuBuild) return
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
-      ...(isMac ? [{ role: 'appMenu' }] : []),
+      ...(isMac ? [appMenu(app.name, openSettingsWindow)] : []),
       {
         label: 'File',
         submenu: [
@@ -896,7 +916,7 @@ async function buildMenu() {
           { type: 'separator' },
           { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', enabled: has, click: () => command(() => closeTab(current())) },
           { label: 'Close Window', accelerator: 'Shift+CmdOrCtrl+W', enabled: reg.focused() != null, click: () => closeWindow() },
-          ...(isMac ? [] : [{ type: 'separator' }, { role: 'quit' }]),
+          ...fileMenuEnd(isMac, openSettingsWindow),
         ],
       },
       { role: 'editMenu' },
@@ -1082,6 +1102,14 @@ function refuseNetwork() {
 }
 
 function registerIpc() {
+  // The Settings window's own page only.
+  ipcMain.handle('settings:get', (e) => (fromSettingsWindow(e.sender) ? soundSetting.get() : null))
+  ipcMain.handle('settings:set-sound', async (e, on) => {
+    if (!fromSettingsWindow(e.sender)) return null
+    const r = await soundSetting.set(on)
+    if (r.error) dialog.showErrorBox('Koinographa', r.error)
+    return r
+  })
   // A write is taken only from a tab's page of its present generation.
   const slotFor = (e) => slotOf(tabOfSender(e.sender))
   const write = (e, token, fn) => {

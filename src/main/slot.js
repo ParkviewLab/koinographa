@@ -6,7 +6,8 @@
 // of its own for its whole life, so a board is never replaced in a page; the
 // page's generation moves on only when the page is loaded again. The slot
 // saves the page's pending edits, settles held ones with the person, and
-// carries out the agents' requests for its board as they arrive.
+// carries out the agents' requests for its board as they arrive, telling
+// `onAgentChange` of each that visibly changed the board.
 //
 // `send(channel, payload)` reaches the tab's page. This module imports
 // nothing from Electron.
@@ -21,7 +22,7 @@ import { requestsDir } from './requests.js'
 import { carryOutRequests } from './agentside.js'
 import { createWindowAsk } from './windowask.js'
 
-export function createSlot(drawing, { send, flushTimeoutMs = 10000, askTimeoutMs = 10000 } = {}) {
+export function createSlot(drawing, { send, flushTimeoutMs = 10000, askTimeoutMs = 10000, onAgentChange = () => {} } = {}) {
   const gate = createGate()
   const board = openBoard(drawing, { onExternal: () => send('board:external'), onState: (s) => send('board:state', s), onSidecar: (n) => send('board:sidecar', n) })
   // The page's editor is mounted for this generation: requests can be
@@ -84,7 +85,7 @@ export function createSlot(drawing, { send, flushTimeoutMs = 10000, askTimeoutMs
         if (!ready || closed || paused) break
         const generation = gate.current()
         const current = () => ready && !closed && !paused && gate.current() === generation
-        await carryOutRequests({ board, askWindow: windowAsk.ask(board.paths.drawing, generation), current, told: waitingTold }).catch(() => {})
+        await carryOutRequests({ board, askWindow: windowAsk.ask(board.paths.drawing, generation), current, told: waitingTold, changed: onAgentChange }).catch(() => {})
       } while (takeAgain)
     })().finally(() => {
       taking = null

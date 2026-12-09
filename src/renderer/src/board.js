@@ -22,6 +22,7 @@ import { agentNotice, nounOf, removalNotice } from './notices.js'
 import { oneAtATime } from './queue.js'
 import { shapeSize, imageSize } from './sizing.js'
 import { withRelabel } from './relabel.js'
+import { playAgentSound } from './sound.js'
 import '@excalidraw/excalidraw/index.css'
 
 const SHAPES = new Set(['rectangle', 'ellipse', 'diamond'])
@@ -1112,6 +1113,7 @@ export async function mountBoard(container) {
   kg.onSidecar(showSidecar)
   kg.onRenamePrompt(promptRename)
   kg.onRequest(takeRequest)
+  kg.onSound(() => playAgentSound().catch(() => {}))
   // Before the board is moved, replaced or closed, its pending edits are
   // saved, and held ones settled as the person chose ('keep' or 'reload');
   // the main process is told whether any are still not written.

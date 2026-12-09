@@ -65,6 +65,18 @@ describe('settings', () => {
     expect((await loadSettings()).attachments).toEqual([{ board: '/y.excalidraw', session: 's' }])
   })
 
+  it('keep the sound on unless it is set to false', async () => {
+    await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
+    expect((await loadSettings()).sound).toBe(true)
+    await writeFile(settingsFile(), JSON.stringify({ sound: 'no' }))
+    expect((await loadSettings()).sound).toBe(true)
+    await updateSettings((s) => ({ ...s, sound: false }))
+    expect((await loadSettings()).sound).toBe(false)
+    expect(JSON.parse(await readFile(settingsFile(), 'utf8')).sound).toBe(false)
+    await noteRecent(join(folder, 'One.excalidraw'))
+    expect((await loadSettings()).sound).toBe(false)
+  })
+
   it("drop an earlier version's attachments to a project when read, and so from the file at its next write, keeping folders and recent boards", async () => {
     await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
     const raw = { recent: ['/b/One.excalidraw'], folders: ['/b'], attachments: [{ board: '/b/One.excalidraw', project: 'koinographa' }, { board: '/b/One.excalidraw', session: 's1' }] }
@@ -695,6 +707,71 @@ describe("the app's side of the requests", () => {
     expect(o.answered).toBe(1)
     expect(o.problems.join()).toMatch(/held in Koinographa until the person settles it/)
     expect((await sidecarOf(one)).questions[0].status).toBe('open')
+  })
+
+  it('tell of each part that altered what the board shows: an answer placed, a note pinned, a Review cleared, each kind of change to the drawing', async () => {
+    const one = await makeBoard('One', {
+      state: { review: true, reviewAt: 'T', questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'open' }, { id: 'q2', exchange: 'x2', text: 'How?', status: 'open' }] },
+    })
+    const b = openBoard(one)
+    await b.load()
+    let changes = 0
+    const changed = () => changes++
+    const run = async (request, answer = {}) => {
+      const before = changes
+      await writeRequest(one, request)
+      await carryOutRequests({ board: b, askWindow: async () => answer, changed })
+      return changes - before
+    }
+    expect(await run({ answers: [{ id: 'q1', text: 'Because.' }] })).toBe(1)
+    expect(await run({ notes: [{ on: 'shape:a', text: 'Assumed.' }] })).toBe(1)
+    expect(await run({ reviewed: true })).toBe(1)
+    // Each kind of change to the drawing, and each part of a request, is told.
+    expect(await run({ answers: [{ id: 'q2', text: 'Thus.' }], notes: [{ on: 'shape:a', text: 'Again.' }], remove: ['a'] }, { removed: 1 })).toBe(3)
+    expect(await run({ add: [{ kind: 'rectangle' }], relabel: [{ id: 'a', text: 'B' }], style: [{ id: 'a', color: '#001122' }], removeExchange: ['x1'] }, { added: 1, relabelled: 1, restyled: 1, removed: 1 })).toBe(4)
+    b.close()
+  })
+
+  it('tell of nothing for a request refused in full, one that waits or times out, one that altered nothing, a Review not asked, an answer or a note refused', async () => {
+    const one = await makeBoard('One', { state: { review: false } })
+    const b = openBoard(one)
+    await b.load()
+    let changes = 0
+    const changed = () => changes++
+    for (const answer of [{ refused: true }, { timeout: true }, { wait: 'later' }]) {
+      await writeRequest(one, { remove: ['a'] })
+      await carryOutRequests({ board: b, askWindow: async () => answer, changed })
+      for (const r of await pendingRequests(one)) await finishRequest(one, r.id, {})
+    }
+    await writeRequest(one, { add: [{ kind: 'rectangle', id: 'a' }] })
+    await carryOutRequests({ board: b, askWindow: async () => ({ added: 0, problems: ['id "a" is already on the board'] }), changed })
+    // No Review was asked, so clearing it changes nothing on the board.
+    await writeRequest(one, { reviewed: true })
+    await carryOutRequests({ board: b, askWindow: async () => ({}), changed })
+    // An answer to no question, and a note on no shape, are refused.
+    await writeRequest(one, { answers: [{ id: 'nope', text: 'Hm.' }], notes: [{ on: 'shape:gone', text: 'Hm.' }] })
+    await carryOutRequests({ board: b, askWindow: async () => ({}), changed })
+    b.close()
+    expect(changes).toBe(0)
+  })
+
+  it('carry a request out whole when telling of its change throws', async () => {
+    const one = await makeBoard('One', { state: { questions: [{ id: 'q1', exchange: 'x1', text: 'Why?', status: 'open' }] } })
+    const b = openBoard(one)
+    await b.load()
+    const id = await writeRequest(one, { answers: [{ id: 'q1', text: 'Because.' }], remove: ['a'] })
+    let asked = 0
+    await carryOutRequests({
+      board: b,
+      askWindow: async () => (asked++, { removed: 1 }),
+      changed: () => {
+        throw new Error('no sound')
+      },
+    })
+    b.close()
+    expect(asked).toBe(1)
+    expect(await takeOutcome(one, id)).toMatchObject({ answered: 1, removed: 1 })
+    expect(await pendingRequests(one)).toEqual([])
   })
 
   it('stop when the board is no longer shown', async () => {

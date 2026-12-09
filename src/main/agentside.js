@@ -137,8 +137,20 @@ const has = (req, keys) => keys.some((k) => (k === 'reviewed' ? req[k] === true 
 // is left in its folder, without the part already carried out, to be carried
 // out later; and the requests after it wait behind it. `told` holds the ids of
 // requests whose waiting has been reported, so that it is reported once.
-export async function carryOutRequests({ board, askWindow, current = () => true, told = new Set() }) {
+// `changed()` is called for each part of a request that altered what the open
+// board shows, as the part is carried out: an answer placed, a note pinned, a
+// Review request cleared, and each kind of change made to the drawing (shapes
+// added, relabelled, recoloured, removed). A part refused in full, left to
+// wait or that changed nothing calls nothing, and a `changed` that throws is
+// ignored.
+export async function carryOutRequests({ board, askWindow, current = () => true, told = new Set(), changed = () => {} }) {
   const drawing = board.paths.drawing
+  // Telling of a change never affects carrying the request out.
+  const tell = () => {
+    try {
+      changed()
+    } catch {}
+  }
   for (const { id, request, error } of await pendingRequests(drawing)) {
     if (!current() || board.paths.drawing !== drawing) return
     if (error) {
@@ -156,9 +168,16 @@ export async function carryOutRequests({ board, askWindow, current = () => true,
       if (has(request, STATE_PARTS)) {
         // The board's own state, through the board's own object: its files
         // whatever happens to the board's page meanwhile.
-        const o = await board.update((state, elements) => applyAnswer(state, request, { elements }))
+        let reviewWas = false
+        const o = await board.update((state, elements) => ((reviewWas = state.review === true), applyAnswer(state, request, { elements })))
         Object.assign(outcome, o, { problems: [...outcome.problems, ...(o.problems ?? [])] })
         rest = Object.fromEntries(Object.entries(request).filter(([k]) => !STATE_PARTS.includes(k)))
+        // Each part that changed what the board shows is told: an answer
+        // placed, a note pinned, a Review request cleared (the button
+        // returns to rest; a Review that was not asked changes nothing).
+        if (Number(o.answered) > 0) tell()
+        if (Number(o.pinned) > 0) tell()
+        if (o.reviewed === true && reviewWas) tell()
       }
       if (has(rest, DRAWING_PARTS)) {
         if (!current()) return await leave()
@@ -183,6 +202,9 @@ export async function carryOutRequests({ board, askWindow, current = () => true,
           return
         }
         for (const k of ['added', 'relabelled', 'restyled', 'removed']) outcome[k] += Number(d?.[k]) || 0
+        // One for each kind of change the window made: shapes added, shapes
+        // relabelled, shapes recoloured, shapes or exchanges removed.
+        for (const k of ['added', 'relabelled', 'restyled', 'removed']) if (Number(d?.[k]) > 0) tell()
         outcome.problems.push(...(Array.isArray(d?.problems) ? d.problems.map(String) : []))
       }
     } catch (err) {
