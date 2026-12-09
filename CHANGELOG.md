@@ -4,6 +4,25 @@ All notable changes to this project are recorded here.
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-08
+
+### Highlights
+
+Tabs can now be dragged out of a window under Wayland, where the previous release kept everything in one window: the drag uses the system's drag and drop, so dropping on another window's tab bar or board moves the tab there, and a drop taken by no surface tears the tab out into a new window. On Linux the package now installs the icon at the sizes the hicolor theme lists (16 through 512 px) and gives windows an app_id matching the desktop entry, so the Dock and app switcher show the app's own icon rather than a generic one; both changes are still to be tried by hand on Ubuntu. The README now links the documentation site and the download page, notes that the macOS `.dmg` is for Apple silicon, and states the current version.
+
+### Features
+
+- Let a tab leave its window under Wayland (#31)
+
+### Bug fixes
+
+- Install the icon in the sizes the Linux icon theme lists, and name the window (#30)
+
+### Docs
+
+- Link the documentation site and the download page from the README (#29)
+- State version 0.2.0 in the README (#32)
+
 ## [v0.1.0] - 2026-12-08
 
 ### Highlights
