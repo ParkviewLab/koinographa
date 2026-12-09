@@ -195,6 +195,7 @@ function createWindow({ bounds = null, inactive = false } = {}) {
   win.contentView.addChildView(bar)
   bar.webContents.on('did-finish-load', () => pushBar(id))
   guardPage(bar.webContents)
+  watchEscape(bar.webContents)
   load(bar.webContents, 'tabbar.html')
   win.on('resize', () => layout(id))
   win.on('focus', () => {
@@ -281,6 +282,7 @@ function openTab(winId, drawing, { front = true } = {}) {
   const slot = createSlot(drawing, { send: (channel, payload) => live(view.webContents) && view.webContents.send(channel, payload), onAgentChange: () => agentChanged(id) })
   views.set(id, { view, slot })
   guardPage(view.webContents)
+  watchEscape(view.webContents)
   wins.get(winId).win.contentView.addChildView(view)
   load(view.webContents, 'index.html')
   if (!isDraft(drawing)) app.addRecentDocument(drawing)
@@ -1121,8 +1123,27 @@ function dropTaken(tabId, drop) {
 // unless the tab is being dragged again.
 function systemDragEnd(tabId, token) {
   setTimeout(() => {
-    if (dropped.ended(tabId, token) === 'untaken') settleDrop(tabId, null)
+    const outcome = dropped.ended(tabId, token)
+    if (outcome === 'untaken') settleDrop(tabId, null)
+    else if (outcome === 'cancelled') {
+      // Given up with Escape: the tab stays where it was.
+      const t = reg.tab(tabId)
+      if (t && wins.has(t.win)) focusFront(t.win)
+    }
   }, DROP_WAIT_MS)
+}
+
+// Under Wayland, a drag given up with Escape reaches the app as one let go
+// where no surface took it, so the key is what tells them apart: GNOME
+// consumes its press, and its release reaches the focused page of the app
+// (64 to 95 ms after the drag's end, by trial), seen only here, not by the
+// pages' own listeners. The key is not stopped: Escape keeps its other uses.
+// See docs/tabs-under-wayland.md, "Escape, 2026-12-09".
+function watchEscape(contents) {
+  if (!wayland) return
+  contents.on('before-input-event', (_e, input) => {
+    if (input.key === 'Escape') dropped.cancelled()
+  })
 }
 
 // ---- the pages' messages ----

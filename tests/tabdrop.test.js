@@ -97,4 +97,55 @@ describe("the system's drag: which drags were taken", () => {
     expect(t.ended(5, a)).toBe('untaken')
     expect(t.ended(6, b)).toBe('taken')
   })
+  it('answers that a drag given up with Escape before its end was cancelled', () => {
+    const t = createDropTracker()
+    const a = t.start(5, 1)
+    t.cancelled()
+    expect(t.ended(5, a)).toBe('cancelled')
+  })
+  it('answers that a drag given up with Escape during the wait after its end was cancelled', () => {
+    const t = createDropTracker()
+    const a = t.start(5, 1)
+    const end = t.current(5) // the drag's end is reported; the wait begins
+    t.cancelled() // the Escape key's release arrives within the wait
+    expect(t.ended(5, end.token)).toBe('cancelled')
+    expect(a).toBe(end.token)
+  })
+  it('leaves a drop that was taken taken, whatever Escape follows', () => {
+    const t = createDropTracker()
+    const a = t.start(5, 1)
+    expect(t.took(5)).toBe(true)
+    t.cancelled()
+    expect(t.ended(5, a)).toBe('taken')
+  })
+  it('does nothing for an Escape with no drag open, nor for the next drag', () => {
+    const t = createDropTracker()
+    t.cancelled()
+    const a = t.start(5, 1)
+    expect(t.ended(5, a)).toBe('untaken')
+    const b = t.start(5, 1)
+    t.cancelled()
+    t.ended(5, b)
+    t.cancelled() // after the drag is settled
+    const c = t.start(5, 1)
+    expect(t.ended(5, c)).toBe('untaken')
+  })
+  it('does not carry an earlier Escape to a later drag of the same tab begun within the wait', () => {
+    const t = createDropTracker()
+    const a = t.start(5, 1)
+    t.cancelled()
+    const b = t.start(5, 1) // dragged again before the first wait ends
+    expect(t.ended(5, a)).toBe('stale')
+    expect(t.took(5)).toBe(true)
+    expect(t.ended(5, b)).toBe('taken')
+  })
+  it('gives up every open drag that no surface has taken, and none that was taken', () => {
+    const t = createDropTracker()
+    const a = t.start(5, 1)
+    const b = t.start(6, 1)
+    t.took(6)
+    t.cancelled()
+    expect(t.ended(5, a)).toBe('cancelled')
+    expect(t.ended(6, b)).toBe('taken')
+  })
 })
