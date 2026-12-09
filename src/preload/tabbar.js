@@ -17,4 +17,11 @@ contextBridge.exposeInMainWorld('tabbar', {
   dragEnd: (id, index) => ipcRenderer.send('tabs:drag-end', { id, index }),
   // A drag given up (Escape, or the pointer taken away): nothing moves.
   dragCancel: (id) => ipcRenderer.send('tabs:drag-cancel', id),
+  // Under Wayland a tab is carried by the system's drag and drop: a drag
+  // begins in this bar, a tab is let go on this bar at `index`, the place
+  // among its tabs under the drop, and the drag that began here ends,
+  // wherever the tab was let go.
+  systemDragStart: (id) => ipcRenderer.send('tabs:system-drag-start', id),
+  drop: (id, index) => ipcRenderer.send('tabs:drop', { id, index }),
+  systemDragEnd: (id) => ipcRenderer.send('tabs:system-drag-end', id),
 })

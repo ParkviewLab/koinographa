@@ -4,7 +4,8 @@
     question is asked of the rectangle of a small sketch, and the agent's
     grey-green slanted answer points to the question. This file is the source:
     `npm run icon` renders it to build/icon.png (1024 x 1024), from which
-    electron-builder derives the macOS and Linux icons. The drawing uses only
+    electron-builder derives the macOS icon, and to the Linux sizes in
+    build/icons/. The drawing uses only
     shapes, strokes and fills (no filters, text or fonts), so that macOS's own
     `sips` renders it as a browser does.
   -->
