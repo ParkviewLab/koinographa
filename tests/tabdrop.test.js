@@ -97,4 +97,61 @@ describe("the system's drag: which drags were taken", () => {
     expect(t.ended(5, a)).toBe('untaken')
     expect(t.ended(6, b)).toBe('taken')
   })
+  it('answers that a drag given up with Escape before its end was cancelled', () => {
+    const t = createDropTracker()
+    const a = t.start(5, 1)
+    t.cancelled()
+    expect(t.ended(5, a)).toBe('cancelled')
+  })
+  it('answers that a drag given up with Escape during the wait after its end was cancelled, and a drop taken then is not', () => {
+    const t = createDropTracker()
+    t.start(5, 1)
+    const end = t.current(5) // the drag's end is reported; the wait begins
+    t.cancelled() // the Escape key's release arrives within the wait
+    expect(t.ended(5, end.token)).toBe('cancelled')
+    const b = t.start(6, 1)
+    const end2 = t.current(6)
+    t.took(6) // a drop reported just after the end
+    t.cancelled()
+    expect(t.ended(6, end2.token)).toBe('taken')
+    expect(b).toBe(end2.token)
+  })
+  it('leaves a drop that was taken taken, whatever Escape follows', () => {
+    const t = createDropTracker()
+    const a = t.start(5, 1)
+    expect(t.took(5)).toBe(true)
+    t.cancelled()
+    expect(t.ended(5, a)).toBe('taken')
+  })
+  it('does nothing for an Escape with no drag open, nor for the next drag', () => {
+    const t = createDropTracker()
+    t.cancelled()
+    const a = t.start(5, 1)
+    expect(t.ended(5, a)).toBe('untaken')
+    const b = t.start(5, 1)
+    t.cancelled()
+    t.ended(5, b)
+    t.cancelled() // after the drag is settled
+    const c = t.start(5, 1)
+    expect(t.ended(5, c)).toBe('untaken')
+  })
+  it('does not carry an earlier Escape to a later drag of the same tab begun within the wait', () => {
+    const t = createDropTracker()
+    const a = t.start(5, 1)
+    t.cancelled()
+    const b = t.start(5, 1) // dragged again before the first wait ends
+    expect(t.ended(5, a)).toBe('stale')
+    expect(t.ended(5, b)).toBe('untaken')
+  })
+  it('gives up only the most recently begun drag that no surface has taken', () => {
+    const t = createDropTracker()
+    const a = t.start(5, 1) // its end is waited on
+    const b = t.start(6, 1) // the Escape belongs to this drag
+    const c = t.start(7, 1)
+    t.took(7)
+    t.cancelled()
+    expect(t.ended(5, a)).toBe('untaken')
+    expect(t.ended(6, b)).toBe('cancelled')
+    expect(t.ended(7, c)).toBe('taken')
+  })
 })
