@@ -4,7 +4,7 @@ Koinographa is a board shared by a person and AI agents: drawings with questions
 
 ## Status
 
-In development; no release yet, though the release is wired: a tag `v*` on `main` builds a signed and notarised macOS `.dmg` and, for Ubuntu, an `.AppImage` and a `.deb` (no Windows installer; see [`docs/decisions.md`](docs/decisions.md)), and the app carries its Claude Code plugin and its licence notices. The app's icon is drawn in `build/icon.svg` and rendered to `build/icon.png` by `npm run icon` (macOS). The app opens, edits and saves boards, several at once in tabs that can be dragged out into windows of their own and back: the drawing, questions asked of its shapes with the answers joined to them and follow-up questions in chains, the agent's notes, Editing and Review, and images. The agents' side is built: the board tools as an MCP server, Koinographa's Claude Code plugin with its watcher and start-up rules, boards attached to sessions, and boards named by name from any session. It has been tried by hand in running Claude Code sessions, from a copy installed on macOS.
+Version 0.1.0, the first release: a signed and notarised `.dmg` for macOS and an `.AppImage` and a `.deb` for Ubuntu, on the repository's releases page (no Windows installer; see [`docs/decisions.md`](docs/decisions.md)). The app carries its Claude Code plugin and its licence notices. The app's icon is drawn in `build/icon.svg` and rendered to `build/icon.png` by `npm run icon` (macOS). The app opens, edits and saves boards, several at once in tabs that can be dragged out into windows of their own and back: the drawing, questions asked of its shapes with the answers joined to them and follow-up questions in chains, the agent's notes, Editing and Review, and images. The agents' side is built: the board tools as an MCP server, Koinographa's Claude Code plugin with its watcher and start-up rules, boards attached to sessions, and boards named by name from any session. It has been tried by hand in running Claude Code sessions, from a copy installed on macOS; it has not been tried by hand on Ubuntu.
 
 ## Boards
 
@@ -43,7 +43,7 @@ Whilst the app runs, any MCP client on the same machine can connect to `http://1
 
 ## Run from source
 
-Koinographa is an Electron application, built with electron-vite and packaged with electron-builder, and it runs on macOS and Ubuntu. It requires Node 24 or newer.
+Koinographa is an Electron application, built with electron-vite and packaged with electron-builder, and it is built for macOS and Ubuntu. It requires Node 24 or newer.
 
 ```bash
 npm ci                 # install the dependencies
