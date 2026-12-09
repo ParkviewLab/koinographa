@@ -11,8 +11,11 @@
 // This module imports nothing from Electron.
 
 // How long the main process waits, after the drag's source reports its end,
-// for a drop that may be reported just after it (the trial waited as long).
-export const DROP_WAIT_MS = 150
+// for a drop that may be reported just after it, and for the Escape key's
+// release, which reached the app 64 to 95 ms after a drag given up with
+// Escape (docs/tabs-under-wayland.md, "Escape, 2026-12-09"). The first trial
+// waited 150 ms for a drop alone.
+export const DROP_WAIT_MS = 250
 
 // What becomes of a dragged tab. `from` is the window it is in; `drop` is the
 // surface that took it, `{ surface: 'bar', win, index }` (the place under the
@@ -39,16 +42,21 @@ export function dropOutcome({ from, drop, alone }) {
 // marks the open drag of the tab as taken and answers true, or answers false
 // when the tab has no open drag or its drag was taken already: a drop is
 // accepted only once, and only for a drag still open. `ended(id, token)`
-// settles the drag of that token and answers 'taken' or 'untaken'; it
-// answers 'stale' when another drag of the tab has begun since, which the
-// drag of that token then leaves alone.
+// settles the drag of that token and answers 'taken', 'cancelled' or
+// 'untaken'; it answers 'stale' when another drag of the tab has begun since,
+// which the drag of that token then leaves alone. `cancelled()` marks the
+// most recently begun open drag that no surface has taken as given up (Escape
+// was pressed, and a drag given up is told apart from one let go nowhere only
+// by that key); `ended` then answers 'cancelled' for it. An earlier drag
+// still in its wait is not marked, a drag already taken stays taken, and a
+// drag begun after the Escape is not affected by it.
 export function createDropTracker() {
-  const open = new Map() // tab id → { token, win, taken }
+  const open = new Map() // tab id → { token, win, taken, given: false }
   let next = 1
   return {
     start(id, win) {
       const token = next++
-      open.set(id, { token, win, taken: false })
+      open.set(id, { token, win, taken: false, given: false })
       return token
     },
     current(id) {
@@ -61,11 +69,16 @@ export function createDropTracker() {
       d.taken = true
       return true
     },
+    cancelled() {
+      let latest = null
+      for (const d of open.values()) if (!d.taken && (!latest || d.token > latest.token)) latest = d
+      if (latest) latest.given = true
+    },
     ended(id, token) {
       const d = open.get(id)
       if (!d || d.token !== token) return 'stale'
       open.delete(id)
-      return d.taken ? 'taken' : 'untaken'
+      return d.taken ? 'taken' : d.given ? 'cancelled' : 'untaken'
     },
   }
 }
