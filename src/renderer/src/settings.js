@@ -10,22 +10,29 @@ import { playAgentSound } from './sound.js'
 const box = document.getElementById('sound')
 const settings = window.settings
 
-settings.get().then(
-  (r) => {
-    box.checked = r.sound
-    box.disabled = false
-  },
-  () => {},
-)
+const note = document.getElementById('note')
+// Shows the stored value, or says it could not be read, the box enabled
+// either way so that a change can still be tried.
+async function show() {
+  try {
+    box.checked = (await settings.get()).sound
+    note.textContent = ''
+  } catch {
+    note.textContent = 'The setting could not be read.'
+  }
+  box.disabled = false
+}
+show()
 box.addEventListener('change', async () => {
   const want = box.checked
   box.disabled = true
   try {
     box.checked = (await settings.setSound(want)).sound
-  } catch {
-    box.checked = !want
-  } finally {
+    note.textContent = ''
     box.disabled = false
+  } catch {
+    // The value that holds is the stored one.
+    await show()
   }
 })
 document.getElementById('play').addEventListener('click', () => playAgentSound().catch(() => {}))

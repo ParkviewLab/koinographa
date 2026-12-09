@@ -11,8 +11,12 @@
 export function createSoundSetting({ load, update, applied }) {
   const stored = async () => (await load()).sound
   return {
+    // Opening the window refreshes what the main process holds from the
+    // settings, so that a hand edit of the file is seen without a restart.
     async get() {
-      return { sound: await stored() }
+      const sound = await stored()
+      applied(sound)
+      return { sound }
     },
     async set(value) {
       if (typeof value !== 'boolean') return { sound: await stored(), error: 'The sound is set on or off.' }

@@ -16,7 +16,7 @@ export function openSettingsWindow() {
     if (win.isMinimized()) win.restore()
     return win.focus()
   }
-  win = new BrowserWindow({
+  const w = (win = new BrowserWindow({
     width: 460,
     height: 250,
     resizable: false,
@@ -27,14 +27,15 @@ export function openSettingsWindow() {
     title: 'Settings',
     icon: ICON,
     webPreferences: { preload: join(__dirname, '../preload/settings.js'), contextIsolation: true, sandbox: true, autoplayPolicy: 'no-user-gesture-required' },
+  }))
+  lockDown(w)
+  if (process.env.ELECTRON_RENDERER_URL) w.loadURL(`${process.env.ELECTRON_RENDERER_URL}/settings.html`)
+  else w.loadFile(join(__dirname, '../renderer/settings.html'))
+  // Only the window that closed is forgotten, not one opened since.
+  w.on('closed', () => {
+    if (win === w) win = null
   })
-  lockDown(win)
-  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(`${process.env.ELECTRON_RENDERER_URL}/settings.html`)
-  else win.loadFile(join(__dirname, '../renderer/settings.html'))
-  win.on('closed', () => {
-    win = null
-  })
-  return win
+  return w
 }
 
 // Whether a message came from the Settings window's own page.

@@ -20,9 +20,11 @@ function store(initial = true) {
 }
 
 describe('the sound setting asked of the main process', () => {
-  it('answers the stored value, on at first', async () => {
+  it('answers the stored value, on at first, and applies it so that a hand edit is seen', async () => {
     expect(await store().setting.get()).toEqual({ sound: true })
-    expect(await store(false).setting.get()).toEqual({ sound: false })
+    const { s, setting } = store(false)
+    expect(await setting.get()).toEqual({ sound: false })
+    expect(s.applied).toEqual([false])
   })
 
   it('writes a change and applies it at once', async () => {
