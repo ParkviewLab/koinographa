@@ -122,17 +122,21 @@ To check the fault, or the behaviour on another machine or another version of El
 3. Drag a tab out and give the drag up with Escape, several times; then drag a tab out and let it go on the desktop, as many times; then let one go on a bar, and press Escape just after.
 4. Compare: the key events' delays after `dragend` (the wait must exceed the longest), whether any reached the app before it, and which `webContents` received them.
 
+## Tried by hand, 2026-12-09
+
+On Ubuntu under native Wayland, Koinographa 0.2.0 was tried by hand, and the Escape fix with it as a test copy built from this change:
+
+- a tab let go on another window's drawing joins that window, and nothing is pasted onto the drawing; an image file dropped from the file manager onto a board is still inserted;
+- a tab let go on another window's tab bar joins that window where it was let go;
+- a tab let go on the desktop opens in a new window, which the system places, and a stroke not yet saved goes with it;
+- a tab dragged within its own bar changes place, and the bar's outline stays steady whilst the tab is held still over it;
+- in the trial's log, a drop on a bar was reported to the main process just before the drag's end;
+- with the fix, a drag given up with Escape leaves the tab where it was, twice of two, and a tab let go on the desktop or on another window's tab bar still behaves as above.
+
 ## Still to be tried by hand
 
-The method was proved by the trial on a plain page; the following are checked only by hand on Ubuntu under Wayland, and have not yet been:
-
-- that a drop on a board page is taken, and that the capture keeps it from Excalidraw, whilst an image file dropped on a board is still inserted;
-- that the tab's id reaches the window that takes the drop;
-- the order and timing of the drop against the drag's end;
 - that a window emptied by a drop closes without leaving a drag in progress;
-- a drag given up with Escape leaves the tab where it was (built 2026-12-09 from the trial in "Escape, 2026-12-09"; to be tried by hand with the fix, including an Escape pressed after a drop on a bar, which must still move the tab);
-- where new windows are placed, and how the drag's picture looks;
-- that the bar's outline and gap stay steady whilst a tab is held still over it;
+- an Escape pressed just after a drop on a bar, which must still move the tab;
 - that, should a drag's end ever go unreported, a press in its tab bar draws the tabs again and the next drag works.
 
 ---
