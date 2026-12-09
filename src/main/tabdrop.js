@@ -43,13 +43,13 @@ export function dropOutcome({ from, drop, alone }) {
 // when the tab has no open drag or its drag was taken already: a drop is
 // accepted only once, and only for a drag still open. `ended(id, token)`
 // settles the drag of that token and answers 'taken', 'cancelled' or
-// 'untaken'; it
-// answers 'stale' when another drag of the tab has begun since, which the
-// drag of that token then leaves alone. `cancelled()` marks every open drag
-// that no surface has taken as given up (Escape was pressed, and a drag given
-// up is told apart from one let go nowhere only by that key); `ended` then
-// answers 'cancelled' for it. A drag already taken stays taken, and a drag
-// begun after the Escape is not affected by it.
+// 'untaken'; it answers 'stale' when another drag of the tab has begun since,
+// which the drag of that token then leaves alone. `cancelled()` marks the
+// most recently begun open drag that no surface has taken as given up (Escape
+// was pressed, and a drag given up is told apart from one let go nowhere only
+// by that key); `ended` then answers 'cancelled' for it. An earlier drag
+// still in its wait is not marked, a drag already taken stays taken, and a
+// drag begun after the Escape is not affected by it.
 export function createDropTracker() {
   const open = new Map() // tab id → { token, win, taken, given: false }
   let next = 1
@@ -70,7 +70,9 @@ export function createDropTracker() {
       return true
     },
     cancelled() {
-      for (const d of open.values()) if (!d.taken) d.given = true
+      let latest = null
+      for (const d of open.values()) if (!d.taken && (!latest || d.token > latest.token)) latest = d
+      if (latest) latest.given = true
     },
     ended(id, token) {
       const d = open.get(id)

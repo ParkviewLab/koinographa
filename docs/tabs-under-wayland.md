@@ -70,11 +70,11 @@ This section is written to be followed by another Electron application that drag
 
 ### The fault
 
-Tried by hand on Koinographa 0.2.0, on Ubuntu (GNOME, native Wayland), Escape pressed during a tab's drag tore the tab out into a new window, as though it had been let go on the desktop. The owner judged that wrong: giving a drag up should leave the item where it was.
+Tried by hand on Koinographa 0.2.0, on Ubuntu (GNOME, native Wayland), Escape pressed during a tab's drag tore the tab out into a new window, as though it had been let go on the desktop. It was judged wrong: giving a drag up should leave the item where it was.
 
 ### Why the app cannot see it
 
-Chromium's Wayland drag controller (`ui/ozone/platform/wayland/host/wayland_data_drag_controller.cc`, `HandleDragEnd`) reports both a drag cancelled and a drag that no surface took as `DragOperation::kNone`. The page's `dragend` event therefore carries `dropEffect` `'none'` in either case. Nor do the positions that `dragend` reports tell them apart (Wayland withholds true positions in any case; see "What Wayland withholds"). From the drag's own events, the two are one.
+Chromium's Wayland drag controller (`ui/ozone/platform/wayland/host/wayland_data_drag_controller.cc`, `HandleDragEnd`, read on Chromium's main branch on 2026-12-09, not at the revision Electron pins) reports both a drag cancelled and a drag that no surface took as `DragOperation::kNone`. Observed in the trial: the tab bar's `dragend` reported `dropEffect` `'none'` both for a drag given up with Escape and for one let go on the desktop (and `'move'` for one let go on a bar), and the positions it reported did not tell the two apart (Wayland withholds true positions in any case; see "What Wayland withholds"). From the drag's own events, the two are one.
 
 ### The trial
 
@@ -90,7 +90,7 @@ Drags given up with Escape and drags let go on the desktop were tried, in a wind
 What the logs showed:
 
 - GNOME consumed the Escape key's press: no `keyDown` reached the app.
-- The Escape key's release (`input.type` `'keyUp'`, `input.key` `'Escape'`) reached the app four times out of four, and only through the main process's `before-input-event` on the `webContents` that had the focus, a board page. The tab bar's own `keydown` and `keyup` listeners never saw it: a renderer's own key listeners cannot be relied on for this key, and the main process's `before-input-event` is the place to look.
+- The Escape key's release (`input.type` `'keyUp'`, `input.key` `'Escape'`) reached the app four times out of four, and only through the main process's `before-input-event` on the `webContents` that had the focus, a board page. The trial logged only the tab bar's own `keydown` and `keyup` listeners, which never saw it; the tab bar did not have the focus. The board page's own listeners were not logged, so whether they would have seen it is not known. `before-input-event` in the main process is the place where the trial confirmed the key.
 - It arrived after the drag's end, 86, 95, 64 and 94 ms after `dragend` (at most 95 ms).
 - A drop on the desktop gave no key event of any kind.
 - The positions `dragend` reported did not distinguish the two.
@@ -99,19 +99,19 @@ So the key is the only sign of the difference, and it arrives after the end of t
 
 ### The fix
 
-Register `webContents.on('before-input-event', (event, input) => ...)` on the `webContents` of every window and every page of the app, as each is created, since the key reaches whichever has the focus. In the handler, test `input.key === 'Escape'` and ignore `input.type`, so that a press (`keyDown`) or a release (`keyUp`) counts alike; the press was never seen in the trial, but another system may deliver it. Do not call `event.preventDefault()`: Escape keeps its other uses in the app (closing a rename, a question). Do this only under Wayland; the drag on macOS and under X11 is a different one, and is unchanged.
+Register `webContents.on('before-input-event', (event, input) => ...)` on the `webContents` of every tab bar and every board page of Koinographa, as each is created, since the key reaches whichever has the focus. In another app, that means every window from which a drag can start and every window on which a drop can land (an inference: the key goes to the window with the focus, and the trial showed it to be a board page, though the drag began in a tab bar). In the handler, test `input.key === 'Escape'` and ignore `input.type`, so that a press (`keyDown`) or a release (`keyUp`) counts alike; the press was never seen in the trial, but another system may deliver it. Do not call `event.preventDefault()`: Escape keeps its other uses in the app (closing a rename, a question). Do this only under Wayland; the drag on macOS and under X11 is a different one, and is unchanged.
 
-The main process must keep three things (`createDropTracker` in `src/main/tabdrop.js` for the first two; `systemDragEnd` and `watchEscape` in `src/main/index.js`):
+The main process must keep three things (`createDropTracker` in `src/main/tabdrop.js` for the first two, `systemDragEnd` in `src/main/index.js` for the third; `watchEscape` there delivers the key):
 
 1. The drags that are open: one record for each item being dragged, from the drag's start until the wait after its end is over, with a token of its own, so that a wait which ends after the same item has been dragged again leaves the new drag alone.
-2. Whether a surface of the app took each drag. A drop on a surface (a tab bar, a board page) is reported to the main process before `dragend`; it marks the drag as taken. A drag already taken stays taken whatever Escape follows: an Escape pressed after a successful drop moves nothing back.
+2. Whether a surface of the app took each drag. A drop on a surface (a tab bar, a board page) is reported to the main process before `dragend` or just after it; it marks the drag as taken. A drag already taken stays taken whatever Escape follows: an Escape pressed after a successful drop moves nothing back.
 3. The wait after `dragend`, before an untaken drag is carried out as a tear-out: 250 ms (`DROP_WAIT_MS`). It exists for a late drop and, since the key's release arrives after the end, for the Escape.
 
-When an Escape key event arrives, every open drag that no surface has taken is marked as given up (`cancelled()`). At the end of the wait, a drag that was given up leaves the item where it was; a drag that was taken is carried out as its drop says; a drag that was neither is torn out. An Escape with no drag open changes nothing, and a drag begun afterwards is not affected by it.
+When an Escape key event arrives, the most recently begun open drag that no surface has taken is marked as given up (`cancelled()`); an earlier drag still in its wait is not. At the end of the wait, a drag that was given up leaves the item where it was; a drag that was taken is carried out as its drop says; a drag that was neither is torn out. An Escape with no drag open changes nothing, and a drag begun afterwards is not affected by it.
 
 ### The cost and the limit
 
-The wait was 150 ms. The latest release arrived 95 ms after the drag's end, which the 150 ms wait would have covered, but the owner chose 250 ms, for a margin of 155 ms over the latest figure. The cost: a tab let go on the desktop opens its new window up to 0.25 s after the release, not 0.15 s. The limit: an Escape held down so that its release comes after the wait still tears the tab out, and so would a release delayed beyond 250 ms by a loaded machine. Neither was seen.
+The wait was 150 ms. The latest release arrived 95 ms after the drag's end, which the 150 ms wait would have covered, but 250 ms was chosen, for a margin of 155 ms over the latest figure. The cost: a tab let go on the desktop opens its new window about 0.25 s after the release (0.15 s before), since the wait runs in full from the moment the main process receives the drag's end. The limit: an Escape held down so that its release comes after the wait still tears the tab out, and so would a release delayed beyond 250 ms by a loaded machine. Neither was seen.
 
 ### Repeating the trial
 

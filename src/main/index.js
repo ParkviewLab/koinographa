@@ -1136,8 +1136,9 @@ function systemDragEnd(tabId, token) {
 // Under Wayland, a drag given up with Escape reaches the app as one let go
 // where no surface took it, so the key is what tells them apart: GNOME
 // consumes its press, and its release reaches the focused page of the app
-// (64 to 95 ms after the drag's end, by trial), seen only here, not by the
-// pages' own listeners. The key is not stopped: Escape keeps its other uses.
+// (64 to 95 ms after the drag's end, by trial), where this listener saw it;
+// the tab bar's own key listeners, logged in the trial, did not (the bar did
+// not have the focus). The key is not stopped: Escape keeps its other uses.
 // See docs/tabs-under-wayland.md, "Escape, 2026-12-09".
 function watchEscape(contents) {
   if (!wayland) return
