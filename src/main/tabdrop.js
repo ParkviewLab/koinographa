@@ -29,16 +29,43 @@ export function dropOutcome({ from, drop, alone }) {
   return alone ? { stay: true } : { tearOut: true }
 }
 
-// Which drags a surface of the app took. A drop may be reported before or
-// just after the drag's end; `start` forgets a mark left from an earlier drag
-// of the tab (a drag whose drop emptied its window reports no end, since its
-// tab bar has closed), `took` marks the tab as taken, and `ended` answers
-// whether it was taken, forgetting the mark.
+// The system's drags open, one per tab, each with a token of its own, and
+// whether a surface of the app took it. A drop may be reported before or just
+// after the drag's end, so a drag stays open until its end has been waited
+// on. `start(id, win)` opens a drag of tab `id` from window `win`, replacing
+// any earlier drag of the tab (a drag whose drop emptied its window reports
+// no end, since its tab bar has closed), and answers its token. `current(id)`
+// answers the open drag of the tab, `{ token, win }`, or null. `took(id)`
+// marks the open drag of the tab as taken and answers true, or answers false
+// when the tab has no open drag or its drag was taken already: a drop is
+// accepted only once, and only for a drag still open. `ended(id, token)`
+// settles the drag of that token and answers 'taken' or 'untaken'; it
+// answers 'stale' when another drag of the tab has begun since, which the
+// drag of that token then leaves alone.
 export function createDropTracker() {
-  const taken = new Set()
+  const open = new Map() // tab id → { token, win, taken }
+  let next = 1
   return {
-    start: (id) => void taken.delete(id),
-    took: (id) => void taken.add(id),
-    ended: (id) => taken.delete(id),
+    start(id, win) {
+      const token = next++
+      open.set(id, { token, win, taken: false })
+      return token
+    },
+    current(id) {
+      const d = open.get(id)
+      return d ? { token: d.token, win: d.win } : null
+    },
+    took(id) {
+      const d = open.get(id)
+      if (!d || d.taken) return false
+      d.taken = true
+      return true
+    },
+    ended(id, token) {
+      const d = open.get(id)
+      if (!d || d.token !== token) return 'stale'
+      open.delete(id)
+      return d.taken ? 'taken' : 'untaken'
+    },
   }
 }

@@ -45,6 +45,9 @@ const isMac = process.platform === 'darwin'
 // trying tabs by hand, 2026-11-24), so a tab is dragged there with the
 // system's drag and drop, decided by the surface that takes the drop.
 const wayland = process.platform === 'linux' && (process.env.XDG_SESSION_TYPE === 'wayland' || Boolean(process.env.WAYLAND_DISPLAY)) && !process.argv.some((a) => /ozone-platform(-hint)?=x11/.test(a))
+// Tells a board page's preload to take a dragged tab; src/preload/index.js
+// names the same.
+const SYSTEM_DRAG_ARG = '--koinographa-system-drag'
 const FILTERS = [{ name: 'Boards (Excalidraw drawings)', extensions: ['excalidraw'] }]
 const BAR = 34
 const SIZE = { width: 1200, height: 800 }
@@ -271,7 +274,8 @@ const soundSetting = createSoundSetting({ load: loadSettings, update: updateSett
 // `front` is false. The board's page lives in the tab for the tab's life.
 function openTab(winId, drawing, { front = true } = {}) {
   // Not throttled when behind, so that its saves and agents' changes go on.
-  const view = new WebContentsView({ webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' } })
+  // Under Wayland the page's preload takes a dragged tab (the system's drag).
+  const view = new WebContentsView({ webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required', additionalArguments: wayland ? [SYSTEM_DRAG_ARG] : [] } })
   view.setBackgroundColor('#17181a')
   const id = reg.addTab(winId, drawing, { front })
   const slot = createSlot(drawing, { send: (channel, payload) => live(view.webContents) && view.webContents.send(channel, payload), onAgentChange: () => agentChanged(id) })
@@ -1105,18 +1109,19 @@ function settleDrop(tabId, drop) {
   else focusFront(t.win)
 }
 
-// A surface took the tab: it goes there at once.
+// A surface took the tab: it goes there at once. A drop is taken only for a
+// tab whose drag is open and not yet taken.
 function dropTaken(tabId, drop) {
-  if (!reg.tab(tabId) || !wins.has(drop.win)) return
-  dropped.took(tabId)
+  if (!reg.tab(tabId) || !wins.has(drop.win) || !dropped.took(tabId)) return
   settleDrop(tabId, drop)
 }
 
-// The drag ended. A drop may be reported just after the end, so the main
-// process waits a moment; a tab no surface took by then is torn out.
-function systemDragEnd(tabId) {
+// The drag of `token` ended. A drop may be reported just after the end, so
+// the main process waits a moment; a tab no surface took by then is torn out,
+// unless the tab is being dragged again.
+function systemDragEnd(tabId, token) {
   setTimeout(() => {
-    if (!dropped.ended(tabId)) settleDrop(tabId, null)
+    if (dropped.ended(tabId, token) === 'untaken') settleDrop(tabId, null)
   }, DROP_WAIT_MS)
 }
 
@@ -1206,8 +1211,11 @@ function registerIpc() {
   })
   // The system's drag, under Wayland only: a drag begins in a tab bar, a tab
   // is let go on a tab bar or on a board's page, and the drag ends.
+  // A drag begins in the bar of the tab's own window, and ends in the bar it
+  // began in, where the tab may no longer be (a drop may come first).
   ipcMain.on('tabs:system-drag-start', (e, id) => {
-    if (wayland && windowOfBar(e.sender) != null && reg.tab(id)) dropped.start(id)
+    const winId = windowOfBar(e.sender)
+    if (wayland && winId != null && reg.tab(id)?.win === winId) dropped.start(id, winId)
   })
   ipcMain.on('tabs:drop', (e, msg) => {
     const winId = windowOfBar(e.sender)
@@ -1218,7 +1226,9 @@ function registerIpc() {
     if (wayland && winId != null) dropTaken(id, { surface: 'page', win: winId })
   })
   ipcMain.on('tabs:system-drag-end', (e, id) => {
-    if (wayland && windowOfBar(e.sender) != null && reg.tab(id)) systemDragEnd(id)
+    const winId = windowOfBar(e.sender)
+    const d = dropped.current(id)
+    if (wayland && winId != null && d?.win === winId) systemDragEnd(id, d.token)
   })
 }
 

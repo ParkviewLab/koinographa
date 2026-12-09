@@ -54,6 +54,8 @@ contextBridge.exposeInMainWorld('koinographa', {
 // which moves it into this page's window. The page takes such a drag here, on
 // the window in the capture phase, before the board's editor sees it, and
 // stops it there; every other drag and drop reaches the editor as before.
+// The listeners are installed only under Wayland, which the main process
+// signals with an argument (src/main/index.js names the same).
 const TAB_TYPE = 'application/x-koinographa-tab'
 const carriesTab = (e) => [...(e.dataTransfer?.types ?? [])].includes(TAB_TYPE)
 const takeTab = (e) => {
@@ -65,13 +67,15 @@ const takeTab = (e) => {
   }
   return true
 }
-for (const type of ['dragenter', 'dragover', 'dragleave']) window.addEventListener(type, takeTab, true)
-window.addEventListener(
-  'drop',
-  (e) => {
-    if (!takeTab(e)) return
-    const id = Number(e.dataTransfer.getData(TAB_TYPE))
-    if (Number.isInteger(id)) ipcRenderer.send('tabs:drop-on-page', id)
-  },
-  true,
-)
+if (process.argv.includes('--koinographa-system-drag')) {
+  for (const type of ['dragenter', 'dragover', 'dragleave']) window.addEventListener(type, takeTab, true)
+  window.addEventListener(
+    'drop',
+    (e) => {
+      if (!takeTab(e) || !e.isTrusted) return
+      const id = Number(e.dataTransfer.getData(TAB_TYPE))
+      if (Number.isInteger(id)) ipcRenderer.send('tabs:drop-on-page', id)
+    },
+    true,
+  )
+}

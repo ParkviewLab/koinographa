@@ -6,8 +6,9 @@
 // main process decides where the tab goes (another window's bar, a window of
 // its own, or a place in this bar). Under Wayland, where an app is not told
 // where the pointer or its windows are on the screen, a tab is dragged with
-// the system's drag and drop instead, carrying only a data type of the app's
-// own so that no other app takes it: each bar and each board's page reports
+// the system's drag and drop instead. The drag offers no text, file or link,
+// only a data type of the app's own carrying the tab's number, so no other
+// app is given anything it can use: each bar and each board's page reports
 // a drop of a tab on it, and the main process moves the tab there, or tears
 // it out when no surface of the app took it.
 
@@ -108,16 +109,35 @@ function systemDragTab(el, t) {
   })
   // Fires in the bar the drag began in, wherever the tab was let go.
   el.addEventListener('dragend', () => {
-    sysDrag = null
-    el.classList.remove('dragging')
+    if (sysDrag?.el !== el) return
+    endSystemDrag()
     bar.systemDragEnd(t.id)
-    if (pending) {
-      const p = pending
-      pending = null
-      render(p)
-    } else holdGap()
   })
 }
+
+// The system's drag that began in this bar is over: the tab is drawn again,
+// and a state that arrived during it drawn.
+function endSystemDrag() {
+  const d = sysDrag
+  sysDrag = null
+  d.el.classList.remove('dragging')
+  if (pending) {
+    const p = pending
+    pending = null
+    render(p)
+  } else holdGap()
+}
+// No pointer reaches the bar during the system's drag, so a press in the bar
+// while one is recorded means that its end was never reported: the bar stops
+// waiting for it and draws the tabs as they are. Nothing is reported, so
+// nothing moves.
+document.addEventListener(
+  'pointerdown',
+  () => {
+    if (sysDrag) endSystemDrag()
+  },
+  true,
+)
 
 // Elsewhere: the tab is dragged by following the pointer.
 function pointerDragTab(el, t) {
@@ -201,10 +221,11 @@ document.addEventListener('dragover', (e) => {
   tabsEl.classList.add('over')
   showGap(e.clientX, sysDrag ? [...tabsEl.children].indexOf(sysDrag.el) : null)
   clearTimeout(overTimer)
-  overTimer = setTimeout(leaveBar, 150)
+  // dragover repeats about every 350 ms whilst the pointer is still.
+  overTimer = setTimeout(leaveBar, 600)
 })
 document.addEventListener('drop', (e) => {
-  if (!carriesTab(e)) return
+  if (!carriesTab(e) || !e.isTrusted) return
   e.preventDefault()
   clearTimeout(overTimer)
   tabsEl.classList.remove('over')
