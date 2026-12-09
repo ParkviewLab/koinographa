@@ -22,7 +22,7 @@
     "build": "electron-vite build",
     "lint": "eslint .",
     "test": "vitest run",
-    "icon": "sips -s format png build/icon.svg --out build/icon.png",
+    "icon": "sips -s format png build/icon.svg --out build/icon.png && mkdir -p build/icons && for s in 16 24 32 48 64 128 256 512; do sips -z $s $s build/icon.png --out build/icons/${s}x${s}.png; done",
     "build:dist": "npm run legal && npm run build && electron-builder",
     "legal:prepare": "node scripts/prepare-legal.mjs",
     "legal:notices": "generate-license-file --input ./package.json --output ./legal/THIRD-PARTY-NOTICES.txt --overwrite --eol lf --ci",
