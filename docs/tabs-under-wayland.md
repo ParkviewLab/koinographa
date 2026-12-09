@@ -9,7 +9,7 @@ Koinographa 0.1.0 kept its tabs within one window under Wayland on Ubuntu, and i
 
 ## What Wayland withholds
 
-A Wayland session tells an application neither where the pointer is on the screen nor where the application's own windows are, and an application may not place its windows; the system places them. A tab drag that decides by positions (is the pointer over this window's tab bar, or outside every window?) therefore has nothing true to decide with. Koinographa detects Wayland as before: a Linux session whose `XDG_SESSION_TYPE` is `wayland`, or which has a `WAYLAND_DISPLAY`, unless the app was started with `--ozone-platform=x11`.
+A Wayland session tells an application neither where the pointer is on the screen nor where the application's own windows are, and an application may not place its windows; the system places them. A tab drag that decides by positions (is the pointer over this window's tab bar, or outside every window?) therefore has nothing true to decide with. Koinographa detects Wayland as before: a Linux session whose `XDG_SESSION_TYPE` is `wayland`, or which has a `WAYLAND_DISPLAY`, unless the app was started with `--ozone-platform=x11` or `--ozone-platform-hint=x11`.
 
 ## The trial, 2026-11-22 to 2026-11-24
 
@@ -40,13 +40,13 @@ Three steps took the trial's result off course between the trial and the release
 2. On 2026-12-06, when tabs were built, the system's drag was left out altogether, so that no other app could take a dragged tab, and only the pointer drag was kept. The pointer drag needs positions, so under Wayland it could only reorder tabs within their bar.
 3. The manual and `decisions.md` then described that as a limit of Wayland, where it was a limit of how Koinographa 0.1.0 was built.
 
-The second step's concern was already answered by the trial: a drag that carries only the app's own data type is taken by no other app. The statement of a platform's limit is now checked against the record of the trial it rests on before it is written into a document or a decision.
+The second step's concern was already answered by the trial: a drag that offers no text, file or link, only a data type of the app's own, gives no other app anything it can use. The statement of a platform's limit is now checked against the record of the trial it rests on before it is written into a document or a decision.
 
 ## The method since 2026-12-08
 
 Under Wayland, Koinographa uses the corrected trial's method; on macOS and in Ubuntu's X11 session the pointer drag is unchanged.
 
-- The tab bar makes its tabs draggable with the system's drag and drop, and a drag carries only `application/x-koinographa-tab` with the tab's id. Nothing else is set, so no other application accepts the drop. The drag's picture is the system's own picture of the tab.
+- The tab bar makes its tabs draggable with the system's drag and drop, and a drag carries only `application/x-koinographa-tab` with the tab's number. It offers no text, file or link, so no other application is given anything it can use (Chromium may pass custom data types on to other Chromium applications; not verified). The drag's picture is the system's own picture of the tab.
 - Each window's tab bar accepts such a drag and reports the drop with the place among its tabs under it. Each board page's preload (`src/preload/index.js`) takes such a drag on the page in the capture phase, before Excalidraw sees it, and reports the drop; every other drop, a file or an image dragged onto a board, is left to Excalidraw as before.
 - The main process decides by the surface that took the drop (`dropOutcome` in `src/main/tabdrop.js`, tested in `tests/tabdrop.test.js`) and carries the decision out with the same moves as the pointer drag, so a board's page moves between windows without being reloaded:
 
@@ -58,7 +58,9 @@ Under Wayland, Koinographa uses the corrected trial's method; on macOS and in Ub
 | Anything else (the desktop, another application) | The tab tears out into a new window, which the system places. |
 | Anything else, when it is its window's only tab | Nothing moves; the window stays where it is, since the app cannot move it there. |
 
-- A drop may be reported just after the drag's source reports its end, so the main process waits 150 ms (`DROP_WAIT_MS`) before taking an unclaimed drag as a tear-out, as the trial did.
+- A drop may be reported just after the drag's source reports its end, so the main process waits 150 ms (`DROP_WAIT_MS`) before taking an unclaimed drag as a tear-out, as the trial did. Each drag of a tab has a token of its own, so that a wait which ends after the same tab has been dragged again leaves the new drag alone; a drop is accepted only once, and only for a tab whose drag is open (`createDropTracker`).
+- The drag's start is accepted only from the tab bar of the tab's window, and its end only from the bar it began in; drops that a page made up rather than the system (`isTrusted` false) are ignored. The board page's capture listeners are installed only under Wayland, told by an argument the main process passes to the page (`--koinographa-system-drag`).
+- A press in a tab bar clears a system drag of that bar whose end was never reported, and draws the tabs as they are, without moving anything.
 
 What remains a limit under Wayland: a torn-out window opens where the system puts it, and a window cannot be moved by dragging its only tab. Both would need Electron to offer the window-drag protocol.
 
@@ -71,7 +73,9 @@ The method was proved by the trial on a plain page; the following are checked on
 - the order and timing of the drop against the drag's end;
 - that a window emptied by a drop closes without leaving a drag in progress;
 - a drag given up with Escape, which cannot be told apart from one that no surface took and is therefore expected to tear the tab out;
-- where new windows are placed, and how the drag's picture looks.
+- where new windows are placed, and how the drag's picture looks;
+- that the bar's outline and gap stay steady whilst a tab is held still over it;
+- that, should a drag's end ever go unreported, a press in its tab bar draws the tabs again and the next drag works.
 
 ---
 <sub>© 2026 Gary Frattarola · Licensed under [CC-BY-4.0](../LICENSES/CC-BY-4.0.txt)</sub>
