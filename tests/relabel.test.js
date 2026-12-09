@@ -49,18 +49,18 @@ describe('relabelling a label', () => {
   })
 
   it('keeps the text as Excalidraw normalises it, and places a curved arrow label as Excalidraw does', () => {
-    const els = made({ type: 'arrow', id: 'a3', x: 0, y: 0, width: 300, height: 100, points: [[0, 0], [100, 80], [200, 0], [300, 100]], roundness: { type: 2 }, label: label('one\ntwo') })
+    const els = made({ type: 'arrow', id: 'a3', x: 0, y: 0, width: 400, height: 400, points: [[0, 0], [50, 400], [350, 400], [400, 0]], roundness: { type: 2 }, label: label('one\ntwo') })
     const arrow = els.find((e) => e.type === 'arrow')
     const old = els.find((e) => e.type === 'text')
-    const again = made({ type: 'arrow', id: 'a3', x: 0, y: 0, width: 300, height: 100, points: [[0, 0], [100, 80], [200, 0], [300, 100]], roundness: { type: 2 }, label: label('a\r\nb\tc') }).find((e) => e.type === 'text')
+    const again = made({ type: 'arrow', id: 'a3', x: 0, y: 0, width: 400, height: 400, points: [[0, 0], [50, 400], [350, 400], [400, 0]], roundness: { type: 2 }, label: label('a\r\nb\tc') }).find((e) => e.type === 'text')
     const t = byId(withRelabel(els, arrow, old.id, 'a\r\nb\tc', X.convertToExcalidrawElements), old.id)
     expect(t.originalText).toBe(again.originalText)
     expect(t.originalText).not.toMatch(/[\r\t]/)
-    // On the curve's midpoint, where the old label was centred: Excalidraw's own
-    // placement on a curved arrow varies by about one unit between conversions,
-    // whereas a skeleton without the arrow's roundness put it some seven units off.
-    expect(Math.abs(t.x + t.width / 2 - (old.x + old.width / 2))).toBeLessThan(1.5)
-    expect(Math.abs(t.y + t.height / 2 - (old.y + old.height / 2))).toBeLessThan(1.5)
+    // On the curve's midpoint, where the old label was centred. On this deep
+    // curve Excalidraw's own placement varies by up to about two units between
+    // conversions, whereas a skeleton without the arrow's roundness puts the
+    // label some fifty units off.
+    expect(Math.hypot(t.x + t.width / 2 - (old.x + old.width / 2), t.y + t.height / 2 - (old.y + old.height / 2))).toBeLessThan(5)
   })
 
   it('wraps a long relabel in a small rectangle and makes the rectangle taller', () => {
