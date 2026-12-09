@@ -1,0 +1,8 @@
+# What this repository publishes (dev-tools assemble-workflows; see the handbook ci.md).
+targets = ["installers"]
+dev = true
+
+[[slots]]
+job = "installers"
+reason = "no Windows installer is built: the ruling of 2026-12-05, a Windows build needing testing of its own on a Windows machine, none being available to the project; kept 2026-12-07; to be looked at again when one is, or when Windows users are to be served (docs/decisions.md)"
+workflow = "both"

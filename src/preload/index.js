@@ -1,0 +1,49 @@
+// SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The bridge between the window and the main process: the board's files, and
+// the File menu's requests that need the window. Every write carries the
+// generation the page was given when it opened the board, so that a write
+// from a page since replaced is refused.
+import { contextBridge, ipcRenderer } from 'electron'
+
+const on = (channel) => (fn) => ipcRenderer.on(channel, (_e, payload) => fn(payload))
+let generation = null
+const write = (channel, ...args) => ipcRenderer.invoke(channel, generation, ...args)
+
+contextBridge.exposeInMainWorld('koinographa', {
+  board: {
+    open: async () => {
+      const info = await ipcRenderer.invoke('board:open')
+      generation = info?.generation ?? null
+      return info
+    },
+    save: (scene, opts) => write('board:save', scene, opts),
+    reload: () => write('board:reload'),
+    ready: () => write('board:ready'),
+    picture: (qid, bytes) => write('board:picture', qid, bytes),
+    setState: (next) => write('board:set-state', next),
+    settleSidecar: (choice) => write('board:settle-sidecar', choice),
+    rename: (name) => write('board:rename', name),
+    // What the window did with an agent's changes to the drawing.
+    requestDone: (seq, result) => write('board:request-done', seq, result),
+    // After a flush: whether the window still holds edits it could not write.
+    flushed: (report) => ipcRenderer.invoke('board:flushed', report),
+    // The sessions the board is attached to (the header's chip and its menu).
+    sessions: () => ipcRenderer.invoke('board:sessions'),
+    toggleSession: (id) => ipcRenderer.invoke('board:session-toggle', id),
+    onSessions: on('board:sessions'),
+    onExternal: on('board:external'),
+    onState: on('board:state'),
+    onSidecar: on('board:sidecar'),
+    onFlush: on('board:flush'),
+    onPlaced: on('board:placed'),
+    // The sound for an agent's change: the main process decides when it plays.
+    onSound: on('board:sound'),
+    onStatus: on('board:status'),
+    onRenamePrompt: on('board:rename-prompt'),
+    // A request for the board of another generation (this page shows
+    // another board now) is refused without being shown to the page.
+    onRequest: (fn) => ipcRenderer.on('board:request', (_e, p) => (p && p.generation === generation ? fn(p) : ipcRenderer.invoke('board:request-done', generation, p?.seq, { refused: true }))),
+  },
+})

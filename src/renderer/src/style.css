@@ -1,0 +1,373 @@
+/*
+SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
+SPDX-License-Identifier: AGPL-3.0-or-later
+*/
+/* The board's window. Taken from garnet-scoping's stylesheet (at 44879d2):
+   its base and the board's parts; the notes panel and the rename field are
+   Koinographa's. */
+:root {
+  color-scheme: dark;
+  --bg: #17181a;
+  --panel: #1e1f22;
+  --raised: #26282c;
+  --fg: #dcddde;
+  --muted: #8b8e94;
+  --line: #2f3237;
+  --accent: #c0485e;
+  --accent-soft: #e8899a;
+  --ok: #7fb685;
+  --warn: #e0b23a;
+  --error: #f28b82;
+  --mono: ui-monospace, Menlo, monospace;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.5 system-ui, sans-serif;
+}
+h2 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+button {
+  font: inherit;
+  color: var(--fg);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+button:hover {
+  border-color: var(--muted);
+}
+button[hidden] {
+  display: none;
+}
+input {
+  font: inherit;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 3px 8px;
+}
+.mono {
+  font-family: var(--mono);
+}
+
+/* the board */
+.board {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.board-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.board-head button {
+  flex: none;
+  white-space: nowrap;
+}
+.board-signals {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding-right: 10px;
+  border-right: 1px solid var(--line);
+}
+.board-editing {
+  white-space: nowrap;
+  cursor: pointer;
+}
+.board-editing input {
+  accent-color: var(--accent);
+  vertical-align: -2px;
+}
+/* Review lit: the person is waiting for the agent to read the board. */
+.board-review.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  box-shadow: 0 0 8px var(--accent);
+}
+.board-place {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.board-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.board-rename {
+  width: 240px;
+}
+.board-where {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.board-status {
+  margin-left: auto;
+  color: var(--ok);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.board-status.error {
+  color: var(--error);
+}
+.board-problem {
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--warn);
+  font-size: 12px;
+}
+.board-problem[hidden] {
+  display: none;
+}
+.board-problem button {
+  margin-left: 10px;
+  font-size: 12px;
+  padding: 1px 8px;
+}
+.board-error {
+  padding: 20px;
+  color: var(--error);
+}
+.board-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.board-canvas {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+/* The board has one look, straight lines and Helvetica, so the editor's
+   sloppiness and font controls and its library of drawings are not shown. */
+.board-canvas fieldset:has(input[name='sloppiness']),
+.board-canvas fieldset:has(.FontPicker__container),
+.board-canvas .excalidraw .default-sidebar-trigger {
+  display: none;
+}
+/* The board shows its own colours: midnight-blue ground, pale-yellow ink. The
+   editor's dark theme would invert them, so its inverting filter is off. */
+.board-canvas .excalidraw.theme--dark {
+  --theme-filter: none;
+}
+
+/* Fit, beside the editor's zoom and undo controls (and in the compact layout's
+   top bar): the footer buttons' height, radius, ground and hover in the dark
+   theme. */
+.board-canvas .excalidraw .koino-fit {
+  box-sizing: border-box;
+  height: var(--lg-button-size);
+  padding: 0 0.875rem;
+  margin-inline-start: 0.5rem;
+  border: 0;
+  border-radius: var(--border-radius-lg);
+  background: var(--color-surface-low);
+  box-shadow: 0 0 0 1px var(--color-surface-lowest);
+  color: var(--text-primary-color);
+  font: 0.875rem var(--ui-font);
+  cursor: pointer;
+}
+.board-canvas .excalidraw .koino-fit:hover {
+  background: var(--button-hover-bg);
+}
+/* ---- questions on the board ---- */
+.board-menu {
+  position: absolute;
+  z-index: 20;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  min-width: 170px;
+}
+.board-menu[hidden] {
+  display: none;
+}
+.board-menu button {
+  text-align: left;
+  border: none;
+  background: none;
+  padding: 6px 10px;
+}
+.board-menu button:hover {
+  background: var(--panel);
+}
+.question-typing {
+  position: absolute;
+  z-index: 20;
+  width: 240px;
+  height: 70px;
+  padding: 8px 10px;
+  border-radius: 28px;
+  border: 2px solid #ba7517;
+  background: #faeeda;
+  color: #633806;
+  font: 15px Nunito, Helvetica, Arial, sans-serif;
+  resize: none;
+}
+.question-typing-arm {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 19;
+}
+.question-typing-arm path {
+  fill: #faeeda;
+  stroke: #ba7517;
+  stroke-width: 2;
+}
+
+/* ---- the agent's notes ---- */
+.board-notes {
+  flex: none;
+  width: 300px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+}
+.board-notes[hidden] {
+  display: none;
+}
+.note-item {
+  padding: 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.note-item:hover {
+  background: var(--raised);
+}
+.note-item:not(.open) .note-text {
+  color: var(--muted);
+}
+.note-from {
+  color: #fac775;
+  font-size: 11px;
+}
+.note-meta {
+  font-size: 11px;
+  color: var(--muted);
+}
+.note-answer {
+  font-size: 12px;
+  color: var(--ok);
+}
+.note-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.note-actions button {
+  font-size: 12px;
+  padding: 2px 8px;
+}
+.note-correction {
+  width: 100%;
+  margin-top: 6px;
+}
+
+/* ---- the sessions chip, at the right of the header ---- */
+.session-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  padding: 2px 9px;
+  border-radius: 11px;
+}
+.session-chip.muted {
+  color: var(--muted);
+}
+.session-chip-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.session-menu {
+  position: absolute;
+  z-index: 30;
+  min-width: 260px;
+  max-width: 420px;
+  padding: 4px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  font-size: 12px;
+}
+.session-menu[hidden] {
+  display: none;
+}
+.session-caption {
+  padding: 6px 8px 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.session-none {
+  padding: 3px 8px 6px;
+  color: var(--muted);
+}
+.session-menu .session-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: none;
+  padding: 5px 8px;
+}
+.session-menu .session-item:hover,
+.session-menu .session-item:focus-visible {
+  background: var(--panel);
+}
+.session-tick {
+  flex: none;
+  width: 12px;
+  color: var(--accent-soft);
+}
+.session-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-folder {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+}

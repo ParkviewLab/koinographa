@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<!--
+SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
+SPDX-License-Identifier: CC-BY-4.0
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Koinographa: download</title>
+<link rel="icon" href="../assets/icon.svg">
+<meta name="description" content="Koinographa: a board shared by a person and AI agents. Download for macOS and Ubuntu.">
+<style>
+/* The app's own dark palette; the app's icon its one image; no scripts from elsewhere, system fonts only. */
+:root{
+  --ground:#17181a; --panel:#1e1f22; --raised:#26282c; --line:#2f3237;
+  --ink:#e6e6e8; --muted:#9a9ca3; --accent:#e8899a; --gold:#e0b23a; --sky:#6bb3e0; --rose:#c0485e;
+  --font-ui:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Ubuntu,Helvetica,Arial,sans-serif;
+  --font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;}
+body{font-family:var(--font-ui); color:var(--ink); background:var(--ground); line-height:1.55; min-height:100vh;}
+a{color:var(--accent);}
+code{font-family:var(--font-mono); font-size:.9em; background:var(--raised); padding:1px 6px; border-radius:4px;}
+.wrap{max-width:900px; margin:0 auto; padding:0 20px;}
+.topbar{border-bottom:1px solid var(--line);}
+.topbar .wrap{display:flex; align-items:center; justify-content:space-between; gap:12px; padding-top:12px; padding-bottom:12px;}
+.brand{display:flex; align-items:center; gap:10px; font-weight:700; letter-spacing:.02em; color:var(--ink); text-decoration:none;}
+.brand img{width:26px; height:26px;}
+.toplinks{display:flex; gap:18px; font-size:14px;}
+.toplinks a{color:var(--muted); text-decoration:none;}
+.toplinks a:hover{color:var(--ink);}
+.hero{display:grid; grid-template-columns:1.2fr .8fr; gap:40px; align-items:center; padding:48px 0 28px;}
+.hero-mark{justify-self:center;}
+.hero-mark img{width:min(260px,60vw); height:auto; display:block; filter:drop-shadow(0 16px 40px rgba(0,0,0,.45));}
+.wordmark{font-size:clamp(36px,6vw,60px); line-height:1.05; margin:0 0 14px; font-weight:750;}
+.tagline{font-size:clamp(18px,2.4vw,22px); color:var(--accent); margin:0 0 14px; font-weight:600;}
+.lede{font-size:16px; max-width:56ch; margin:0 0 26px;}
+.dl-head{display:flex; align-items:baseline; gap:12px; margin:0 0 14px;}
+.dl-head h2{font-size:22px; margin:0; font-weight:650;}
+.verbadge{font-size:15px; font-weight:700; letter-spacing:.06em; color:var(--ground); background:var(--gold); padding:2px 10px; border-radius:5px;}
+.tiles{display:grid; grid-template-columns:repeat(3,1fr); gap:12px;}
+.tile{display:block; text-decoration:none; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-left:5px solid var(--accent); border-radius:12px; padding:12px 15px;}
+.tile:hover{background:var(--raised);}
+.tile .t-os{font-size:17px; font-weight:650; line-height:1.15;}
+.tile .t-kind{font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin-top:2px;}
+.tile.mac{--accent:var(--rose);} .tile.deb{--accent:var(--gold);} .tile.appimage{--accent:var(--sky);}
+.dl-note{font-size:13px; color:var(--muted); margin:12px 0 0;}
+.dl-note a{color:var(--muted);}
+.install{padding:36px 0 48px;}
+.install h2{font-size:22px; margin:0 0 14px; font-weight:650;}
+.steps{display:grid; grid-template-columns:repeat(2,1fr); gap:16px;}
+.step{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px;}
+.step h3{font-size:16px; margin:0 0 6px;}
+.step p{font-size:14px; color:var(--muted); margin:0 0 6px;}
+footer{border-top:1px solid var(--line);}
+footer .wrap{display:flex; flex-wrap:wrap; gap:8px 22px; justify-content:space-between; padding-top:18px; padding-bottom:26px; font-size:13px; color:var(--muted);}
+footer a{color:var(--muted);}
+@media (max-width:760px){ .tiles,.steps{grid-template-columns:1fr;} .hero{grid-template-columns:1fr; gap:24px;} .hero-mark{order:-1;} }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="../"><img src="../assets/icon.svg" alt="">Koinographa</a>
+    <nav class="toplinks">
+      <a href="../">Documentation</a>
+      <a href="https://github.com/ParkviewLab/koinographa">Source</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div>
+    <h1 class="wordmark">Koinographa</h1>
+    <p class="tagline">A board shared by a person and AI agents.</p>
+    <p class="lede">Koinographa keeps drawings with their questions and notes as ordinary files, and gives an agent, through Claude Code, the means to read a board, answer the questions put on it and draw on it.</p>
+
+    <div class="dl-head">
+      <h2>Download</h2>
+      <!-- The version is stamped into the page at deploy time, so it is right
+           with no script at all; the script below only uses it. -->
+      <span class="verbadge ver">__LATEST_TAG__</span>
+    </div>
+    <div class="tiles">
+      <a class="tile mac" id="dl-mac" href="https://github.com/ParkviewLab/koinographa/releases/latest">
+        <div class="t-os">macOS</div><div class="t-kind">Apple silicon · .dmg</div>
+      </a>
+      <a class="tile deb" id="dl-deb" href="https://github.com/ParkviewLab/koinographa/releases/latest">
+        <div class="t-os">Ubuntu</div><div class="t-kind">Package · .deb</div>
+      </a>
+      <a class="tile appimage" id="dl-appimage" href="https://github.com/ParkviewLab/koinographa/releases/latest">
+        <div class="t-os">Ubuntu</div><div class="t-kind">AppImage</div>
+      </a>
+    </div>
+    <p class="dl-note">Free and open source under AGPL-3.0-or-later. There is no Windows installer. See <a href="https://github.com/ParkviewLab/koinographa/releases">all releases</a>.</p>
+    </div>
+    <div class="hero-mark"><img src="../assets/icon.svg" alt="The Koinographa icon"></div>
+  </section>
+
+  <section class="install">
+    <h2>Installing</h2>
+    <div class="steps">
+      <div class="step"><h3>macOS</h3><p>Open the <code>.dmg</code> and drag Koinographa to Applications. It is signed and notarised.</p></div>
+      <div class="step"><h3>Ubuntu</h3><p>Install the package with <code>sudo apt install ./koinographa-*.deb</code>.</p></div>
+      <div class="step"><h3>Linux AppImage</h3><p>Make the file executable and run it.</p></div>
+      <div class="step"><h3>For Claude Code</h3><p>The application carries a plugin for Claude Code, which gives agents the board tools. The manual, under Help, says how to install it.</p></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© 2026 Gary Frattarola · CC-BY-4.0</span>
+    <span><a href="../">Documentation</a> · <a href="https://github.com/ParkviewLab/koinographa">Source on GitHub</a></span>
+  </div>
+</footer>
+
+<script>
+// Points each tile straight at its installer in the release this page was
+// published with. The build stamps that release's tag into the page, and the
+// installers' names follow from it (electron-builder.yml's artifactName), so
+// no request is made. Without JavaScript the tiles keep their /releases/latest
+// links.
+(function(){
+  var ver=document.querySelector('.ver');
+  var tag=ver ? ver.textContent.trim() : '';
+  if(!/^v\d+\.\d+\.\d+$/.test(tag)){
+    // A page served without the deploy step (a local preview): no version shown.
+    if(ver && tag.indexOf('__LATEST')===0) ver.textContent='';
+    return;
+  }
+  var v=tag.slice(1), base='https://github.com/ParkviewLab/koinographa/releases/download/'+tag+'/koinographa-'+v;
+  var files={ 'dl-mac':'-arm64.dmg', 'dl-deb':'-amd64.deb', 'dl-appimage':'-x86_64.AppImage' };
+  Object.keys(files).forEach(function(id){ var el=document.getElementById(id); if(el) el.href=base+files[id]; });
+})();
+</script>
+</body>
+</html>

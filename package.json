@@ -1,0 +1,50 @@
+{
+  "name": "koinographa",
+  "version": "0.1.0",
+  "description": "A board shared by a person and AI agents: drawings with questions and notes, kept as files",
+  "homepage": "https://github.com/ParkviewLab/koinographa#readme",
+  "bugs": {
+    "url": "https://github.com/ParkviewLab/koinographa/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ParkviewLab/koinographa.git"
+  },
+  "author": "Gary Frattarola <garyf@parkviewlab.ai>",
+  "license": "AGPL-3.0-or-later",
+  "private": true,
+  "main": "out/main/index.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "icon": "sips -s format png build/icon.svg --out build/icon.png",
+    "build:dist": "npm run legal && npm run build && electron-builder",
+    "legal:prepare": "node scripts/prepare-legal.mjs",
+    "legal:notices": "generate-license-file --input ./package.json --output ./legal/THIRD-PARTY-NOTICES.txt --overwrite --eol lf --ci",
+    "legal:list": "license-checker-rseidelsohn --production --json --out ./legal/oss-licenses.json && node scripts/clean-oss-licenses.mjs",
+    "legal": "npm run legal:prepare && npm run legal:notices && npm run legal:list"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "electron": "^43.1.1",
+    "electron-builder": "^26.16.1",
+    "electron-vite": "^5.0.0",
+    "eslint": "^10.5.0",
+    "generate-license-file": "^4.2.5",
+    "globals": "^17.6.0",
+    "license-checker-rseidelsohn": "^5.0.1",
+    "vite": "^7.0.0",
+    "vitest": "^4.1.12"
+  },
+  "dependencies": {
+    "@excalidraw/excalidraw": "^0.18.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}

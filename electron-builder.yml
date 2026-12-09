@@ -1,0 +1,80 @@
+# electron-builder — packages the electron-vite build (out/) into a macOS .dmg
+# and, for Ubuntu, an AppImage and a .deb. No Windows installer is built (docs/decisions.md).
+# Run after `npm run legal` and `npm run build`; `npm run build:dist` does all three.
+# The macOS build signs + notarizes when the Apple secrets are set, else unsigned
+# (see the handbook's electron-tooling.md). The app's icon is build/icon.png
+# (1024 x 1024), rendered from build/icon.svg by `npm run icon`; electron-builder
+# derives the .icns and the Linux icons from it.
+appId: ai.parkviewlab.koinographa
+productName: Koinographa
+artifactName: ${name}-${version}-${arch}.${ext}
+directories:
+  output: dist
+  buildResources: build
+files:
+  - '!src/**'
+  - '!docs/**'
+  - '!scripts/**'
+  - '!tests/**'
+  - '!.github/**'
+  - '!LICENSES/**'
+  - '!plugin/**'
+  - '!out/plugin/**'
+  # Excalidraw's package is copied into app.asar whole; the fonts LEFT_OUT in
+  # scripts/fonts.mjs are left out of it too (tests/fonts.test.js checks this).
+  - '!node_modules/@excalidraw/excalidraw/dist/*/fonts/Liberation/**'
+  - '!{electron.vite.config.js,eslint.config.mjs,electron-builder.yml,REUSE.toml,LICENSING.md,CHANGELOG.md,README.md,AGENTS.md,CLAUDE.md,.gitignore}'
+mac:
+  category: public.app-category.productivity
+  target: dmg
+  hardenedRuntime: true
+  # When the Apple secrets are present, the installers job's macOS leg signs with a
+  # Developer ID Application cert (CSC_LINK / CSC_KEY_PASSWORD) and notarizes via an App
+  # Store Connect API key (APPLE_API_KEY / _ID / _ISSUER); absent them the build is
+  # unsigned. Notarization activates from those env vars; electron-builder applies its
+  # default Electron entitlements under the hardened runtime, so no custom entitlements
+  # plist is needed.
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Utility
+  maintainer: Gary Frattarola <garyf@parkviewlab.ai>
+# electron-builder's default list plus ALSA, which Electron loads at start, and
+# curl, which the Claude Code plugin's hooks use to reach the app.
+deb:
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+    - libasound2t64 | libasound2
+    - curl
+npmRebuild: false
+# Ship the generated license/notice bundle (run `npm run legal` first; CI does
+# this before packaging). electron-builder deletes LICENSES.chromium.html from the
+# macOS .app, so legal/ carries its own copy → one path on all OSes. See
+# electron-tooling.md → "License notices + in-app viewer".
+extraResources:
+  - from: legal
+    to: legal
+    filter: ['**/*']
+  # The manual (Help > Koinographa Manual reads it from the app's resources).
+  - from: docs/manual.md
+    to: manual.md
+  # Koinographa's Claude Code plugin, assembled in out/plugin/ by `npm run build`:
+  # a local marketplace holding the plugin (bash hooks, rules and JSON; no Node
+  # program), as real files beside the app (Claude Code cannot read a plugin out
+  # of app.asar). It is left out of app.asar above.
+  - from: out/plugin
+    to: plugin
+    filter: ['**/*']
+publish:
+  provider: github
+  owner: ParkviewLab
+  repo: koinographa
