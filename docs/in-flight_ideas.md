@@ -29,14 +29,3 @@ The idea: to think about replacing the side-car with an extension inside the dra
 To weigh before deciding: whether Excalidraw and the other tools that open `.excalidraw` files keep a top-level key they do not know when they save, or drop it, in which case a board edited elsewhere would lose its questions and notes (elements' `customData` is kept by Excalidraw; a top-level key is not known to be); that the side-car changes without the drawing changing (a Review, an answer, a note), so one file means the drawing is rewritten for each, with what that does to the hash a save is checked against and to a sync tool's conflicts; that an agent's answer to a board that is not open is today written to the side-car alone, and would have to be written into the drawing; what becomes of the boards that exist as pairs; and the note in `decisions.md`, "What the side-car holds", on why the two were kept apart.
 
 Origin: raised on 2026-12-06, during the hand trial of the first release's build.
-
-
-## A board opens where it was left: its zoom and scroll kept
-
-Each time a board opens, Koinographa zooms and scrolls it to fit the whole drawing (`scrollToContent` in `src/renderer/src/board.js`); where the person had panned and zoomed to is not kept, and the saved drawing holds only its background colour.
-
-The idea: each board's zoom and scroll are written to its side-car, `Name.board.json`, as the person pans and zooms, and restored when the board next opens; a board with no view saved opens fitted to its drawing, as now. The view stays out of the `.excalidraw` file, so other programs that open the drawing are not affected.
-
-To weigh before deciding: how often the view is written (each pan and zoom would otherwise be a write, and a sync tool's change); whether a view saved on one machine suits another with a different window size; and whether a board torn out into its own window keeps one view or one per window.
-
-Origin: raised on 2026-12-06, during the second hand trial, on reopening a board in the installed app.

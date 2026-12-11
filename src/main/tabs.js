@@ -256,62 +256,144 @@ export async function takeAsks(reg, asks, { same, exists, open }) {
 
 // ---- the boards open at the last quit ----
 
-// The record of the boards open, kept in this machine's settings under
+// The record of the windows open, kept in this machine's settings under
 // `open` while the app runs, so that the next start finds them; it is not
-// changed once quitting begins.
+// changed once quitting begins. Its form is `{ windows, front }`: each window
+// is `{ boards, front, bounds, maximized, fullScreen }`, its boards in the
+// order of its tab bar, `front` the board in front there, `bounds` the size
+// and place it has when neither maximised nor in full screen
+// (`{ x, y, width, height }`, or the size alone where an app cannot place its
+// windows, or null); and the record's `front` is the board in front of the
+// window in use, which names that window. The earlier form, `{ boards,
+// front }`, is read as one window with no bounds.
+const MIN_WINDOW = { width: 200, height: 150 }
+const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+const finite = (n) => typeof n === 'number' && Number.isFinite(n)
+
+function cleanBounds(b) {
+  if (!isObject(b) || !finite(b.width) || !finite(b.height) || b.width < MIN_WINDOW.width || b.height < MIN_WINDOW.height) return null
+  const size = { width: Math.round(b.width), height: Math.round(b.height) }
+  return finite(b.x) && finite(b.y) ? { x: Math.round(b.x), y: Math.round(b.y), ...size } : size
+}
+
+// A window of the record; `seen` holds the boards of the windows before it,
+// so that a board is in one window only. A window with no board is dropped.
+function cleanWindow(w, seen) {
+  if (!isObject(w) || !Array.isArray(w.boards)) return null
+  const boards = []
+  for (const b of w.boards) {
+    if (typeof b !== 'string' || !b || seen.has(b)) continue
+    seen.add(b)
+    boards.push(b)
+  }
+  if (!boards.length) return null
+  return { boards, front: typeof w.front === 'string' && boards.includes(w.front) ? w.front : null, bounds: cleanBounds(w.bounds), maximized: w.maximized === true, fullScreen: w.fullScreen === true }
+}
+
 export function cleanOpenRecord(raw) {
-  const boards = Array.isArray(raw?.boards) ? [...new Set(raw.boards.filter((b) => typeof b === 'string' && b))] : []
-  const front = typeof raw?.front === 'string' && boards.includes(raw.front) ? raw.front : null
-  return { boards, front }
+  const list = Array.isArray(raw?.windows) ? raw.windows : Array.isArray(raw?.boards) ? [{ boards: raw.boards, front: raw.front }] : []
+  const seen = new Set()
+  const windows = list.map((w) => cleanWindow(w, seen)).filter(Boolean)
+  const front = typeof raw?.front === 'string' && windows.some((w) => w.boards.includes(raw.front)) ? raw.front : null
+  return { windows, front }
 }
 export async function readOpenRecord() {
   return cleanOpenRecord((await loadSettings()).open)
 }
+// `record` is the registry's (`boards`, objects with a `board`, and `front`),
+// or one with `windows` as the app writes it, or a record as read.
 export async function saveOpenRecord(record) {
-  const r = cleanOpenRecord({ boards: record.boards.map((b) => (typeof b === 'string' ? b : b.board)), front: record.front })
+  const path = (b) => (typeof b === 'string' ? b : b?.board)
+  const windows = record.windows ?? [{ boards: record.boards ?? [], front: record.front }]
+  const r = cleanOpenRecord({ windows: windows.map((w) => ({ ...w, boards: (w.boards ?? []).map(path) })), front: record.front })
   await updateSettings((s) => ({ ...s, open: r }))
 }
 
-// What opens at start, in one window and in this order: the boards open at
-// the last quit that are still there, then the boards asked for to be shown
-// while the app was not running; in front, the newest board asked for, else
-// the one in front at the last quit. Only asks to be shown in front are
-// taken. A board already listed (by whatever path) is passed over, and so is
-// one of a name already listed. Answers `{ boards, front }`; with no boards,
-// the app begins a new draft.
+// The registry's record with the windows as they are kept for the next start:
+// each window's boards, in order, its front board, and what `stateOf(winId)`
+// answers of it (`bounds`, `maximized`, `fullScreen`).
+export function snapshotOf(reg, stateOf = () => ({})) {
+  const windows = reg.windowIds().map((id) => ({
+    boards: reg.tabsOf(id).map((t) => reg.tab(t).drawing),
+    front: reg.tab(reg.frontOf(id))?.drawing ?? null,
+    ...stateOf(id),
+  }))
+  return { ...reg.record(), windows }
+}
+
+// What opens at start: the windows of the last quit, each with its boards
+// that are still there, in this order, its front board, and its bounds,
+// maximised and full-screen state; then the boards asked for to be shown
+// while the app was not running, added to the window that was in use (a
+// window of their own when none is left). In front, the newest board asked
+// for, else the board in front at the last quit. Only asks to be shown in
+// front are taken. A board already listed (by whatever path) is passed over,
+// and so is one of a name already listed; a window left with no board is not
+// opened. Answers `{ windows, front }` (the same form as the record, `front`
+// naming the front window's front board); with no board, the app begins a new
+// draft.
 export async function startPlan({ record, asks = [], exists, same }) {
-  const boards = []
+  const rec = cleanOpenRecord(record)
+  const listed = []
+  // Adds a board unless it is gone, listed or of a name listed; answers the
+  // board as listed (a board listed already by another path is that one) and
+  // whether it is new.
   const add = async (p) => {
     const b = resolve(p)
-    if (!(await exists(b))) return null
-    for (const o of boards) if (o === b || (await same(o, b))) return o
-    if (boards.some((o) => nameKey(o) === nameKey(b))) return null
-    boards.push(b)
-    return b
+    if (!(await exists(b))) return { board: null, fresh: false }
+    for (const o of listed) if (o === b || (await same(o, b))) return { board: o, fresh: false }
+    if (listed.some((o) => nameKey(o) === nameKey(b))) return { board: null, fresh: false }
+    listed.push(b)
+    return { board: b, fresh: true }
   }
+  const windows = []
   let front = null
-  for (const b of record.boards) {
-    const got = await add(b)
-    if (got && record.front && resolve(record.front) === resolve(b)) front = got
+  // The window that held the record's front board, which stays the window in
+  // use if that board is gone and others of the window are not.
+  let holder = null
+  for (const w of rec.windows) {
+    const mine = { boards: [], front: null, bounds: w.bounds, maximized: w.maximized, fullScreen: w.fullScreen }
+    for (const b of w.boards) {
+      const got = await add(b)
+      if (got.fresh) mine.boards.push(got.board)
+      if (got.fresh && w.front && resolve(w.front) === resolve(b)) mine.front = got.board
+      if (got.board && rec.front && resolve(rec.front) === resolve(b)) front = got.board
+    }
+    if (rec.front && w.boards.includes(rec.front)) holder = mine
+    if (mine.boards.length) windows.push(mine)
   }
+  const holding = (b) => windows.find((w) => w.boards.includes(b)) ?? null
+  const inUse = () => holding(front) ?? (windows.includes(holder) ? holder : null) ?? windows[0] ?? null
   for (const a of asks) {
     if (!a.front) continue
     const got = await add(a.board)
-    if (got) front = got
+    if (!got.board) continue
+    if (got.fresh) {
+      let w = inUse()
+      if (!w) windows.push((w = { boards: [], front: null, bounds: null, maximized: false, fullScreen: false }))
+      w.boards.push(got.board)
+    }
+    front = got.board
   }
-  return { boards, front: front ?? boards[0] ?? null }
+  for (const w of windows) w.front ??= w.boards[0]
+  const w = holding(front)
+  if (w) w.front = front
+  return { windows, front: front ?? (windows.includes(holder) ? holder.front : null) ?? windows[0]?.front ?? null }
 }
 
 // At start, and when the app is activated with no window: the boards of the
 // plan are opened only while no window is open, so that a start asked for
 // twice opens nothing twice; and each is checked against the boards open
-// just before it is opened. `open(drawing, { front })` opens one, adding it
-// to the registry before it returns; `first()` is called once, before the
-// first is opened (to make the window). Answers whether anything was done.
-export async function openPlanned(reg, plan, { same, open, first = () => {} }) {
+// just before it is opened. `first(window)` makes a window for each of the
+// plan's, in its order, and answers its id; `open(winId, drawing, { front })`
+// opens a board in it, adding it to the registry before it returns. Answers
+// whether anything was done.
+export async function openPlanned(reg, plan, { same, open, first }) {
   if (reg.windowIds().length) return false
-  first()
-  for (const b of plan.boards) await openIfFree(reg, b, { same, open: (d) => open(d, { front: b === plan.front }) })
+  for (const w of plan.windows) {
+    const winId = first(w)
+    for (const b of w.boards) await openIfFree(reg, b, { same, open: (d) => open(winId, d, { front: b === w.front }) })
+  }
   return true
 }
 
