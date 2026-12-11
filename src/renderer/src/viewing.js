@@ -102,8 +102,21 @@ const placeOf = (p) => ({ scrollX: p.scrollX, scrollY: p.scrollY, zoom: p.zoom }
 // person first pans or zooms (a window made full screen or maximised after
 // the view was restored grows the canvas, and Excalidraw keeps the scroll, so
 // the centre would drift); `expected` is what the canvas then shows; `last`
-// the view last seen, which later ones are compared with.
-export const newTracker = (saved = null) => ({ pending: saved ?? null, anchor: null, expected: null, last: null })
+// the view last seen, which later ones are compared with. `fitting` is set
+// while a board opened fitted (no view saved, or none of the drawing in it)
+// has not yet been panned or zoomed: it is fitted again at each change of the
+// canvas's size, for the same reason, and never reported. It holds
+// `awaiting` (a fit asked for and not yet drawn), `size` (the size it was
+// asked for) and `expected` (what the canvas showed once it was drawn).
+const fittingNew = (size = null) => ({ awaiting: Boolean(size), size, expected: null })
+export const newTracker = (saved = null) => ({ pending: saved ?? null, anchor: null, expected: null, last: null, fitting: saved ? null : fittingNew() })
+
+// What the canvas shows once a fit asked for has been drawn (`st` as for
+// nextView): the fitted view becomes the one later views are compared with.
+export function settleFit(t, st) {
+  if (!t.fitting?.awaiting || !(st.width > 0 && st.height > 0)) return t
+  return { ...t, fitting: { awaiting: false, size: { width: st.width, height: st.height }, expected: { ...placeOf(st), width: st.width, height: st.height } }, last: viewOf(st) }
+}
 
 // One step, for the canvas state `st` (`scrollX`, `scrollY`, `zoom` as a
 // number, `width`, `height`) and the drawing's `elements`. Answers the tracker
@@ -119,9 +132,21 @@ export function nextView(t, st, elements) {
   if (t.pending) {
     if (!real) return { track: t, ...none }
     const place = restoreFor(t.pending, size, elements)
-    if (!place) return { track: { pending: null, anchor: null, expected: null, last: null }, ...none, fit: true }
-    const track = { pending: null, anchor: t.pending, expected: { ...placeOf(place), ...size }, last: viewOf({ ...place, ...size }) }
+    if (!place) return { track: { pending: null, anchor: null, expected: null, last: null, fitting: fittingNew(size) }, ...none, fit: true }
+    const track = { pending: null, anchor: t.pending, expected: { ...placeOf(place), ...size }, last: viewOf({ ...place, ...size }), fitting: null }
     return { track, ...none, move: near(st, place) ? null : placeOf(place) }
+  }
+  if (t.fitting && real) {
+    const f = t.fitting
+    const sized = (o) => Boolean(o) && o.width === st.width && o.height === st.height
+    // A fit asked for and not yet drawn: what comes meanwhile is not reported,
+    // and a fit is asked for again only for a canvas of another size.
+    if (f.awaiting) return sized(f.size) ? { track: t, ...none } : { track: { ...t, fitting: fittingNew(size) }, ...none, fit: true }
+    // The first frame with a size, or a canvas of another size: fitted again.
+    if (!f.expected || !sized(f.expected)) return { track: { ...t, fitting: fittingNew(size) }, ...none, fit: true }
+    if (near(st, f.expected)) return { track: t, ...none }
+    // The view moved with the canvas as it was: the person's (or the app's).
+    t = { ...t, fitting: null }
   }
   if (t.anchor && real) {
     const e = t.expected

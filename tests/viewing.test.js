@@ -4,7 +4,7 @@
 // A board's view: the zoom and centre point kept and restored on a canvas of
 // any size, and the check that a restored view shows something of the drawing.
 import { describe, it, expect } from 'vitest'
-import { viewOf, scrollFor, restoreFor, showsAnything, sameView, newTracker, nextView, MIN_ZOOM, MAX_ZOOM } from '../src/renderer/src/viewing.js'
+import { viewOf, scrollFor, restoreFor, showsAnything, sameView, newTracker, nextView, settleFit, MIN_ZOOM, MAX_ZOOM } from '../src/renderer/src/viewing.js'
 
 const box = (id, x, y, width, height, extra = {}) => ({ id, type: 'rectangle', x, y, width, height, isDeleted: false, ...extra })
 
@@ -147,21 +147,53 @@ describe('what is done at each state of the canvas', () => {
   it('fits when the saved view shows nothing of the drawing, at the size the canvas has', () => {
     const r = nextView(newTracker({ zoom: 1, x: 9000, y: 9000 }), state(0, 0, 1, 800, 600), els)
     expect(r).toMatchObject({ fit: true, move: null, report: null })
-    // The fit that follows sets what later views are compared with, and is not reported.
-    const fitted = nextView(r.track, state(-20, -10, 4, 800, 600), els)
-    expect(fitted.report).toBeNull()
-    expect(nextView(fitted.track, state(-30, -10, 4, 800, 600), els).report).not.toBeNull()
+    // Frames before the fit is drawn are not reported.
+    expect(nextView(r.track, state(0, 0, 1, 800, 600), els)).toMatchObject({ fit: false, move: null, report: null })
+    // The fit, once drawn, sets what later views are compared with, and is not reported.
+    const fitted = settleFit(r.track, state(-20, -10, 4, 800, 600))
+    expect(nextView(fitted, state(-20, -10, 4, 800, 600), els)).toMatchObject({ fit: false, move: null, report: null })
+    expect(nextView(fitted, state(-30, -10, 4, 800, 600), els).report).not.toBeNull()
   })
 
-  it('with no view saved, takes the first view seen as the one to compare with, then reports changes', () => {
-    const first = nextView(newTracker(), state(-20, -10, 2, 800, 600), els)
-    expect(first.report).toBeNull()
-    expect(first.move).toBeNull()
-    const panned = nextView(first.track, state(-120, -10, 2, 800, 600), els)
+  it('with no view saved, fits at the first frame with a size, then reports the first pan', () => {
+    const t = newTracker()
+    // No size yet (a tab opened behind another): nothing is done.
+    expect(nextView(t, state(0, 0, 1, 0, 0), els)).toMatchObject({ fit: false, move: null, report: null })
+    const first = nextView(t, state(-20, -10, 2, 800, 600), els)
+    expect(first).toMatchObject({ fit: true, move: null, report: null })
+    const fitted = settleFit(first.track, state(-20, -10, 2, 800, 600))
+    const panned = nextView(fitted, state(-120, -10, 2, 800, 600), els)
     expect(panned.report).toEqual(viewOf({ scrollX: -120, scrollY: -10, zoom: 2, width: 800, height: 600 }))
-    expect(nextView(panned.track, state(-120, -10, 2, 800, 600), els).report).toBeNull()
+    expect(panned.track.fitting).toBeNull()
     // A change that does not move the view is not one.
     expect(nextView(panned.track, state(-120, -10, 2, 800, 600), els).report).toBeNull()
+  })
+
+  it('fits a fitted board again when its canvas grows before the first pan, and reports none of it', () => {
+    const first = nextView(newTracker(), state(-20, -10, 2, 800, 600), els)
+    let t = settleFit(first.track, state(-20, -10, 2, 800, 600))
+    // The window becomes full screen: the canvas grows with the scroll unchanged.
+    let r = nextView(t, state(-20, -10, 2, 1600, 1000), els)
+    expect(r).toMatchObject({ fit: true, move: null, report: null })
+    // Another frame of the same size while the fit is drawn: nothing more.
+    expect(nextView(r.track, state(-20, -10, 2, 1600, 1000), els)).toMatchObject({ fit: false, report: null })
+    // A further size before the fit is drawn: fitted again for that size.
+    r = nextView(r.track, state(-20, -10, 2, 1700, 1100), els)
+    expect(r).toMatchObject({ fit: true, report: null })
+    t = settleFit(r.track, state(-200, -150, 3, 1700, 1100))
+    expect(nextView(t, state(-200, -150, 3, 1700, 1100), els)).toMatchObject({ fit: false, move: null, report: null })
+    // After the person's first pan, a resize is no longer met with a fit.
+    const panned = nextView(t, state(-250, -150, 3, 1700, 1100), els)
+    expect(panned.report).not.toBeNull()
+    expect(nextView(panned.track, state(-250, -150, 3, 800, 600), els).fit).toBe(false)
+  })
+
+  it('settles a fit only while one is awaited and the canvas has a size', () => {
+    const t = newTracker()
+    expect(settleFit(t, state(-20, -10, 2, 800, 600))).toBe(t)
+    const asked = nextView(t, state(-20, -10, 2, 800, 600), els).track
+    expect(settleFit(asked, state(0, 0, 1, 0, 0))).toBe(asked)
+    expect(newTracker({ zoom: 1, x: 0, y: 0 }).fitting).toBeNull()
   })
 
   it('keeps the saved centre at the middle through resizes until the person pans, without reporting them', () => {
