@@ -12,10 +12,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pairOf, exists, sameFile, sidecarText, draftsDir } from '../src/main/files.js'
 import { drawingText } from '../src/main/board.js'
-import { addFolder, newDraftPath } from '../src/main/attachments.js'
-import { loadSettings } from '../src/main/settings.js'
+import { addFolder, newDraftPath, attach, removeFolder } from '../src/main/attachments.js'
+import { loadSettings, updateSettings, noteRecent } from '../src/main/settings.js'
 import { writeAppMarker, clearAppMarker, appState, takeShowAsks, askToShow, pendingRequests, finishRequest, writeRequest, waitOutcome } from '../src/main/requests.js'
-import { createRegistry, openCheck, openIfFree, openPlanned, settleEvery, createRecorder, clashMessage, renameRefusal, takeAsks, startPlan, saveOpenRecord, readOpenRecord, cleanOpenRecord } from '../src/main/tabs.js'
+import { createRegistry, openCheck, openIfFree, openPlanned, settleEvery, createRecorder, clashMessage, renameRefusal, takeAsks, startPlan, saveOpenRecord, readOpenRecord, cleanOpenRecord, snapshotOf } from '../src/main/tabs.js'
 import { createSlot } from '../src/main/slot.js'
 import { createTools } from '../src/main/mcp/tools.js'
 
@@ -181,27 +181,104 @@ describe("what an agent's ask opens", () => {
   })
 })
 
-describe('the boards open at the last quit', () => {
-  it('are kept in the settings, beside what else is there', async () => {
-    await saveOpenRecord({ boards: [{ board: '/b/A.excalidraw' }, { board: '/b/B.excalidraw' }], front: '/b/B.excalidraw' })
-    expect(await readOpenRecord()).toEqual({ boards: ['/b/A.excalidraw', '/b/B.excalidraw'], front: '/b/B.excalidraw' })
+const win = (boards, front = null, extra = {}) => ({ boards, front, bounds: null, maximized: false, fullScreen: false, ...extra })
+
+describe('the windows open at the last quit', () => {
+  it('are kept in the settings, beside what else is there, and survive the settings' + "'" + ' other writes', async () => {
+    const bounds = { x: 40, y: 50, width: 900, height: 700 }
+    await saveOpenRecord({
+      boards: [],
+      windows: [
+        { boards: [{ board: '/b/A.excalidraw' }, '/b/B.excalidraw'], front: '/b/B.excalidraw', bounds, maximized: true, fullScreen: false },
+        { boards: ['/b/C.excalidraw'], front: '/b/C.excalidraw', bounds: { width: 800, height: 600 }, fullScreen: true },
+      ],
+      front: '/b/C.excalidraw',
+    })
+    const expected = {
+      windows: [win(['/b/A.excalidraw', '/b/B.excalidraw'], '/b/B.excalidraw', { bounds, maximized: true }), win(['/b/C.excalidraw'], '/b/C.excalidraw', { bounds: { width: 800, height: 600 }, fullScreen: true })],
+      front: '/b/C.excalidraw',
+    }
+    expect(await readOpenRecord()).toEqual(expected)
     expect((await loadSettings()).recent).toEqual([])
-    expect(cleanOpenRecord({ boards: ['/x', 3, '/x'], front: '/y' })).toEqual({ boards: ['/x'], front: null })
-    expect(cleanOpenRecord(undefined)).toEqual({ boards: [], front: null })
+    // Other writes to the settings (an attachment, a recent board, the Settings window) leave them as they are.
+    await attach({ board: '/b/A.excalidraw', session: 's1' })
+    await noteRecent('/b/A.excalidraw')
+    await updateSettings((s) => ({ ...s, sound: false }))
+    await removeFolder('/nowhere')
+    expect(await readOpenRecord()).toEqual(expected)
+    expect((await loadSettings()).attachments).toHaveLength(1)
+    // And the record's own write leaves them.
+    await saveOpenRecord({ windows: [win(['/b/A.excalidraw'])], front: null })
+    expect((await loadSettings()).attachments).toHaveLength(1)
+    expect((await loadSettings()).sound).toBe(false)
   })
 
-  it('are opened again at start in one window, the one in front again in front, then the boards asked for in front, the newest in front', async () => {
-    const [a, b, c, d] = [await makeBoard('A'), await makeBoard('B'), await makeBoard('C'), await makeBoard('D')]
-    const record = { boards: [a, b, join(folder, 'Gone.excalidraw')], front: b }
-    expect(await startPlan({ record, ...fsOps })).toEqual({ boards: [a, b], front: b })
-    // Asks to open behind are dropped at start; an ask for a board open already brings it forward.
-    const asks = [{ board: c, front: true }, { board: d, front: false }, { board: a, front: true }]
-    expect(await startPlan({ record, asks, ...fsOps })).toEqual({ boards: [a, b, c], front: a })
-    // A board of a name already listed is passed over.
+  it('are read from the earlier form as one window with no bounds, and from nonsense as none', () => {
+    expect(cleanOpenRecord({ boards: ['/x', 3, '/x', '/z'], front: '/z' })).toEqual({ windows: [win(['/x', '/z'], '/z')], front: '/z' })
+    expect(cleanOpenRecord({ boards: ['/x', 3, '/x'], front: '/y' })).toEqual({ windows: [win(['/x'])], front: null })
+    expect(cleanOpenRecord(undefined)).toEqual({ windows: [], front: null })
+    expect(cleanOpenRecord({ windows: 'no' })).toEqual({ windows: [], front: null })
+    // A board is in one window only, a window with none is dropped, bad bounds are dropped, and a front not listed is none.
+    const r = cleanOpenRecord({
+      windows: [
+        { boards: ['/a', '/b'], front: '/q', bounds: { x: 1, y: 2, width: 10, height: 10 }, maximized: 'yes' },
+        { boards: ['/a'], front: '/a' },
+        { boards: ['/c'], bounds: { x: 'left', y: 2, width: 640.4, height: 480.6 } },
+      ],
+      front: '/c',
+    })
+    expect(r).toEqual({ windows: [win(['/a', '/b']), win(['/c'], null, { bounds: { width: 640, height: 481 } })], front: '/c' })
+  })
+
+  it('are opened again at start, window by window, then the boards asked for, the newest in front', async () => {
+    const [a, b, c, d, e] = [await makeBoard('A'), await makeBoard('B'), await makeBoard('C'), await makeBoard('D'), await makeBoard('E')]
+    const gone = join(folder, 'Gone.excalidraw')
+    const bounds = { x: 10, y: 20, width: 700, height: 500 }
+    const record = { windows: [win([a, b, gone], b, { bounds, maximized: true }), win([gone]), win([c], c, { fullScreen: true })], front: c }
+    expect(await startPlan({ record, ...fsOps })).toEqual({ windows: [win([a, b], b, { bounds, maximized: true }), win([c], c, { fullScreen: true })], front: c })
+    // Asks to open behind are dropped at start; an ask for a board open already brings it forward, in its window.
+    const plan = await startPlan({ record, asks: [{ board: d, front: false }, { board: a, front: true }], ...fsOps })
+    expect(plan.front).toBe(a)
+    expect(plan.windows.map((w) => w.front)).toEqual([a, c])
+    // A board asked for is added to the window that was in use, and is in front there.
+    const asked = await startPlan({ record, asks: [{ board: e, front: true }], ...fsOps })
+    expect(asked.windows[1].boards).toEqual([c, e])
+    expect(asked.windows[1].front).toBe(e)
+    expect(asked.windows[0].front).toBe(b)
+    expect(asked.front).toBe(e)
+    // The front board is gone: the window that held it is still the one in use, in front by its next board.
+    const fallback = await startPlan({ record: { windows: [win([a, b], b), win([gone, c], gone)], front: gone }, ...fsOps })
+    expect(fallback).toEqual({ windows: [win([a, b], b), win([c], c)], front: c })
+    const asked2 = await startPlan({ record: { windows: [win([a], a), win([gone, c], gone)], front: gone }, asks: [{ board: e, front: true }], ...fsOps })
+    expect(asked2.windows[1].boards).toEqual([c, e])
+    // A board of a name already listed is passed over, and a window left with none is not opened.
     const twin = await makeBoard('c', { where: join(folder, 'x') })
-    expect(await startPlan({ record: { boards: [c], front: c }, asks: [{ board: twin, front: true }], ...fsOps })).toEqual({ boards: [c], front: c })
-    // None: the app begins a new draft.
-    expect(await startPlan({ record: { boards: [], front: null }, ...fsOps })).toEqual({ boards: [], front: null })
+    expect(await startPlan({ record: { windows: [win([c], c)], front: c }, asks: [{ board: twin, front: true }], ...fsOps })).toEqual({ windows: [win([c], c)], front: c })
+    // A board in two windows (by two paths) is opened once.
+    const link = join(dir, 'link')
+    await symlink(folder, link)
+    const viaLink = join(link, 'A.excalidraw')
+    expect((await startPlan({ record: { windows: [win([a], a), win([viaLink], viaLink)], front: viaLink }, ...fsOps })).windows).toHaveLength(1)
+    // With only asks and no windows, they open in a window of their own; none at all: the app begins a new draft.
+    expect(await startPlan({ record: { windows: [], front: null }, asks: [{ board: d, front: true }], ...fsOps })).toEqual({ windows: [win([d], d)], front: d })
+    expect(await startPlan({ record: { windows: [], front: null }, ...fsOps })).toEqual({ windows: [], front: null })
+    // The earlier form is taken as one window.
+    expect(await startPlan({ record: { boards: [a, b, gone], front: b }, ...fsOps })).toEqual({ windows: [win([a, b], b)], front: b })
+  })
+
+  it('are written for the registry with each window geometry', () => {
+    const reg = createRegistry()
+    const w1 = reg.addWindow()
+    const w2 = reg.addWindow()
+    reg.addTab(w1, '/b/A.excalidraw')
+    reg.addTab(w1, '/b/B.excalidraw', { front: false })
+    reg.addTab(w2, '/b/C.excalidraw')
+    const states = { [w1]: { bounds: { x: 1, y: 2, width: 800, height: 600 }, maximized: false, fullScreen: false }, [w2]: { bounds: { width: 500, height: 400 }, maximized: true, fullScreen: false } }
+    const snap = snapshotOf(reg, (id) => states[id])
+    expect(snap.windows).toEqual([{ boards: ['/b/A.excalidraw', '/b/B.excalidraw'], front: '/b/A.excalidraw', ...states[w1] }, { boards: ['/b/C.excalidraw'], front: '/b/C.excalidraw', ...states[w2] }])
+    // What the board tools read is unchanged.
+    expect(snap.boards).toHaveLength(3)
+    expect(cleanOpenRecord(snap).windows.map((w) => w.boards)).toEqual([['/b/A.excalidraw', '/b/B.excalidraw'], ['/b/C.excalidraw']])
   })
 })
 
@@ -450,16 +527,18 @@ describe('races between the person and the agents', () => {
 
   it('open the boards of the last quit only while no window is open, each checked before it opens', async () => {
     const [a, b] = [await makeBoard('A'), await makeBoard('B')]
-    const plan = { boards: [a, b, a], front: b }
+    const c = await makeBoard('C')
+    const plan = { windows: [win([a, b, a], b), win([c], c)], front: c }
     const reg = createRegistry()
-    let win = null
-    const run = () => openPlanned(reg, plan, { same: sameFile, first: () => (win = reg.addWindow()), open: (d, { front }) => reg.addTab(win, d, { front }) })
+    const made = []
+    const run = () => openPlanned(reg, plan, { same: sameFile, first: (w) => (made.push(w), reg.addWindow()), open: (id, d, { front }) => reg.addTab(id, d, { front }) })
     expect(await run()).toBe(true)
-    expect(reg.all().map((t) => t.drawing)).toEqual([a, b])
-    expect(reg.tab(reg.front()).drawing).toBe(b)
-    // A second launch, while the first's window is open, opens nothing.
+    expect(made).toEqual(plan.windows)
+    expect(reg.windowIds().map((id) => reg.tabsOf(id).map((t) => reg.tab(t).drawing))).toEqual([[a, b], [c]])
+    expect(reg.windowIds().map((id) => reg.tab(reg.frontOf(id)).drawing)).toEqual([b, c])
+    // A second launch, while the first's windows are open, opens nothing.
     expect(await run()).toBe(false)
-    expect(reg.all()).toHaveLength(2)
+    expect(reg.all()).toHaveLength(3)
   })
 
   it('settle every tab listed, then those that appeared meanwhile, and stop at the first kept open', async () => {

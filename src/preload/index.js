@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('koinographa', {
     // What the window did with an agent's changes to the drawing.
     requestDone: (seq, result) => write('board:request-done', seq, result),
     // After a flush: whether the window still holds edits it could not write.
+    // Where the board is looked at: `{ zoom, x, y }`, the centre of the view.
+    view: (v) => ipcRenderer.send('board:view', generation, v),
     flushed: (report) => ipcRenderer.invoke('board:flushed', report),
     // The sessions the board is attached to (the header's chip and its menu).
     sessions: () => ipcRenderer.invoke('board:sessions'),

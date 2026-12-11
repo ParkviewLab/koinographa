@@ -21,6 +21,7 @@ import { connectionType, connectionHeads, kindOf } from './connections.js'
 import { agentNotice, nounOf, removalNotice } from './notices.js'
 import { oneAtATime } from './queue.js'
 import { shapeSize, imageSize } from './sizing.js'
+import { restoreFor, newTracker, nextView, settleFit } from './viewing.js'
 import { withRelabel } from './relabel.js'
 import { playAgentSound } from './sound.js'
 import '@excalidraw/excalidraw/index.css'
@@ -47,6 +48,37 @@ let base = null
 // unchanged by the person, is taken as saved, so that the editor's own
 // normalising of the elements is not written as an edit.
 let rebase = false
+
+// Where the board is looked at, kept per machine by the main process and
+// restored when the board next opens (viewing.js, which also holds the rules
+// for what is done at each state of the canvas). The saved view waits until
+// the canvas has a size (a tab opened behind another may have none at first).
+let viewTrack = newTracker()
+
+// Applies one step of the view's rules to the canvas as it now is.
+function viewStep(st) {
+  if (viewTrack.pending && !api) return
+  const r = nextView(viewTrack, { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, width: st.width, height: st.height }, elements)
+  viewTrack = r.track
+  if (r.fit) {
+    const token = viewTrack.fitting?.token
+    queueMicrotask(() => {
+      // As when a board opens with no view: the drawing centred, at its zoom.
+      api.scrollToContent()
+      // Once the fit has been drawn, what it shows is what later views are
+      // compared with (two frames, so that the editor's state has caught up);
+      // only the latest fit asked for is settled.
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const s = api.getAppState()
+          viewTrack = settleFit(viewTrack, { scrollX: s.scrollX, scrollY: s.scrollY, zoom: s.zoom.value, width: s.width, height: s.height }, token)
+        }),
+      )
+    })
+  }
+  if (r.move) queueMicrotask(() => api.updateScene({ appState: { scrollX: r.move.scrollX, scrollY: r.move.scrollY, zoom: { value: r.move.zoom } } }))
+  if (r.report) kg.view(r.report)
+}
 let saveTimer = null
 let statusEl = null
 // The notice shown is the one about a question added and waiting for Review.
@@ -1147,6 +1179,23 @@ export async function mountBoard(container) {
   rebase = true
   knownVersion = getSceneVersion(elements)
 
+  // The view the board was left in, put in place from the first frame when the
+  // canvas has a size already; the drawing is fitted only when there is none
+  // saved, or when none of it lies in the view.
+  let startView = {}
+  let fitAtStart = true
+  viewTrack = newTracker(info.view)
+  if (viewTrack.pending) {
+    const r = holder.getBoundingClientRect()
+    if (r.width > 0 && r.height > 0) {
+      const place = restoreFor(viewTrack.pending, { width: r.width, height: r.height }, elements)
+      if (place) {
+        startView = { scrollX: place.scrollX, scrollY: place.scrollY, zoom: { value: place.zoom } }
+        fitAtStart = false
+      } else viewTrack = newTracker()
+    } else fitAtStart = false
+  }
+
   kg.onExternal(() => onChangedOnDisk())
 
   createRoot(holder).render(
@@ -1164,11 +1213,12 @@ export async function mountBoard(container) {
           requestAnimationFrame(() => refreshPictures())
         }
       },
-      initialData: { elements, files: initialFiles, appState: { theme: 'dark', viewBackgroundColor: GROUND, ...PLAIN_APP_STATE }, scrollToContent: true },
+      initialData: { elements, files: initialFiles, appState: { theme: 'dark', viewBackgroundColor: GROUND, ...PLAIN_APP_STATE, ...startView }, scrollToContent: fitAtStart },
       theme: 'dark',
       renderTopRightUI: (isMobile) => (isMobile ? fitButton(true) : null),
-      onChange: (els) => {
+      onChange: (els, st) => {
         elements = els
+        viewStep(st)
         // A change the app did not make is the person's: they are editing.
         const v = getSceneVersion(els)
         if (rebase) {

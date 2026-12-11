@@ -180,16 +180,24 @@ function shapeProblem(raw) {
   return null
 }
 
-// The folder of a board's derived files: named for the board, and made unique
-// by a hash of the drawing's full path (with its folder's links resolved), so
-// that two boards of one name in different folders do not share it.
-export function derivedDir(path) {
-  const { drawing, name, dir } = pairOf(path)
+// How a board is identified wherever Koinographa keeps something for it by
+// path: the drawing's full path with its folder's links resolved, so that a
+// board reached through a linked folder is the same board.
+export function boardKey(path) {
+  const { drawing, dir } = pairOf(path)
   let real = dir
   try {
     real = realpathSync(dir)
   } catch {}
-  const key = createHash('sha1').update(join(real, basename(drawing))).digest('hex').slice(0, 12)
+  return join(real, basename(drawing))
+}
+
+// The folder of a board's derived files: named for the board, and made unique
+// by a hash of the drawing's full path (with its folder's links resolved), so
+// that two boards of one name in different folders do not share it.
+export function derivedDir(path) {
+  const { name } = pairOf(path)
+  const key = createHash('sha1').update(boardKey(path)).digest('hex').slice(0, 12)
   return join(home(), 'boards', `${name.replace(/[^A-Za-z0-9 _.-]/g, '_').slice(0, 60)}-${key}`)
 }
 
