@@ -34,8 +34,11 @@ import { attach, detach, attachmentsOf, moveAttachments, addFolder, removeFolder
 import { runningSessions, sessionsDir, sessionLabel } from './sessions.js'
 import { loadBoardSessions, loadAttachedNames } from './boardsessions.js'
 import { moveRequests, writeAppMarker, clearAppMarkerSync, showDir, takeShowAsks } from './requests.js'
-import { createRegistry, openCheck, openIfFree, openPlanned, settleEvery, createRecorder, clashMessage, renameRefusal, takeAsks, startPlan, readOpenRecord, saveOpenRecord } from './tabs.js'
+import { createRegistry, openCheck, openIfFree, openPlanned, settleEvery, createRecorder, clashMessage, renameRefusal, takeAsks, startPlan, readOpenRecord, saveOpenRecord, snapshotOf } from './tabs.js'
 import { createSlot } from './slot.js'
+import { getView, saveViews, moveView, pruneViews } from './views.js'
+import { createViewKeeper } from './viewkeeper.js'
+import { DEFAULT_SIZE, recordBounds, windowOptions } from './windowplace.js'
 import { dropOutcome, createDropTracker, DROP_WAIT_MS } from './tabdrop.js'
 import { createMcpService } from './mcp/index.js'
 import { ingestIncoming, ensureIncomingDir, incomingDir } from './incoming.js'
@@ -50,12 +53,24 @@ const wayland = process.platform === 'linux' && (process.env.XDG_SESSION_TYPE ==
 const SYSTEM_DRAG_ARG = '--koinographa-system-drag'
 const FILTERS = [{ name: 'Boards (Excalidraw drawings)', extensions: ['excalidraw'] }]
 const BAR = 34
-const SIZE = { width: 1200, height: 800 }
+const SIZE = DEFAULT_SIZE
+// A moved, resized, maximised or full-screen window is recorded this long
+// after the last change.
+const WINDOW_RECORD_MS = 500
 const PREVIEW_WIDTH = 240
 
 const reg = createRegistry()
 const wins = new Map() // window id → { win: BaseWindow, bar: WebContentsView, closing }
 const views = new Map() // tab id → { view: WebContentsView, slot }
+// Each board's last view, written a moment after it changes and when the board
+// closes. A tab whose board is being renamed or moved waits (its name is held).
+const viewKeeper = createViewKeeper({
+  drawingOf: (tabId) => {
+    const t = reg.tab(tabId)
+    return t ? (t.reserved ? null : t.drawing) : undefined
+  },
+  save: saveViews,
+})
 let quitting = false
 // Quitting has begun: every board is being settled, and no agent's ask is taken.
 let ending = false
@@ -141,12 +156,27 @@ function title(winId) {
   if (isMac) w.win.setRepresentedFilename(d && !d.draft ? d.path : '')
 }
 
+// What is kept of a window for the next start: its size and place when neither
+// maximised nor in full screen (the size alone under Wayland, where the
+// position it reports is not a real one), and whether it is maximised or in
+// full screen. A state asked for at its opening is taken as the state until
+// the window reports it, so that a record written meanwhile does not lose it.
+function windowState(winId) {
+  const w = wins.get(winId)
+  if (!w || w.win.isDestroyed()) return {}
+  try {
+    return { bounds: recordBounds(w.win.getNormalBounds(), { wayland }), maximized: w.expect.maximized ?? w.win.isMaximized(), fullScreen: w.expect.fullScreen ?? w.win.isFullScreen() }
+  } catch {
+    return {}
+  }
+}
+
 // The record the board tools read, and the record of the boards open kept
 // for the next start, written one at a time whenever they have changed;
 // neither is changed once quitting begins, so that the boards open then are
 // opened again.
 const record = createRecorder({
-  snapshot: () => reg.record(),
+  snapshot: () => snapshotOf(reg, windowState),
   write: async (r) => {
     await writeAppMarker(r)
     await saveOpenRecord(r)
@@ -186,18 +216,38 @@ function focusFront(winId) {
 
 // A window, with its tab bar and no tabs yet. `inactive` shows it without
 // taking the focus, for a board an agent opened unasked.
-function createWindow({ bounds = null, inactive = false } = {}) {
+function createWindow({ bounds = null, inactive = false, maximized = false, fullScreen = false } = {}) {
   const win = new BaseWindow({ ...SIZE, ...(bounds ?? {}), title: 'Koinographa', icon: ICON, backgroundColor: '#17181a', show: false })
   const bar = new WebContentsView({ webPreferences: { preload: join(__dirname, '../preload/tabbar.js'), contextIsolation: true, sandbox: true } })
   const id = reg.addWindow()
-  const w = { win, bar, closing: false }
+  // `expect`: a state asked for (maximised, full screen) that the window has not
+  // yet reported, which `windowState` answers until it does.
+  const w = { win, bar, closing: false, expect: {} }
   wins.set(id, w)
+  const expecting = (key, events) => {
+    w.expect[key] = true
+    const done = () => {
+      delete w.expect[key]
+      clearTimeout(timer)
+      for (const e of events) win.removeListener(e, done)
+    }
+    const timer = setTimeout(done, 3000)
+    for (const e of events) win.on(e, done)
+  }
   win.contentView.addChildView(bar)
   bar.webContents.on('did-finish-load', () => pushBar(id))
   guardPage(bar.webContents)
   watchEscape(bar.webContents)
   load(bar.webContents, 'tabbar.html')
   win.on('resize', () => layout(id))
+  // The window's size, place and state are recorded a moment after the last
+  // change. `move` is reported on every system; under Wayland none is.
+  let geometry = null
+  const geometryChanged = () => {
+    clearTimeout(geometry)
+    geometry = setTimeout(() => record().catch(() => {}), WINDOW_RECORD_MS)
+  }
+  for (const e of ['move', 'resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) win.on(e, geometryChanged)
   win.on('focus', () => {
     reg.focus(id)
     focusFront(id)
@@ -227,6 +277,7 @@ function createWindow({ bounds = null, inactive = false } = {}) {
     })
   })
   win.on('closed', () => {
+    clearTimeout(geometry)
     for (const tabId of reg.tabsOf(id)) dropTab(tabId)
     if (live(bar.webContents)) bar.webContents.close()
     reg.removeWindow(id)
@@ -234,8 +285,17 @@ function createWindow({ bounds = null, inactive = false } = {}) {
     refresh().catch(() => {})
   })
   layout(id)
+  // Maximising a window not yet shown shows it, without the focus.
+  if (maximized) {
+    expecting('maximized', ['maximize', 'unmaximize'])
+    win.maximize()
+  }
   if (inactive) win.showInactive()
   else win.show()
+  if (fullScreen) {
+    expecting('fullScreen', ['enter-full-screen', 'leave-full-screen'])
+    win.setFullScreen(true)
+  }
   return id
 }
 
@@ -295,6 +355,7 @@ function dropTab(tabId) {
   const v = views.get(tabId)
   if (!v) return
   views.delete(tabId)
+  viewKeeper.forget(tabId)
   v.slot.close()
   const t = reg.tab(tabId)
   const w = t && wins.get(t.win)
@@ -400,6 +461,9 @@ async function settleForClose(tabs, opts) {
   }
   if (!go) return false
   for (const id of tabs()) await slotOf(id)?.pending(null).catch(() => {})
+  // The page may be gone by the time the board closes, so the views held for
+  // these boards are written now.
+  await viewKeeper.flush(tabs())
   return true
 }
 
@@ -585,6 +649,10 @@ async function saveAs(tabId) {
       await noteRecent(p.drawing, { remove: true }, tabId)
       // A draft saved elsewhere takes its attachments and waiting requests.
       await follow(p.drawing, target, tabId)
+    } else {
+      // The board stays where it was; the new one is given its view as well.
+      await moveView(p.drawing, target, { keep: true, latest: viewKeeper.latest(tabId) }).catch(() => {})
+      viewKeeper.carried(tabId)
     }
     await placed(tabId, target, warning, base)
   } finally {
@@ -671,14 +739,16 @@ async function placed(tabId, target, warning = null, base = null) {
   await refresh()
 }
 
-// A board's attachments and the requests waiting for it follow it to its new
-// place. A failure is reported, not taken for a failure of the move.
+// A board's attachments, the requests waiting for it and its view follow it to
+// its new place. A failure is reported, not taken for a failure of the move.
 async function follow(from, to, tabId) {
   try {
     await moveAttachments(from, to)
     await moveRequests(from, to)
+    await moveView(from, to, { latest: tabId != null ? viewKeeper.latest(tabId) : null })
+    if (tabId != null) viewKeeper.carried(tabId)
   } catch (err) {
-    const text = `The board moved, but its attachments or waiting requests could not follow it: ${err.message}`
+    const text = `The board moved, but its attachments, waiting requests or view could not follow it: ${err.message}`
     if (tabId != null) sendTo(tabId, 'board:status', { text, error: true })
     else await box(windowOfTab(current()), { type: 'warning', message: text })
   }
@@ -1175,7 +1245,18 @@ function registerIpc() {
     const slot = slotFor(e)
     return slot && slot.admits(token) ? fn(slot) : Promise.reject(new Error('This page no longer shows that board; the change was not written.'))
   }
-  ipcMain.handle('board:open', async (e) => (await slotFor(e)?.open()) ?? null)
+  // The board as the page opens it, with the view it was left in.
+  ipcMain.handle('board:open', async (e) => {
+    const slot = slotFor(e)
+    if (!slot) return null
+    const info = await slot.open()
+    return { ...info, view: await getView(slot.drawing).catch(() => null) }
+  })
+  // The page reports where its board is looked at, as it changes.
+  ipcMain.on('board:view', (e, token, view) => {
+    const tabId = tabOfSender(e.sender)
+    if (tabId != null && slotOf(tabId)?.admits(token)) viewKeeper.report(tabId, view)
+  })
   ipcMain.handle('board:save', (e, token, scene, opts) => write(e, token, (s) => s.board.save(scene, { force: opts?.force === true })))
   ipcMain.handle('board:reload', (e, token) => write(e, token, (s) => s.board.reload()))
   ipcMain.handle('board:set-state', (e, token, next) => write(e, token, (s) => s.board.setState(next ?? {})))
@@ -1254,9 +1335,10 @@ function registerIpc() {
   })
 }
 
-// At start: the boards open at the last quit, in one window, the one in front
-// then in front again, with the boards asked for while the app was not
-// running; with none, a new draft.
+// At start: the windows open at the last quit, each with its boards in their
+// order, its front board, size, place, and maximised and full-screen state,
+// the window that was in use in front again; with the boards asked for while
+// the app was not running added; with none, a new draft.
 // Only while no window is open: a launch asked for again (a second start, or
 // macOS's activate, during the first) opens nothing a second time.
 async function launch() {
@@ -1264,9 +1346,26 @@ async function launch() {
     if (reg.windowIds().length) return
     const plan = await startPlan({ record: await readOpenRecord(), asks: await takeShowAsks(), exists, same: sameFile })
     if (reg.windowIds().length) return
-    if (!plan.boards.length) return await newBoard()
-    let winId = null
-    await openPlanned(reg, plan, { same: sameFile, first: () => (winId = createWindow()), open: (d, { front }) => openTab(winId, d, { front }) })
+    if (!plan.windows.length) return await newBoard()
+    const workAreas = screen.getAllDisplays().map((d) => d.workArea)
+    const primary = screen.getPrimaryDisplay().workArea
+    await openPlanned(reg, plan, {
+      same: sameFile,
+      first: (w) => createWindow({ bounds: windowOptions(w.bounds, { workAreas, primary, wayland }), maximized: w.maximized, fullScreen: w.fullScreen }),
+      open: (winId, d, { front }) => openTab(winId, d, { front }),
+    })
+    // A window none of whose boards could be opened is not kept.
+    for (const id of reg.windowIds()) {
+      if (reg.tabsOf(id).length) continue
+      const w = wins.get(id)
+      w.closing = true
+      w.win.close()
+    }
+    const front = plan.front && reg.byDrawing(plan.front)
+    if (front) {
+      reg.focus(front.win)
+      wins.get(front.win)?.win.focus()
+    }
     await refresh()
   } finally {
     launched = true
@@ -1314,6 +1413,7 @@ app.whenReady().then(() => {
   setDockIcon()
   refuseNetwork()
   registerIpc()
+  pruneViews().catch(() => {})
   command(launch)
   watchHome()
   watchIncoming()
