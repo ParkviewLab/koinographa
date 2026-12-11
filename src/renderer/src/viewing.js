@@ -37,12 +37,22 @@ export function sameView(a, b) {
   return Math.abs(a.zoom - b.zoom) < 1e-6 && Math.abs(a.x - b.x) * a.zoom < 0.01 && Math.abs(a.y - b.y) * a.zoom < 0.01
 }
 
+// The point an element is turned about, as Excalidraw turns it: the centre of
+// its box, or for a line, an arrow or a stroke, the centre of its points'
+// bounds, which reach left of or above `x`, `y` when it was drawn leftwards or
+// upwards.
+function centreOf(e) {
+  if (!Array.isArray(e.points) || !e.points.length) return { x: e.x + e.width / 2, y: e.y + e.height / 2 }
+  const xs = e.points.map((p) => p[0])
+  const ys = e.points.map((p) => p[1])
+  return { x: e.x + (Math.min(...xs) + Math.max(...xs)) / 2, y: e.y + (Math.min(...ys) + Math.max(...ys)) / 2 }
+}
+
 // The boxes an element occupies, each turned about the element's centre by
 // its angle (a bounding box of the turned corners).
 function turned(e, boxes) {
   if (!e.angle) return boxes
-  const cx = e.x + e.width / 2
-  const cy = e.y + e.height / 2
+  const { x: cx, y: cy } = centreOf(e)
   const c = Math.cos(e.angle)
   const s = Math.sin(e.angle)
   return boxes.map((b) => {

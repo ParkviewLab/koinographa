@@ -82,6 +82,17 @@ describe('whether a view shows anything of the drawing', () => {
     expect(showsAnything([{ ...stroke, angle: 0 }], at(350, -10), around)).toBe(true)
   })
 
+  it('turns a stroke drawn leftwards about the centre of its points, as Excalidraw does', () => {
+    // Drawn from x 0 to x -400, turned a quarter turn about x -200, it stands upright there.
+    const stroke = { id: 'l', type: 'freedraw', x: 0, y: 0, width: 400, height: 1, points: [[0, 0], [-100, 0], [-200, 0], [-300, 0], [-400, 0]], angle: Math.PI / 2, isDeleted: false }
+    const around = { width: 20, height: 20 }
+    expect(showsAnything([stroke], at(-210, 150), around)).toBe(true)
+    expect(showsAnything([stroke], at(-210, -190), around)).toBe(true)
+    // Turned about x + width / 2 it would stand at x 200 instead, where nothing is.
+    expect(showsAnything([stroke], at(190, -410), around)).toBe(false)
+    expect(showsAnything([stroke], at(190, 150), around)).toBe(false)
+  })
+
   it('restores a view with even one shape in it, and otherwise says to fit', () => {
     const els = [box('a', 0, 0, 100, 100), box('far', 5000, 5000, 100, 100)]
     const view = { zoom: 1, x: 50, y: 50 }
