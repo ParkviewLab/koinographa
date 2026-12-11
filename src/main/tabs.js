@@ -348,6 +348,9 @@ export async function startPlan({ record, asks = [], exists, same }) {
   }
   const windows = []
   let front = null
+  // The window that held the record's front board, which stays the window in
+  // use if that board is gone and others of the window are not.
+  let holder = null
   for (const w of rec.windows) {
     const mine = { boards: [], front: null, bounds: w.bounds, maximized: w.maximized, fullScreen: w.fullScreen }
     for (const b of w.boards) {
@@ -356,10 +359,11 @@ export async function startPlan({ record, asks = [], exists, same }) {
       if (got.fresh && w.front && resolve(w.front) === resolve(b)) mine.front = got.board
       if (got.board && rec.front && resolve(rec.front) === resolve(b)) front = got.board
     }
+    if (rec.front && w.boards.includes(rec.front)) holder = mine
     if (mine.boards.length) windows.push(mine)
   }
   const holding = (b) => windows.find((w) => w.boards.includes(b)) ?? null
-  const inUse = () => holding(front) ?? windows[0] ?? null
+  const inUse = () => holding(front) ?? (windows.includes(holder) ? holder : null) ?? windows[0] ?? null
   for (const a of asks) {
     if (!a.front) continue
     const got = await add(a.board)
@@ -374,7 +378,7 @@ export async function startPlan({ record, asks = [], exists, same }) {
   for (const w of windows) w.front ??= w.boards[0]
   const w = holding(front)
   if (w) w.front = front
-  return { windows, front: front ?? windows[0]?.front ?? null }
+  return { windows, front: front ?? (windows.includes(holder) ? holder.front : null) ?? windows[0]?.front ?? null }
 }
 
 // At start, and when the app is activated with no window: the boards of the

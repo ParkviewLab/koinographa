@@ -21,7 +21,7 @@ import { connectionType, connectionHeads, kindOf } from './connections.js'
 import { agentNotice, nounOf, removalNotice } from './notices.js'
 import { oneAtATime } from './queue.js'
 import { shapeSize, imageSize } from './sizing.js'
-import { viewOf, sameView, restoreFor } from './viewing.js'
+import { restoreFor, newTracker, nextView } from './viewing.js'
 import { withRelabel } from './relabel.js'
 import { playAgentSound } from './sound.js'
 import '@excalidraw/excalidraw/index.css'
@@ -50,42 +50,19 @@ let base = null
 let rebase = false
 
 // Where the board is looked at, kept per machine by the main process and
-// restored when the board next opens (viewing.js). `pendingView` is the saved
-// view still to be put in place, which waits for the canvas to have a size
-// (a tab opened behind another may have none at first); `lastView` is the
-// view last seen or reported, so that only a change is reported.
-let pendingView = null
-let lastView = null
+// restored when the board next opens (viewing.js, which also holds the rules
+// for what is done at each state of the canvas). The saved view waits until
+// the canvas has a size (a tab opened behind another may have none at first).
+let viewTrack = newTracker()
 
-// Puts the saved view in place once the canvas has a size: as it was left,
-// or, if none of the drawing lies in it, fitted. Answers whether it moved the
-// view (the state then in hand is out of date).
-function settleView(st) {
-  if (!pendingView || !api || !(st.width > 0 && st.height > 0)) return false
-  const size = { width: st.width, height: st.height }
-  const place = restoreFor(pendingView, size, elements)
-  pendingView = null
-  if (!place) {
-    lastView = null
-    queueMicrotask(() => api.scrollToContent(undefined, { fitToContent: true }))
-    return true
-  }
-  lastView = viewOf({ ...place, ...size })
-  const there = Math.abs(st.zoom.value - place.zoom) < 1e-6 && Math.abs(st.scrollX - place.scrollX) < 0.01 / place.zoom && Math.abs(st.scrollY - place.scrollY) < 0.01 / place.zoom
-  if (there) return false
-  queueMicrotask(() => api.updateScene({ appState: { scrollX: place.scrollX, scrollY: place.scrollY, zoom: { value: place.zoom } } }))
-  return true
-}
-
-// Tells the main process where the board is looked at, when that changes.
-// The first view seen only sets what later ones are compared with.
-function reportView(st) {
-  if (pendingView) return
-  const v = viewOf({ scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, width: st.width, height: st.height })
-  if (!v) return
-  const changed = lastView !== null && !sameView(v, lastView)
-  lastView = v
-  if (changed) kg.view(v)
+// Applies one step of the view's rules to the canvas as it now is.
+function viewStep(st) {
+  if (viewTrack.pending && !api) return
+  const r = nextView(viewTrack, { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, width: st.width, height: st.height }, elements)
+  viewTrack = r.track
+  if (r.fit) queueMicrotask(() => api.scrollToContent(undefined, { fitToContent: true }))
+  if (r.move) queueMicrotask(() => api.updateScene({ appState: { scrollX: r.move.scrollX, scrollY: r.move.scrollY, zoom: { value: r.move.zoom } } }))
+  if (r.report) kg.view(r.report)
 }
 let saveTimer = null
 let statusEl = null
@@ -1192,15 +1169,15 @@ export async function mountBoard(container) {
   // saved, or when none of it lies in the view.
   let startView = {}
   let fitAtStart = true
-  pendingView = info.view ?? null
-  if (pendingView) {
+  viewTrack = newTracker(info.view)
+  if (viewTrack.pending) {
     const r = holder.getBoundingClientRect()
     if (r.width > 0 && r.height > 0) {
-      const place = restoreFor(pendingView, { width: r.width, height: r.height }, elements)
+      const place = restoreFor(viewTrack.pending, { width: r.width, height: r.height }, elements)
       if (place) {
         startView = { scrollX: place.scrollX, scrollY: place.scrollY, zoom: { value: place.zoom } }
         fitAtStart = false
-      } else pendingView = null
+      } else viewTrack = newTracker()
     } else fitAtStart = false
   }
 
@@ -1226,7 +1203,7 @@ export async function mountBoard(container) {
       renderTopRightUI: (isMobile) => (isMobile ? fitButton(true) : null),
       onChange: (els, st) => {
         elements = els
-        if (!settleView(st)) reportView(st)
+        viewStep(st)
         // A change the app did not make is the person's: they are editing.
         const v = getSceneVersion(els)
         if (rebase) {

@@ -246,6 +246,11 @@ describe('the windows open at the last quit', () => {
     expect(asked.windows[1].front).toBe(e)
     expect(asked.windows[0].front).toBe(b)
     expect(asked.front).toBe(e)
+    // The front board is gone: the window that held it is still the one in use, in front by its next board.
+    const fallback = await startPlan({ record: { windows: [win([a, b], b), win([gone, c], gone)], front: gone }, ...fsOps })
+    expect(fallback).toEqual({ windows: [win([a, b], b), win([c], c)], front: c })
+    const asked2 = await startPlan({ record: { windows: [win([a], a), win([gone, c], gone)], front: gone }, asks: [{ board: e, front: true }], ...fsOps })
+    expect(asked2.windows[1].boards).toEqual([c, e])
     // A board of a name already listed is passed over, and a window left with none is not opened.
     const twin = await makeBoard('c', { where: join(folder, 'x') })
     expect(await startPlan({ record: { windows: [win([c], c)], front: c }, asks: [{ board: twin, front: true }], ...fsOps })).toEqual({ windows: [win([c], c)], front: c })

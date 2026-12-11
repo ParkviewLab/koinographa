@@ -185,7 +185,7 @@ describe('the views held for the open boards', () => {
     // A view carried to a new place by the move is not written again at the old one.
     keeper.report(1, v(3))
     expect(keeper.latest(1)).toEqual(v(3))
-    keeper.carried(1)
+    keeper.carried(1, keeper.latest(1))
     await wait(60)
     expect(saves).toHaveLength(2)
     // A tab that is gone is forgotten.
@@ -194,6 +194,48 @@ describe('the views held for the open boards', () => {
     await wait(60)
     expect(saves).toHaveLength(2)
     expect(keeper.latest(1)).toBeNull()
+  })
+
+  it('wait, on flush, for a write already under way', async () => {
+    const order = []
+    let release
+    const gate = new Promise((r) => (release = r))
+    const keeper = createViewKeeper({
+      drawingOf: () => '/b/A.excalidraw',
+      save: async () => {
+        order.push('start')
+        await gate
+        order.push('end')
+      },
+      delay: 5,
+    })
+    keeper.report(1, v(1))
+    await wait(30)
+    expect(order).toEqual(['start'])
+    const flushed = keeper.flush([1]).then(() => order.push('flushed'))
+    await wait(20)
+    expect(order).toEqual(['start'])
+    release()
+    await flushed
+    expect(order).toEqual(['start', 'end', 'flushed'])
+    keeper.forget(1)
+  })
+
+  it('keep a view reported while it was being carried to another drawing', async () => {
+    const saves = []
+    const keeper = createViewKeeper({ drawingOf: () => '/b/B.excalidraw', save: async (e) => void saves.push(e), delay: 10000 })
+    keeper.report(1, v(1))
+    const carried = keeper.latest(1)
+    keeper.report(1, v(2))
+    keeper.carried(1, carried)
+    await keeper.flush([1])
+    expect(saves).toEqual([[['/b/B.excalidraw', v(2)]]])
+    // The view carried and unchanged is not written again.
+    const now = keeper.latest(1)
+    keeper.carried(1, now)
+    await keeper.flush([1])
+    expect(saves).toHaveLength(1)
+    keeper.forget(1)
   })
 
   it('are tried again when a write fails, and ignore a view that is not one', async () => {
@@ -232,13 +274,17 @@ describe('the views held for the open boards', () => {
 })
 
 describe('a board opened', () => {
-  it('has the same drawing and side-car whatever view is kept for it', async () => {
+  it('is given the view saved for it, or none, and its files are not changed by opening', async () => {
     const a = await board('A')
     const before = [await readFile(a, 'utf8'), await readFile(pairOf(a).sidecar, 'utf8')]
+    const none = createSlot(a, { send: () => {} })
+    expect((await none.open()).view).toBeNull()
+    none.close()
     await saveViews([[a, v(5)]])
     const slot = createSlot(a, { send: () => {} })
     const info = await slot.open()
     expect(info.error).toBeUndefined()
+    expect(info.view).toEqual(v(5))
     slot.close()
     expect([await readFile(a, 'utf8'), await readFile(pairOf(a).sidecar, 'utf8')]).toEqual(before)
   })

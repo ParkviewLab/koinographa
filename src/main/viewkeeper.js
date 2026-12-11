@@ -19,11 +19,11 @@ import { cleanView } from './views.js'
 export const VIEW_DELAY_MS = 500
 
 export function createViewKeeper({ drawingOf, save, delay = VIEW_DELAY_MS }) {
-  const held = new Map() // tab id → { view, dirty, timer }
+  const held = new Map() // tab id → { view, dirty, timer, writing }
 
   const entry = (id) => {
     let e = held.get(id)
-    if (!e) held.set(id, (e = { view: null, dirty: false, timer: null }))
+    if (!e) held.set(id, (e = { view: null, dirty: false, timer: null, writing: null }))
     return e
   }
 
@@ -48,14 +48,25 @@ export function createViewKeeper({ drawingOf, save, delay = VIEW_DELAY_MS }) {
   async function write(ids) {
     const batch = take(ids)
     if (!batch.length) return
-    try {
-      await save(batch.map((b) => b.entry))
-    } catch {
-      // Not written: still to be, at the next report or flush.
-      for (const b of batch) {
-        const e = held.get(b.id)
-        if (e) e.dirty = true
+    const done = (async () => {
+      try {
+        await save(batch.map((b) => b.entry))
+      } catch {
+        // Not written: still to be, at the next report or flush.
+        for (const b of batch) {
+          const e = held.get(b.id)
+          if (e) e.dirty = true
+        }
       }
+    })()
+    for (const b of batch) {
+      const e = held.get(b.id)
+      if (e) e.writing = done
+    }
+    await done
+    for (const b of batch) {
+      const e = held.get(b.id)
+      if (e?.writing === done) e.writing = null
     }
   }
 
@@ -87,15 +98,20 @@ export function createViewKeeper({ drawingOf, save, delay = VIEW_DELAY_MS }) {
       arm(id)
     },
     // The tab's views not yet written are written now (before its board
-    // closes).
-    flush: (ids) => write([...ids]),
+    // closes), and a write under way for them is waited for.
+    async flush(ids) {
+      const list = [...ids]
+      await Promise.all(list.map((id) => held.get(id)?.writing))
+      await write(list)
+    },
     // The last view reported for a tab, written or not.
     latest: (id) => held.get(id)?.view ?? null,
-    // The tab's view has been carried to another drawing, and is not to be
-    // written again as it is.
-    carried(id) {
+    // The tab's view `view` (as `latest` answered) has been carried to another
+    // drawing, and is not to be written again as it is; a view reported since
+    // is still to be written.
+    carried(id, view) {
       const e = held.get(id)
-      if (e) e.dirty = false
+      if (e && e.view === view) e.dirty = false
     },
     forget,
   }

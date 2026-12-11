@@ -4,7 +4,7 @@
 // A board's view: the zoom and centre point kept and restored on a canvas of
 // any size, and the check that a restored view shows something of the drawing.
 import { describe, it, expect } from 'vitest'
-import { viewOf, scrollFor, restoreFor, showsAnything, sameView, MIN_ZOOM, MAX_ZOOM } from '../src/renderer/src/viewing.js'
+import { viewOf, scrollFor, restoreFor, showsAnything, sameView, newTracker, nextView, MIN_ZOOM, MAX_ZOOM } from '../src/renderer/src/viewing.js'
 
 const box = (id, x, y, width, height, extra = {}) => ({ id, type: 'rectangle', x, y, width, height, isDeleted: false, ...extra })
 
@@ -70,6 +70,18 @@ describe('whether a view shows anything of the drawing', () => {
     expect(showsAnything([{ ...bar, angle: 0 }], at(190, 150), { width: 20, height: 20 })).toBe(false)
   })
 
+  it('turns every piece of a stroke or a many-pointed line about the element’s centre', () => {
+    // A horizontal stroke of 400 units, turned a quarter turn about its centre, stands upright at x of about 200.
+    const stroke = { id: 's', type: 'freedraw', x: 0, y: 0, width: 400, height: 1, points: [[0, 0], [100, 0], [200, 0], [300, 0], [400, 0]], angle: Math.PI / 2, isDeleted: false }
+    const around = { width: 20, height: 20 }
+    expect(showsAnything([stroke], at(190, 150), around)).toBe(true)
+    expect(showsAnything([stroke], at(190, -190), around)).toBe(true)
+    expect(showsAnything([stroke], at(350, 0), around)).toBe(false)
+    // Unturned, it lies along y of about 0 instead.
+    expect(showsAnything([{ ...stroke, angle: 0 }], at(190, 150), around)).toBe(false)
+    expect(showsAnything([{ ...stroke, angle: 0 }], at(350, -10), around)).toBe(true)
+  })
+
   it('restores a view with even one shape in it, and otherwise says to fit', () => {
     const els = [box('a', 0, 0, 100, 100), box('far', 5000, 5000, 100, 100)]
     const view = { zoom: 1, x: 50, y: 50 }
@@ -88,5 +100,83 @@ describe('whether a view shows anything of the drawing', () => {
     const view = { zoom: 1, x: 0, y: 0 }
     expect(restoreFor(view, { width: 800, height: 600 }, els)).toBeNull()
     expect(restoreFor(view, { width: 2400, height: 600 }, els)).not.toBeNull()
+  })
+})
+
+describe('what is done at each state of the canvas', () => {
+  const els = [box('a', 0, 0, 100, 100)]
+  const saved = { zoom: 1, x: 50, y: 50 }
+  const state = (scrollX, scrollY, zoom, width, height) => ({ scrollX, scrollY, zoom, width, height })
+
+  it('puts a saved view in place once the canvas has a size, and reports nothing', () => {
+    const r = nextView(newTracker(saved), state(0, 0, 1, 800, 600), els)
+    expect(r.move).toEqual({ scrollX: 350, scrollY: 250, zoom: 1 })
+    expect(r.fit).toBe(false)
+    expect(r.report).toBeNull()
+    expect(r.track.pending).toBeNull()
+    // Seen again as put in place: nothing to do, nothing to tell.
+    const again = nextView(r.track, state(350, 250, 1, 800, 600), els)
+    expect(again).toMatchObject({ move: null, fit: false, report: null })
+  })
+
+  it('does not move a view already in place from the first frame', () => {
+    const r = nextView(newTracker(saved), state(350, 250, 1, 800, 600), els)
+    expect(r).toMatchObject({ move: null, fit: false, report: null })
+  })
+
+  it('waits while the canvas has no size, and is not fitted for want of one', () => {
+    const t = newTracker(saved)
+    const r = nextView(t, state(0, 0, 1, 0, 0), els)
+    expect(r).toMatchObject({ move: null, fit: false, report: null })
+    expect(r.track).toBe(t)
+    const later = nextView(r.track, state(0, 0, 1, 800, 600), els)
+    expect(later.move).toEqual({ scrollX: 350, scrollY: 250, zoom: 1 })
+  })
+
+  it('fits when the saved view shows nothing of the drawing, at the size the canvas has', () => {
+    const r = nextView(newTracker({ zoom: 1, x: 9000, y: 9000 }), state(0, 0, 1, 800, 600), els)
+    expect(r).toMatchObject({ fit: true, move: null, report: null })
+    // The fit that follows sets what later views are compared with, and is not reported.
+    const fitted = nextView(r.track, state(-20, -10, 4, 800, 600), els)
+    expect(fitted.report).toBeNull()
+    expect(nextView(fitted.track, state(-30, -10, 4, 800, 600), els).report).not.toBeNull()
+  })
+
+  it('with no view saved, takes the first view seen as the one to compare with, then reports changes', () => {
+    const first = nextView(newTracker(), state(-20, -10, 2, 800, 600), els)
+    expect(first.report).toBeNull()
+    expect(first.move).toBeNull()
+    const panned = nextView(first.track, state(-120, -10, 2, 800, 600), els)
+    expect(panned.report).toEqual(viewOf({ scrollX: -120, scrollY: -10, zoom: 2, width: 800, height: 600 }))
+    expect(nextView(panned.track, state(-120, -10, 2, 800, 600), els).report).toBeNull()
+    // A change that does not move the view is not one.
+    expect(nextView(panned.track, state(-120, -10, 2, 800, 600), els).report).toBeNull()
+  })
+
+  it('keeps the saved centre at the middle through resizes until the person pans, without reporting them', () => {
+    let r = nextView(newTracker(saved), state(0, 0, 1, 800, 600), els)
+    let track = r.track
+    // The window grows (full screen, maximised): the scroll is kept by the editor, so the centre drifts; it is put back.
+    r = nextView(track, state(350, 250, 1, 1600, 1000), els)
+    expect(r.report).toBeNull()
+    expect(r.move).toEqual({ scrollX: 750, scrollY: 450, zoom: 1 })
+    track = r.track
+    // The editor's report of what was put in place changes nothing.
+    r = nextView(track, state(750, 450, 1, 1600, 1000), els)
+    expect(r).toMatchObject({ move: null, report: null })
+    // Another resize before that report arrived: put back for the size it has now.
+    r = nextView(track, state(350, 250, 1, 1200, 800), els)
+    expect(r.move).toEqual({ scrollX: 550, scrollY: 350, zoom: 1 })
+    expect(r.report).toBeNull()
+    track = r.track
+    // The person pans: that is reported, and the centre is kept no longer.
+    r = nextView(track, state(500, 350, 1, 1200, 800), els)
+    expect(r.report).toEqual({ zoom: 1, x: 100, y: 50 })
+    expect(r.track.anchor).toBeNull()
+    r = nextView(r.track, state(500, 350, 1, 1600, 1000), els)
+    expect(r).toMatchObject({ move: null })
+    // A zoom is a change of view too.
+    const z = nextView(nextView(newTracker(saved), state(350, 250, 1, 800, 600), els).track, state(350, 250, 2, 800, 600), els)
+    expect(z.report).not.toBeNull()
   })
 })

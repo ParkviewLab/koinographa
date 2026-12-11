@@ -36,7 +36,7 @@ import { loadBoardSessions, loadAttachedNames } from './boardsessions.js'
 import { moveRequests, writeAppMarker, clearAppMarkerSync, showDir, takeShowAsks } from './requests.js'
 import { createRegistry, openCheck, openIfFree, openPlanned, settleEvery, createRecorder, clashMessage, renameRefusal, takeAsks, startPlan, readOpenRecord, saveOpenRecord, snapshotOf } from './tabs.js'
 import { createSlot } from './slot.js'
-import { getView, saveViews, moveView, pruneViews } from './views.js'
+import { saveViews, moveView, pruneViews } from './views.js'
 import { createViewKeeper } from './viewkeeper.js'
 import { DEFAULT_SIZE, recordBounds, windowOptions } from './windowplace.js'
 import { dropOutcome, createDropTracker, DROP_WAIT_MS } from './tabdrop.js'
@@ -650,9 +650,14 @@ async function saveAs(tabId) {
       // A draft saved elsewhere takes its attachments and waiting requests.
       await follow(p.drawing, target, tabId)
     } else {
-      // The board stays where it was; the new one is given its view as well.
-      await moveView(p.drawing, target, { keep: true, latest: viewKeeper.latest(tabId) }).catch(() => {})
-      viewKeeper.carried(tabId)
+      // The board stays where it was; the new one is given its view as well,
+      // and the old one's is brought up to date.
+      const latest = viewKeeper.latest(tabId)
+      try {
+        if (latest) await saveViews([[p.drawing, latest]])
+        await moveView(p.drawing, target, { keep: true, latest })
+        viewKeeper.carried(tabId, latest)
+      } catch {}
     }
     await placed(tabId, target, warning, base)
   } finally {
@@ -740,17 +745,28 @@ async function placed(tabId, target, warning = null, base = null) {
 }
 
 // A board's attachments, the requests waiting for it and its view follow it to
-// its new place. A failure is reported, not taken for a failure of the move.
+// its new place. A failure is reported, not taken for a failure of the move;
+// the view is moved on its own, so that settings that cannot be read do not
+// keep it behind.
 async function follow(from, to, tabId) {
+  const told = async (what, err) => {
+    const text = `The board moved, but its ${what} could not follow it: ${err.message}`
+    if (tabId != null) sendTo(tabId, 'board:status', { text, error: true })
+    else await box(windowOfTab(current()), { type: 'warning', message: text })
+  }
   try {
     await moveAttachments(from, to)
     await moveRequests(from, to)
-    await moveView(from, to, { latest: tabId != null ? viewKeeper.latest(tabId) : null })
-    if (tabId != null) viewKeeper.carried(tabId)
   } catch (err) {
-    const text = `The board moved, but its attachments, waiting requests or view could not follow it: ${err.message}`
-    if (tabId != null) sendTo(tabId, 'board:status', { text, error: true })
-    else await box(windowOfTab(current()), { type: 'warning', message: text })
+    await told('attachments or waiting requests', err)
+  }
+  try {
+    // The view taken at the moment of the move; one reported meanwhile stays to be written.
+    const latest = tabId != null ? viewKeeper.latest(tabId) : null
+    await moveView(from, to, { latest })
+    if (tabId != null) viewKeeper.carried(tabId, latest)
+  } catch (err) {
+    await told('view', err)
   }
 }
 
@@ -1246,12 +1262,7 @@ function registerIpc() {
     return slot && slot.admits(token) ? fn(slot) : Promise.reject(new Error('This page no longer shows that board; the change was not written.'))
   }
   // The board as the page opens it, with the view it was left in.
-  ipcMain.handle('board:open', async (e) => {
-    const slot = slotFor(e)
-    if (!slot) return null
-    const info = await slot.open()
-    return { ...info, view: await getView(slot.drawing).catch(() => null) }
-  })
+  ipcMain.handle('board:open', async (e) => (await slotFor(e)?.open()) ?? null)
   // The page reports where its board is looked at, as it changes.
   ipcMain.on('board:view', (e, token, view) => {
     const tabId = tabOfSender(e.sender)
@@ -1401,6 +1412,9 @@ app.on('before-quit', (e) => {
       if (!go) ending = false
     }
     if (!go) return
+    // A window moved or resized in the last moments is recorded before the
+    // record is frozen.
+    await record().catch(() => {})
     quitting = true
     app.quit()
   })

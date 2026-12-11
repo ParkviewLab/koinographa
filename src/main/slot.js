@@ -16,6 +16,7 @@ import { watch } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { openBoard } from './board.js'
 import { isDraft } from './files.js'
+import { getView } from './views.js'
 import { createGate } from './gate.js'
 import { settleHeld } from './held.js'
 import { requestsDir } from './requests.js'
@@ -123,7 +124,8 @@ export function createSlot(drawing, { send, flushTimeoutMs = 10000, askTimeoutMs
       const generation = gate.next()
       ready = false
       try {
-        return { ...describe(), generation, ...(await board.load()) }
+        // With the view the board was left in, if one is kept.
+        return { ...describe(), generation, view: await getView(board.paths.drawing).catch(() => null), ...(await board.load()) }
       } catch (err) {
         return { ...describe(), generation, error: err.message }
       }

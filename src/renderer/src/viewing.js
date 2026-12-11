@@ -37,21 +37,25 @@ export function sameView(a, b) {
   return Math.abs(a.zoom - b.zoom) < 1e-6 && Math.abs(a.x - b.x) * a.zoom < 0.01 && Math.abs(a.y - b.y) * a.zoom < 0.01
 }
 
-// The box an element occupies, turned about its centre by its angle.
-function turned(e, box) {
-  if (!e.angle || box.length !== 1) return box
-  const [b] = box
-  const cx = b.x + b.width / 2
-  const cy = b.y + b.height / 2
+// The boxes an element occupies, each turned about the element's centre by
+// its angle (a bounding box of the turned corners).
+function turned(e, boxes) {
+  if (!e.angle) return boxes
+  const cx = e.x + e.width / 2
+  const cy = e.y + e.height / 2
   const c = Math.cos(e.angle)
   const s = Math.sin(e.angle)
-  const xs = []
-  const ys = []
-  for (const [px, py] of [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]]) {
-    xs.push(cx + (px - cx) * c - (py - cy) * s)
-    ys.push(cy + (px - cx) * s + (py - cy) * c)
-  }
-  return [{ x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }]
+  return boxes.map((b) => {
+    const xs = []
+    const ys = []
+    for (const [px, py] of [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]]) {
+      xs.push(cx + (px - cx) * c - (py - cy) * s)
+      ys.push(cy + (px - cx) * s + (py - cy) * c)
+    }
+    const x = Math.min(...xs)
+    const y = Math.min(...ys)
+    return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }
+  })
 }
 
 // Whether any shape not deleted lies, wholly or in part, in the scene
@@ -75,4 +79,56 @@ export function restoreFor(view, size, elements) {
   if (!view || !real(size)) return null
   const scroll = scrollFor(view, size)
   return showsAnything(elements, scroll, size) ? scroll : null
+}
+
+// ---- what the page does with each state of the canvas ----
+
+const near = (st, p) => Math.abs(st.zoom - p.zoom) < 1e-6 && Math.abs(st.scrollX - p.scrollX) < 0.01 / p.zoom && Math.abs(st.scrollY - p.scrollY) < 0.01 / p.zoom
+const placeOf = (p) => ({ scrollX: p.scrollX, scrollY: p.scrollY, zoom: p.zoom })
+
+// A new tracker for a board opened with `saved` (a view or null). `pending`
+// is the saved view still to be put in place; `anchor` the view put in place,
+// whose centre is kept at the centre of the canvas through resizes until the
+// person first pans or zooms (a window made full screen or maximised after
+// the view was restored grows the canvas, and Excalidraw keeps the scroll, so
+// the centre would drift); `expected` is what the canvas then shows; `last`
+// the view last seen, which later ones are compared with.
+export const newTracker = (saved = null) => ({ pending: saved ?? null, anchor: null, expected: null, last: null })
+
+// One step, for the canvas state `st` (`scrollX`, `scrollY`, `zoom` as a
+// number, `width`, `height`) and the drawing's `elements`. Answers the tracker
+// afterwards and what is to be done: `move` (a `{ scrollX, scrollY, zoom }` to
+// put in place), `fit` (zoom to the whole drawing), `report` (a view to tell
+// the main process, because the person or the app changed it). A view put in
+// place, or kept at the centre through a resize, is never reported, nor is the
+// first view seen, so that opening a board writes nothing.
+export function nextView(t, st, elements) {
+  const real = st.width > 0 && st.height > 0
+  const size = { width: st.width, height: st.height }
+  const none = { move: null, fit: false, report: null }
+  if (t.pending) {
+    if (!real) return { track: t, ...none }
+    const place = restoreFor(t.pending, size, elements)
+    if (!place) return { track: { pending: null, anchor: null, expected: null, last: null }, ...none, fit: true }
+    const track = { pending: null, anchor: t.pending, expected: { ...placeOf(place), ...size }, last: viewOf({ ...place, ...size }) }
+    return { track, ...none, move: near(st, place) ? null : placeOf(place) }
+  }
+  if (t.anchor && real) {
+    const e = t.expected
+    const resized = st.width !== e.width || st.height !== e.height
+    const unmoved = near(st, e)
+    if (unmoved && !resized) return { track: t, ...none }
+    if (resized) {
+      // The canvas changed size (and, if the scroll is not what was put in
+      // place, a state in between): the saved centre goes back to the middle.
+      const place = scrollFor(t.anchor, size)
+      return { track: { ...t, expected: { ...placeOf(place), ...size } }, ...none, move: placeOf(place) }
+    }
+    // The view moved with the canvas as it was: the person's (or the app's).
+    t = { ...t, anchor: null, expected: null }
+  }
+  const v = real ? viewOf({ scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom, ...size }) : null
+  if (!v) return { track: t, ...none }
+  const changed = t.last !== null && !sameView(v, t.last)
+  return { track: { ...t, last: v }, ...none, report: changed ? v : null }
 }
