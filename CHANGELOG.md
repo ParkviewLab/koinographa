@@ -4,6 +4,20 @@ All notable changes to this project are recorded here.
 
 ## [Unreleased]
 
+## [v0.3.0] - 2026-12-10
+
+### Highlights
+
+Koinographa now reopens as it was left on each machine: each board's zoom and centre point are kept per-machine in `~/.koinographa/views.json` rather than in the board's files, and every window is restored with its tabs in order, its front tab, its bounds and whether it was maximised or in full screen. Boards with no saved view, or whose saved view would show none of the drawing, open centred on the drawing instead, and stay centred as the canvas changes size until the first pan or zoom. A view follows its board through Rename, Move To and a draft's first save; views of deleted drawings are pruned at start, a window placed on a screen no longer attached opens on the primary one, and under Wayland no window position is recorded or applied.
+
+### Features
+
+- Reopen boards and windows as they were left (#37)
+
+### Bug fixes
+
+- Centre a board opened with no view again when its window changes size (#38)
+
 ## [v0.2.1] - 2026-12-09
 
 ### Highlights

@@ -1,6 +1,6 @@
 {
   "name": "koinographa",
-  "version": "0.2.2-dev0",
+  "version": "0.3.1-dev0",
   "description": "A board shared by a person and AI agents: drawings with questions and notes, kept as files",
   "desktopName": "koinographa.desktop",
   "homepage": "https://github.com/ParkviewLab/koinographa#readme",
