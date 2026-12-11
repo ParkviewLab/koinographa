@@ -150,7 +150,7 @@ describe('what is done at each state of the canvas', () => {
     // Frames before the fit is drawn are not reported.
     expect(nextView(r.track, state(0, 0, 1, 800, 600), els)).toMatchObject({ fit: false, move: null, report: null })
     // The fit, once drawn, sets what later views are compared with, and is not reported.
-    const fitted = settleFit(r.track, state(-20, -10, 4, 800, 600))
+    const fitted = settleFit(r.track, state(-20, -10, 4, 800, 600), r.track.fitting.token)
     expect(nextView(fitted, state(-20, -10, 4, 800, 600), els)).toMatchObject({ fit: false, move: null, report: null })
     expect(nextView(fitted, state(-30, -10, 4, 800, 600), els).report).not.toBeNull()
   })
@@ -161,7 +161,7 @@ describe('what is done at each state of the canvas', () => {
     expect(nextView(t, state(0, 0, 1, 0, 0), els)).toMatchObject({ fit: false, move: null, report: null })
     const first = nextView(t, state(-20, -10, 2, 800, 600), els)
     expect(first).toMatchObject({ fit: true, move: null, report: null })
-    const fitted = settleFit(first.track, state(-20, -10, 2, 800, 600))
+    const fitted = settleFit(first.track, state(-20, -10, 2, 800, 600), first.track.fitting.token)
     const panned = nextView(fitted, state(-120, -10, 2, 800, 600), els)
     expect(panned.report).toEqual(viewOf({ scrollX: -120, scrollY: -10, zoom: 2, width: 800, height: 600 }))
     expect(panned.track.fitting).toBeNull()
@@ -171,7 +171,7 @@ describe('what is done at each state of the canvas', () => {
 
   it('fits a fitted board again when its canvas grows before the first pan, and reports none of it', () => {
     const first = nextView(newTracker(), state(-20, -10, 2, 800, 600), els)
-    let t = settleFit(first.track, state(-20, -10, 2, 800, 600))
+    let t = settleFit(first.track, state(-20, -10, 2, 800, 600), first.track.fitting.token)
     // The window becomes full screen: the canvas grows with the scroll unchanged.
     let r = nextView(t, state(-20, -10, 2, 1600, 1000), els)
     expect(r).toMatchObject({ fit: true, move: null, report: null })
@@ -180,7 +180,7 @@ describe('what is done at each state of the canvas', () => {
     // A further size before the fit is drawn: fitted again for that size.
     r = nextView(r.track, state(-20, -10, 2, 1700, 1100), els)
     expect(r).toMatchObject({ fit: true, report: null })
-    t = settleFit(r.track, state(-200, -150, 3, 1700, 1100))
+    t = settleFit(r.track, state(-200, -150, 3, 1700, 1100), r.track.fitting.token)
     expect(nextView(t, state(-200, -150, 3, 1700, 1100), els)).toMatchObject({ fit: false, move: null, report: null })
     // After the person's first pan, a resize is no longer met with a fit.
     const panned = nextView(t, state(-250, -150, 3, 1700, 1100), els)
@@ -188,12 +188,31 @@ describe('what is done at each state of the canvas', () => {
     expect(nextView(panned.track, state(-250, -150, 3, 800, 600), els).fit).toBe(false)
   })
 
-  it('settles a fit only while one is awaited and the canvas has a size', () => {
+  it('settles only the latest fit asked for, and only while one is awaited', () => {
     const t = newTracker()
-    expect(settleFit(t, state(-20, -10, 2, 800, 600))).toBe(t)
-    const asked = nextView(t, state(-20, -10, 2, 800, 600), els).track
-    expect(settleFit(asked, state(0, 0, 1, 0, 0))).toBe(asked)
+    expect(settleFit(t, state(-20, -10, 2, 800, 600), t.fitting.token)).toBe(t)
+    const a = nextView(t, state(-20, -10, 2, 800, 600), els).track
+    // The canvas grows before the first fit is settled: a second fit is asked for.
+    const b = nextView(a, state(-20, -10, 2, 1600, 1000), els)
+    expect(b.fit).toBe(true)
+    // The first fit's settle comes late and is ignored; the second's is taken.
+    expect(settleFit(b.track, state(-20, -10, 2, 1600, 1000), a.fitting.token)).toBe(b.track)
+    const settled = settleFit(b.track, state(-420, -210, 2, 1600, 1000), b.track.fitting.token)
+    expect(settled.fitting).toMatchObject({ awaiting: false, expected: { scrollX: -420, scrollY: -210, zoom: 2, width: 1600, height: 1000 } })
+    // And the second fit, seen drawn, is not taken for the person's move.
+    expect(nextView(settled, state(-420, -210, 2, 1600, 1000), els)).toMatchObject({ fit: false, move: null, report: null })
     expect(newTracker({ zoom: 1, x: 0, y: 0 }).fitting).toBeNull()
+  })
+
+  it('fits again at the next frame with a size when a fit is settled on a canvas with none', () => {
+    const a = nextView(newTracker(), state(-20, -10, 2, 800, 600), els).track
+    const lost = settleFit(a, state(0, 0, 1, 0, 0), a.fitting.token)
+    expect(lost.fitting.awaiting).toBe(false)
+    // Back at the same size: fitted again, not left waiting for a settle that will not come.
+    const again = nextView(lost, state(-20, -10, 2, 800, 600), els)
+    expect(again.fit).toBe(true)
+    const done = settleFit(again.track, state(-20, -10, 2, 800, 600), again.track.fitting.token)
+    expect(nextView(done, state(-120, -10, 2, 800, 600), els).report).not.toBeNull()
   })
 
   it('keeps the saved centre at the middle through resizes until the person pans, without reporting them', () => {

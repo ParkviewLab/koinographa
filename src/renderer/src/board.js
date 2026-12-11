@@ -60,18 +60,22 @@ function viewStep(st) {
   if (viewTrack.pending && !api) return
   const r = nextView(viewTrack, { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, width: st.width, height: st.height }, elements)
   viewTrack = r.track
-  if (r.fit)
+  if (r.fit) {
+    const token = viewTrack.fitting?.token
     queueMicrotask(() => {
-      api.scrollToContent(undefined, { fitToContent: true })
+      // As when a board opens with no view: the drawing centred, at its zoom.
+      api.scrollToContent()
       // Once the fit has been drawn, what it shows is what later views are
-      // compared with (two frames, so that the editor's state has caught up).
+      // compared with (two frames, so that the editor's state has caught up);
+      // only the latest fit asked for is settled.
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
           const s = api.getAppState()
-          viewTrack = settleFit(viewTrack, { scrollX: s.scrollX, scrollY: s.scrollY, zoom: s.zoom.value, width: s.width, height: s.height })
+          viewTrack = settleFit(viewTrack, { scrollX: s.scrollX, scrollY: s.scrollY, zoom: s.zoom.value, width: s.width, height: s.height }, token)
         }),
       )
     })
+  }
   if (r.move) queueMicrotask(() => api.updateScene({ appState: { scrollX: r.move.scrollX, scrollY: r.move.scrollY, zoom: { value: r.move.zoom } } }))
   if (r.report) kg.view(r.report)
 }
