@@ -293,7 +293,7 @@ What is kept is the zoom and the scene point at the centre of the view, not the 
 
 There is one view for a board. Ground: a board is in one tab at a time, and tearing a tab out into a window moves the tab, with its board, so a view per window would have nothing to tell it from the view per board.
 
-A view that would show nothing of the drawing is not restored: the board opens fitted, as a board with no view does. A view with even one shape in it (one not deleted) is restored as left. Ground: the drawing may have been changed elsewhere whilst the board was closed (by an agent, or on another machine), and a view of empty canvas is worse than a fitted one. The Fit button stays.
+A view that would show nothing of the drawing is not restored: the board opens centred on its drawing, as a board with no view does. A view with even one shape in it (one not deleted) is restored as left. Ground: the drawing may have been changed elsewhere whilst the board was closed (by an agent, or on another machine), and a view of empty canvas is worse than a centred one. The Fit button stays.
 
 The windows are kept with their tabs, the order of the tabs, the front tab of each window, the front window, each window's size and position, and whether it is maximised or in full screen. Ground: GNOME's developer guide lists a window's size, maximised state and full-screen state among the states an application is to save; Apple's guidelines ask that windows be restored in the state and place in which they were left; and Electron's own window-state feature saves both by default (Electron 43 has none built in, so the app keeps them itself).
 
