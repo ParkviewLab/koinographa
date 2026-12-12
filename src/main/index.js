@@ -24,6 +24,7 @@ import { mkdir } from 'node:fs/promises'
 import { VERSION } from './version.js'
 import { ICON, setDockIcon } from './icon.js'
 import { helpMenu } from './legal.js'
+import { installAgentPlugin, registerAgentIpc } from './agentSetup.js'
 import { home, pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, movePair, DRAWING, SIDECAR } from './files.js'
 import { loadSettings, updateSettings, noteRecent as recordRecent } from './settings.js'
 import { createChime } from './chime.js'
@@ -1427,6 +1428,10 @@ app.whenReady().then(() => {
   setDockIcon()
   refuseNetwork()
   registerIpc()
+  registerAgentIpc()
+  // The plugin for Claude Code is copied to the app's data folder at each
+  // start, before anything reads it (Help > Agent Set-up).
+  installAgentPlugin().catch(() => {})
   pruneViews().catch(() => {})
   command(launch)
   watchHome()
