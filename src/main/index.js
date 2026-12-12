@@ -19,7 +19,7 @@
 
 import { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, dialog, Menu, shell, session, screen } from 'electron'
 import { join, basename } from 'node:path'
-import { watch } from 'node:fs'
+import { watch, mkdirSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { VERSION } from './version.js'
 import { ICON, setDockIcon } from './icon.js'
@@ -1393,7 +1393,11 @@ if (!first) app.quit()
 // whose marketplace each names differently (see "Agent Set-up" in
 // docs/decisions.md). It is set after the lock, which stays the installed
 // app's, so that the two still never run at once (they serve one port).
-if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), `${app.getName()}-dev`))
+if (!app.isPackaged) {
+  const dev = join(app.getPath('appData'), `${app.getName()}-dev`)
+  mkdirSync(dev, { recursive: true })
+  app.setPath('userData', dev)
+}
 app.on('second-instance', () => {
   const w = focusedWindow()
   if (!w) return command(launch)
