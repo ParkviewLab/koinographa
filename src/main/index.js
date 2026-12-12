@@ -1388,6 +1388,12 @@ async function launch() {
 // whose window in use comes to the front, so that two never write one board.
 const first = app.requestSingleInstanceLock()
 if (!first) app.quit()
+// A run from source keeps Electron's own folder apart from the installed app's,
+// so that the two never share the plugin's copy (`<userData>/claude-plugin`),
+// whose marketplace each names differently (see "Agent Set-up" in
+// docs/decisions.md). It is set after the lock, which stays the installed
+// app's, so that the two still never run at once (they serve one port).
+if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), `${app.getName()}-dev`))
 app.on('second-instance', () => {
   const w = focusedWindow()
   if (!w) return command(launch)
