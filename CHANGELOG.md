@@ -4,6 +4,20 @@ All notable changes to this project are recorded here.
 
 ## [Unreleased]
 
+## [v0.4.0] - 2026-12-12
+
+### Highlights
+
+A new Help, Agent Set-up… window installs and updates Koinographa's bundled Claude Code plugin: it reports whether Claude Code was found and where, which configuration folder was read, and whether the plugin is missing, turned off, at another version or registered from another folder, with an Install or Update button that runs Claude Code's own commands and shows their output. The commands are also listed for running by hand, and nothing but Claude Code writes in its configuration folder; earlier installations made from the app's resources are moved to a copy kept under the app's user data folder, and a plugin that was turned off stays turned off. A run from source now keeps its own user data folder, so it cannot overwrite the installed app's copy. The README's status section was updated for the previous release.
+
+### Features
+
+- Help, Agent Set-up… installs and updates the Claude Code plugin (#41)
+
+### Docs
+
+- README status for 0.3.0 (#40)
+
 ## [v0.3.0] - 2026-12-10
 
 ### Highlights
