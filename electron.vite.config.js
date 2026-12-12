@@ -90,8 +90,9 @@ const pluginFolder = {
 export default defineConfig({
   main: { plugins: [pluginFolder], build: { externalizeDeps: false } },
   // Three pages: a board's, one per tab, a window's tab bar, and the Settings
-  // window's, each with its own preload.
-  preload: { build: { externalizeDeps: false, rollupOptions: { input: { index: resolve('src/preload/index.js'), tabbar: resolve('src/preload/tabbar.js'), settings: resolve('src/preload/settings.js') } } } },
+  // window's, each with its own preload; and the preload of the Agent Set-up
+  // window, whose page is made by the main process.
+  preload: { build: { externalizeDeps: false, rollupOptions: { input: { index: resolve('src/preload/index.js'), tabbar: resolve('src/preload/tabbar.js'), settings: resolve('src/preload/settings.js'), agentSetup: resolve('src/preload/agentSetup.js') } } } },
   renderer: {
     plugins: [excalidrawFonts, boardFullLayout, boardImageColours],
     build: {

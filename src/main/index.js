@@ -19,11 +19,12 @@
 
 import { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, dialog, Menu, shell, session, screen } from 'electron'
 import { join, basename } from 'node:path'
-import { watch } from 'node:fs'
+import { watch, mkdirSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { VERSION } from './version.js'
 import { ICON, setDockIcon } from './icon.js'
 import { helpMenu } from './legal.js'
+import { installAgentPlugin, registerAgentIpc } from './agentSetup.js'
 import { home, pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, movePair, DRAWING, SIDECAR } from './files.js'
 import { loadSettings, updateSettings, noteRecent as recordRecent } from './settings.js'
 import { createChime } from './chime.js'
@@ -1387,6 +1388,16 @@ async function launch() {
 // whose window in use comes to the front, so that two never write one board.
 const first = app.requestSingleInstanceLock()
 if (!first) app.quit()
+// A run from source keeps Electron's own folder apart from the installed app's,
+// so that the two never share the plugin's copy (`<userData>/claude-plugin`),
+// whose marketplace each names differently (see "Agent Set-up" in
+// docs/decisions.md). It is set after the lock, which stays the installed
+// app's, so that the two still never run at once (they serve one port).
+if (!app.isPackaged) {
+  const dev = join(app.getPath('appData'), `${app.getName()}-dev`)
+  mkdirSync(dev, { recursive: true })
+  app.setPath('userData', dev)
+}
 app.on('second-instance', () => {
   const w = focusedWindow()
   if (!w) return command(launch)
@@ -1427,6 +1438,10 @@ app.whenReady().then(() => {
   setDockIcon()
   refuseNetwork()
   registerIpc()
+  registerAgentIpc()
+  // The plugin for Claude Code is copied to the app's data folder at each
+  // start, before anything reads it (Help > Agent Set-up).
+  installAgentPlugin().catch(() => {})
   pruneViews().catch(() => {})
   command(launch)
   watchHome()
