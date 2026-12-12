@@ -83,32 +83,40 @@ An agent reads and changes a board through three tools, `board_read`, `board_cha
 
 ### Installing the plugin
 
-The application carries the plugin as a local marketplace, named `koinographa`, in a folder named `plugin` among its resources. From a terminal, add the marketplace and install the plugin.
+Choose Help > Agent Set-up…. The window shows whether Claude Code is found (its `claude` command, and where), which Claude Code configuration folder it read, and the state of the plugin: not installed, turned off, installed at a version other than the application's, or installed from a folder other than the application's own. Where Claude Code is found and the plugin is not installed, is at another version, or comes from another folder, a button, Install or Update, runs Claude Code's own plugin commands, shows what they print, and reads the state again. A plugin that is turned off is turned on in Claude Code (the `/plugin` command in a session), not by the button. Claude Code must be restarted, or `/reload-plugins` run in a session, for sessions to see the change. Koinographa itself changes nothing in Claude Code's configuration folder: only Claude Code's commands do, and only when one clicks the button.
+
+At each start Koinographa copies the plugin to a folder of its own, `~/Library/Application Support/koinographa/claude-plugin` on macOS and `~/.config/koinographa/claude-plugin` on Ubuntu, and Claude Code reads it from there. The folder is the same for the `.deb` package and the AppImage, and it does not change when the application is moved, updated or started again, which the AppImage's own folder does at every start. The window names the folder and lists the commands, for a terminal, in case one prefers to run them by hand. The marketplace and the plugin are both named `koinographa`.
 
 On macOS:
 
 ```
-claude plugin marketplace add /Applications/Koinographa.app/Contents/Resources/plugin
+claude plugin marketplace add "$HOME/Library/Application Support/koinographa/claude-plugin"
 claude plugin install koinographa@koinographa
 ```
 
-On Ubuntu, from the `.deb` package:
+On Ubuntu, from the `.deb` package or the AppImage alike:
 
 ```
-claude plugin marketplace add /opt/Koinographa/resources/plugin
+claude plugin marketplace add ~/.config/koinographa/claude-plugin
 claude plugin install koinographa@koinographa
 ```
 
-On Ubuntu, from the AppImage, which has no fixed folder of its own: make it executable, unpack it, and add the unpacked marketplace. Keep the unpacked folder where it is for as long as the plugin is in use.
+After Koinographa has been updated, bring the plugin level with it:
 
 ```
-chmod +x koinographa-*.AppImage
-./koinographa-*.AppImage --appimage-extract
-claude plugin marketplace add "$PWD/squashfs-root/resources/plugin"
+claude plugin marketplace update koinographa
+claude plugin update koinographa@koinographa
+```
+
+An installation made earlier, by hand from the application's own resources (`Contents/Resources/plugin` on macOS, `resources/plugin` on Ubuntu), shows in the window as installed from another folder, and Update moves it to the copy above. By hand, the move is made by removing the marketplace, adding the copy, and installing the plugin again, since removing a marketplace uninstalls its plugins:
+
+```
+claude plugin marketplace remove koinographa
+claude plugin marketplace add "$HOME/Library/Application Support/koinographa/claude-plugin"
 claude plugin install koinographa@koinographa
 ```
 
-Adding `--scope local` to the install command limits the plugin to the repository in which the command is run. The installation changes Claude Code's own settings only; nothing is written into `~/.claude/CLAUDE.md`.
+Adding `--scope local` to the install command limits the plugin to the repository in which the command is run; the window reads only installations for the user, so such an installation shows there as not installed. The installation changes Claude Code's own settings only; nothing is written into `~/.claude/CLAUDE.md`.
 
 The plugin needs no Node.js: its hooks are bash scripts that use `ps` and `curl`. macOS has both; on Ubuntu, the `.deb` package installs `curl` with Koinographa, and with the AppImage, install it (`sudo apt install curl`) if it is missing. A session started whilst Koinographa is closed is still recorded, and is known to Koinographa when it opens; its watcher waits, asking again every few seconds, until Koinographa is open, and ends when the session's Claude Code ends. If another program already uses port 35877, Koinographa says so once at its start, and carries on without the board tools.
 
