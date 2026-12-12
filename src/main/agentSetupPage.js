@@ -39,7 +39,7 @@ const PLUGIN_LINES = {
   newer: (s) => 'Installed at version ' + s.plugin.installedVersion + ', which is newer than this app (version ' + s.plugin.version + '). Nothing to update here.',
   ok: (s) => 'Installed, version ' + s.plugin.installedVersion + ', the version this Koinographa carries.' + (s.marketplace && s.marketplace.state === 'elsewhere' ? ' It comes from another folder; Update moves it to this copy.' : ''),
 }
-const OFF = ' It is turned off: turn it on in Claude Code (the /plugin command in a session); Install and Update do not turn it on.'
+const OFF = ' It is turned off: turn it on in Claude Code (the /plugin command in a session); Install and Update do not turn it on, and leave it off.'
 
 function render(s) {
   $('claude').textContent = s.claude
@@ -118,7 +118,7 @@ export function agentSetupPage() {
 <div class="block"><pre id="install"></pre><button data-copy="install">Copy</button></div>
 <p>After an update of Koinographa, update it:</p>
 <div class="block"><pre id="update"></pre><button data-copy="update">Copy</button></div>
-<p>If Claude Code already has a marketplace named <code class="market">koinographa</code> from another folder, remove it and add this one before either of the above (the button does this itself):</p>
+<p>If Claude Code already has a marketplace named <code class="market">koinographa</code> from another folder, remove it, add this one and install the plugin afresh, in place of either of the above, since removing the marketplace uninstalls the plugin (the button does this itself):</p>
 <div class="block"><pre id="move"></pre><button data-copy="move">Copy</button></div>
 <p id="note" class="muted"></p>
 </main>

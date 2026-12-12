@@ -17,7 +17,7 @@
 // No Electron import: the app's folders are passed in, so the module is tested
 // as plain Node. Ported from Scrinotia's src/main/agentPlugin.js.
 
-import { readFile, writeFile, readdir, mkdir, rename, rm, rmdir, stat } from 'node:fs/promises'
+import { readFile, writeFile, readdir, mkdir, rename, rm, rmdir, stat, chmod } from 'node:fs/promises'
 import { join, dirname, relative, delimiter, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { compareVersions } from './compareversions.js'
@@ -37,12 +37,16 @@ async function filesUnder(dir) {
 
 // Writes a file by a temporary name moved over the old one, so that nothing
 // reads it half written. A file that already holds these bytes is left alone.
-async function put(file, data) {
+// `mode` is the shipped file's, so that a script stays executable.
+async function put(file, data, mode) {
   const old = await readFile(file).catch(() => null)
-  if (old && Buffer.compare(old, data) === 0) return
+  if (old && Buffer.compare(old, data) === 0) {
+    if (mode !== undefined) await chmod(file, mode).catch(() => {})
+    return
+  }
   await mkdir(dirname(file), { recursive: true })
   const tmp = `${file}.tmp-${process.pid}`
-  await writeFile(tmp, data)
+  await writeFile(tmp, data, mode !== undefined ? { mode } : undefined)
   await rename(tmp, file)
 }
 
@@ -51,7 +55,7 @@ async function put(file, data) {
 // from `to`, which is the app's own.
 export async function writeMarketplace(from, to) {
   const shipped = await filesUnder(from)
-  for (const rel of shipped) await put(join(to, rel), await readFile(join(from, rel)))
+  for (const rel of shipped) await put(join(to, rel), await readFile(join(from, rel)), (await stat(join(from, rel))).mode & 0o777)
   for (const rel of await filesUnder(to).catch(() => [])) if (!shipped.includes(rel)) await rm(join(to, rel), { force: true })
   await pruneEmpty(to)
 }
@@ -175,6 +179,7 @@ const ARGS = (market) => ({
   refresh: ['plugin', 'marketplace', 'update', market],
   install: ['plugin', 'install', pluginId(market)],
   update: ['plugin', 'update', pluginId(market)],
+  disable: ['plugin', 'disable', pluginId(market)],
 })
 
 // The commands for an `action` ('install' or 'update') given where Claude Code
@@ -182,14 +187,16 @@ const ARGS = (market) => ({
 // is added where Claude Code has no marketplace of the name, the marketplace
 // is refreshed where it already points at the folder, and one that points
 // elsewhere is removed and added again, so that the plugin always comes from
-// the folder Koinographa keeps.
-export function commandPlan(action, folder, marketplace, market) {
+// the folder Koinographa keeps. `disabled` is whether the person has turned
+// the plugin off, which a move keeps.
+export function commandPlan(action, folder, marketplace, market, disabled = false) {
   const args = ARGS(market)
   const step = action === 'update' ? args.update : args.install
   if (marketplace === 'same') return [args.refresh, step]
   // Removing a marketplace uninstalls its plugins (Claude Code, 2026-12-12), so
-  // after a remove the plugin is installed afresh, whatever the action.
-  if (marketplace === 'elsewhere') return [args.remove, args.add(folder), args.install]
+  // after a remove the plugin is installed afresh, whatever the action; and the
+  // fresh install turns it on, so a plugin that was off is turned off again.
+  if (marketplace === 'elsewhere') return [args.remove, args.add(folder), args.install, ...(disabled ? [args.disable] : [])]
   return [args.add(folder), step]
 }
 
@@ -202,7 +209,7 @@ export function commandTexts(folder, market, platform = process.platform) {
   return {
     install: text(commandPlan('install', folder, 'absent', market)),
     update: text(commandPlan('update', folder, 'same', market)),
-    move: text([args.remove, args.add(folder)]),
+    move: text([args.remove, args.add(folder), args.install]),
   }
 }
 

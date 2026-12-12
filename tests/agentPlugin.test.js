@@ -108,6 +108,18 @@ describe('writeMarketplace', () => {
     expect(changed.map((f) => f.slice(to.length + 1)).sort()).toEqual([join('.claude-plugin', 'marketplace.json'), join('koinographa', '.claude-plugin', 'plugin.json')])
   })
 
+  it('keeps a shipped script executable, and makes an existing copy of it executable again', async () => {
+    const shipped = await shippedPlugin()
+    const script = join('koinographa', 'hooks', 'session-start.sh')
+    await writeFile(join(shipped, script), '#!/bin/bash\n', { mode: 0o755 })
+    await chmod(join(shipped, script), 0o755)
+    const to = await tmp()
+    await writeMarketplace(shipped, to)
+    expect((await stat(join(to, script))).mode & 0o777).toBe(0o755)
+    await chmod(join(to, script), 0o644)
+    await writeMarketplace(shipped, to)
+    expect((await stat(join(to, script))).mode & 0o777).toBe(0o755)
+  })
   it('removes a file no longer shipped and leaves no temporary file', async () => {
     const shipped = await shippedPlugin()
     const to = await tmp()
@@ -271,11 +283,18 @@ describe('the commands', () => {
     expect(commandPlan('update', '/data/claude-plugin', 'absent', 'koinographa')).toEqual([add, update])
     expect(commandPlan('update', '/data/claude-plugin', 'elsewhere', 'koinographa')).toEqual([remove, add, install])
   })
+  it('keep a plugin the person turned off turned off when a move reinstalls it', () => {
+    const disable = ['plugin', 'disable', 'koinographa@koinographa']
+    expect(commandPlan('update', '/data/claude-plugin', 'elsewhere', 'koinographa', true)).toEqual([remove, add, install, disable])
+    expect(commandPlan('install', '/data/claude-plugin', 'elsewhere', 'koinographa', true)).toEqual([remove, add, install, disable])
+    // No remove, nothing reinstalled: Claude Code keeps the plugin off by itself.
+    expect(commandPlan('update', '/data/claude-plugin', 'same', 'koinographa', true)).toEqual([refresh, update])
+  })
   it('are listed as text, with the move', () => {
     expect(commandTexts('/data/claude-plugin', 'koinographa', 'linux')).toEqual({
       install: 'claude plugin marketplace add /data/claude-plugin\nclaude plugin install koinographa@koinographa',
       update: 'claude plugin marketplace update koinographa\nclaude plugin update koinographa@koinographa',
-      move: 'claude plugin marketplace remove koinographa\nclaude plugin marketplace add /data/claude-plugin',
+      move: 'claude plugin marketplace remove koinographa\nclaude plugin marketplace add /data/claude-plugin\nclaude plugin install koinographa@koinographa',
     })
   })
   it('quote a folder whose name has a space, as macOS\'s Application Support does', () => {
@@ -305,7 +324,7 @@ describe('in the marketplace of a local build, koinographa-dev', () => {
     expect(commandPlan('install', '/f', 'absent', dev)).toEqual([['plugin', 'marketplace', 'add', '/f'], ['plugin', 'install', 'koinographa@koinographa-dev']])
     expect(commandPlan('update', '/f', 'same', dev)).toEqual([['plugin', 'marketplace', 'update', dev], ['plugin', 'update', 'koinographa@koinographa-dev']])
     expect(commandPlan('update', '/f', 'elsewhere', dev)).toEqual([['plugin', 'marketplace', 'remove', dev], ['plugin', 'marketplace', 'add', '/f'], ['plugin', 'install', 'koinographa@koinographa-dev']])
-    expect(commandTexts('/f', dev, 'linux').move).toBe('claude plugin marketplace remove koinographa-dev\nclaude plugin marketplace add /f')
+    expect(commandTexts('/f', dev, 'linux').move).toBe('claude plugin marketplace remove koinographa-dev\nclaude plugin marketplace add /f\nclaude plugin install koinographa@koinographa-dev')
   })
   it('reads the install and the marketplace under that name only', async () => {
     const d = await claudeDir({ installed: stamp, market: dev, marketplaces: { [dev]: { source: { source: 'directory', path: '/data/p' } } } })

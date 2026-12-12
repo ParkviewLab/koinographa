@@ -81,13 +81,13 @@ describe('Agent Set-up page', () => {
   it('lists the move of a marketplace from another folder, and shows a note about % where there is one', async () => {
     const withNote = { ...state({ state: 'missing' }), note: 'The folder\'s path contains %' }
     const { $ } = await open(withNote)
-    expect($('move').textContent).toBe('claude plugin marketplace remove koinographa\nclaude plugin marketplace add /data/claude-plugin')
+    expect($('move').textContent).toBe('claude plugin marketplace remove koinographa\nclaude plugin marketplace add /data/claude-plugin\nclaude plugin install koinographa@koinographa')
     expect($('note').textContent).toContain('contains %')
   })
   it('names the marketplace of a local build in the commands and the text about moving it', async () => {
     const { $ } = await open(state({ state: 'missing' }, undefined, 'koinographa-dev'))
     expect($('install').textContent).toBe('claude plugin marketplace add /data/claude-plugin\nclaude plugin install koinographa@koinographa-dev')
-    expect($('move').textContent).toBe('claude plugin marketplace remove koinographa-dev\nclaude plugin marketplace add /data/claude-plugin')
+    expect($('move').textContent).toBe('claude plugin marketplace remove koinographa-dev\nclaude plugin marketplace add /data/claude-plugin\nclaude plugin install koinographa@koinographa-dev')
     expect(Array.from($('move').ownerDocument.querySelectorAll('.market')).map((e) => e.textContent)).toEqual(['koinographa-dev'])
   })
   it('says an installation from another folder, at the right version, is moved by Update, and offers it', async () => {

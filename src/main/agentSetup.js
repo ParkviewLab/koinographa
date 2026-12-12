@@ -81,7 +81,7 @@ export async function performInstall() {
   // Read again: a copy made just now may name another marketplace or version.
   const before = await currentState()
   if (!before.action) return { ok: false, output: 'Nothing to run.\n', state: before }
-  const result = await runCommands(before.claude.path, commandPlan(before.action, before.folder, before.marketplace.state, before.market))
+  const result = await runCommands(before.claude.path, commandPlan(before.action, before.folder, before.marketplace.state, before.market, before.plugin.disabled))
   return { ...result, state: await currentState() }
 }
 
