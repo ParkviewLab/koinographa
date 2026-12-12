@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { SOURCE_URL, licensesPage } from './licenses-page.js'
 import { lockDown } from './links.js'
 import { openManualWindow } from './manual.js'
+import { openAgentSetup } from './agentSetup.js'
 import { ICON } from './icon.js'
 
 // The bundle is in the app's resources when packaged, and at the project's
@@ -40,7 +41,7 @@ export function openLicensesWindow() {
 }
 
 // The Help menu: About (on macOS the application menu has it), the manual, the
-// licences window and the source code.
+// licences window, Agent Set-up and the source code.
 export function helpMenu(isMac) {
   return {
     role: 'help',
@@ -48,6 +49,7 @@ export function helpMenu(isMac) {
       ...(isMac ? [] : [{ label: 'About Koinographa', click: () => app.showAboutPanel() }]),
       { label: 'Koinographa Manual', click: () => openManualWindow() },
       { label: 'Open Source Licenses…', click: () => openLicensesWindow() },
+      { label: 'Agent Set-up…', click: () => openAgentSetup() },
       { label: 'Source Code on GitHub', click: () => shell.openExternal(SOURCE_URL) },
     ],
   }
