@@ -4,6 +4,20 @@ All notable changes to this project are recorded here.
 
 ## [Unreleased]
 
+## [v0.5.0] - 2026-12-12
+
+### Highlights
+
+This release adds an `--agent-setup` command-line switch that installs or updates Koinographa's Claude Code plugin without opening a window, running the same code as the Install or Update button in Help > Agent Set-up. It prints a single line of JSON describing the plugin state and the commands it ran, exits 0 when the plugin is current afterwards and 1 when it is not, and leaves an already-open app untouched, so a workstation's set-up and update programs can call it directly. The manual, README, and `docs/decisions.md` have been updated to cover the switch.
+
+### Features
+
+- --agent-setup installs or updates the plugin without a window (#44)
+
+### Docs
+
+- README status for 0.4.0 (#43)
+
 ## [v0.4.0] - 2026-12-12
 
 ### Highlights
