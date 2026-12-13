@@ -19,9 +19,9 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, stat, chmod } from 'node:
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
-const fake = vi.hoisted(() => ({ appPath: '', userData: '' }))
+const fake = vi.hoisted(() => ({ appPath: '', userData: '', exit: null }))
 vi.mock('electron', () => ({
-  app: { isPackaged: false, getAppPath: () => fake.appPath, getPath: () => fake.userData },
+  app: { isPackaged: false, getAppPath: () => fake.appPath, getPath: () => fake.userData, exit: (code) => fake.exit?.(code) },
   BrowserWindow: class {},
   ipcMain: { handle() {} },
   shell: {},
@@ -29,7 +29,7 @@ vi.mock('electron', () => ({
 // The icon is an asset import that only the build resolves.
 vi.mock('../src/main/icon.js', () => ({ ICON: '' }))
 
-const { installAgentPlugin, currentState, performInstall } = await import('../src/main/agentSetup.js')
+const { installAgentPlugin, currentState, performInstall, runAgentSetup, agentSetupMain } = await import('../src/main/agentSetup.js')
 const { pluginId } = await import('../src/main/agentPlugin.js')
 
 // The plugin as `npm run build` assembles it, in out/plugin/ of a fake app
@@ -216,5 +216,161 @@ describe.skipIf(process.platform === 'win32').each([
     // which shows that the check above would have caught a run made anywhere else.
     await performInstall()
     expect(Object.keys(await treeOf(config))).toContain(join(config, 'touched'))
+  })
+  // --agent-setup. The stand-in here also does what Claude Code would to its
+  // files, so that the state read afterwards shows the plugin installed.
+  const actingClaude = async ({ fail = false, failOn = null } = {}) => {
+    const claude = join(home, '.local', 'bin', 'claude')
+    const plugins = join(config, 'plugins')
+    await writeFile(
+      claude,
+      `#!/bin/sh
+cat >/dev/null
+echo "$@" >> "${log}"
+${fail ? 'echo "marketplace not reachable" >&2; exit 1' : ''}
+${failOn ? `if [ "$2" = "${failOn}" ]; then echo "could not ${failOn}" >&2; exit 1; fi` : ''}
+mkdir -p "${plugins}"
+case "$2 $3" in
+  "marketplace add") printf '{"${market}":{"source":{"source":"directory","path":"%s"}}}' "$4" > "${plugins}/known_marketplaces.json" ;;
+  "marketplace remove") rm -f "${plugins}/known_marketplaces.json" "${plugins}/installed_plugins.json" ;;
+esac
+case "$2" in
+  install|update) printf '{"version":2,"plugins":{"${id}":[{"scope":"user","version":"${version}"}]}}' > "${plugins}/installed_plugins.json" ;;
+esac
+`,
+    )
+    await chmod(claude, 0o755)
+  }
+
+  it('--agent-setup updates as the button does, and reports the plugin current', async () => {
+    await actingClaude()
+    await installAgentPlugin()
+    const folder = join(fake.userData, 'claude-plugin')
+    await settle({ installed: '0.0.1', marketplace: folder })
+    const r = await runAgentSetup({ appVersion: '1.2.0' })
+    expect(await ran()).toEqual([`plugin marketplace update ${market}`, `plugin update ${id}`])
+    expect(r).toEqual({
+      app: 'koinographa',
+      appVersion: '1.2.0',
+      pluginBefore: '0.0.1',
+      pluginAfter: version,
+      state: 'version',
+      marketplace: 'same',
+      disabled: false,
+      action: 'update',
+      commands: [
+        { args: `plugin marketplace update ${market}`, ok: true },
+        { args: `plugin update ${id}`, ok: true },
+      ],
+      ok: true,
+    })
+  })
+
+  it('--agent-setup installs from nothing, copying the plugin first', async () => {
+    await actingClaude()
+    await settle()
+    const r = await runAgentSetup({ appVersion: '1.2.0' })
+    const folder = join(fake.userData, 'claude-plugin')
+    expect(await ran()).toEqual([`plugin marketplace add ${folder}`, `plugin install ${id}`])
+    expect(r).toMatchObject({ pluginBefore: null, pluginAfter: version, state: 'missing', marketplace: 'absent', action: 'install', ok: true })
+  })
+
+  it('--agent-setup moves a plugin that is turned off and keeps it off', async () => {
+    await actingClaude()
+    await settle({ installed: '0.0.1', marketplace: '/old/place' })
+    await writeFile(join(config, 'settings.json'), JSON.stringify({ enabledPlugins: { [id]: false } }))
+    const r = await runAgentSetup({ appVersion: '1.2.0' })
+    const folder = join(fake.userData, 'claude-plugin')
+    expect(await ran()).toEqual([`plugin marketplace remove ${market}`, `plugin marketplace add ${folder}`, `plugin install ${id}`, `plugin disable ${id}`])
+    expect(r).toMatchObject({ marketplace: 'elsewhere', disabled: true, ok: true })
+  })
+
+  it('--agent-setup runs nothing and is ok where the plugin is current, even without claude', async () => {
+    await installAgentPlugin()
+    await settle({ installed: version, marketplace: join(fake.userData, 'claude-plugin') })
+    process.env.HOME = join(home, 'elsewhere') // claude is no longer found
+    const r = await runAgentSetup({ appVersion: '1.2.0' })
+    expect(r).toMatchObject({ state: 'ok', action: null, commands: [], ok: true })
+    expect(await ran()).toEqual([])
+  })
+
+  it('--agent-setup fails, running nothing, where there is something to run and claude is not found', async () => {
+    await settle()
+    process.env.HOME = join(home, 'elsewhere')
+    const r = await runAgentSetup({ appVersion: '1.2.0' })
+    expect(r).toMatchObject({ state: 'missing', action: 'install', commands: [], ok: false, error: "Claude Code's claude command was not found." })
+    expect(await ran()).toEqual([])
+  })
+
+  it('--agent-setup fails at the first command that fails, and says which', async () => {
+    await actingClaude({ fail: true })
+    await installAgentPlugin()
+    await settle({ installed: '0.0.1', marketplace: join(fake.userData, 'claude-plugin') })
+    const r = await runAgentSetup({ appVersion: '1.2.0' })
+    expect(r.commands).toEqual([{ args: `plugin marketplace update ${market}`, ok: false, error: 'marketplace not reachable' }])
+    expect(r).toMatchObject({ pluginAfter: '0.0.1', ok: false, error: `claude plugin marketplace update ${market} failed: marketplace not reachable` })
+  })
+
+  it('--agent-setup fails where the last disable of a move fails, though the plugin is installed', async () => {
+    await actingClaude({ failOn: 'disable' })
+    await settle({ installed: '0.0.1', marketplace: '/old/place' })
+    await writeFile(join(config, 'settings.json'), JSON.stringify({ enabledPlugins: { [id]: false } }))
+    const r = await runAgentSetup({ appVersion: '1.2.0' })
+    expect(r.commands.map((c) => c.ok)).toEqual([true, true, true, false])
+    expect(r).toMatchObject({ pluginAfter: version, ok: false, error: `claude plugin disable ${id} failed: could not disable` })
+  })
+
+  it('--agent-setup fails where the copy fails, even with the installed plugin current', async () => {
+    await installAgentPlugin()
+    await settle({ installed: version, marketplace: join(fake.userData, 'claude-plugin') })
+    fake.appPath = join(home, 'no-such-app')
+    const r = await runAgentSetup({ appVersion: '1.2.0' })
+    expect(r).toMatchObject({ state: 'ok', commands: [], ok: false })
+    expect(r.error).toContain('could not be copied')
+  })
+
+  it('--agent-setup fails where the plugin cannot be copied', async () => {
+    fake.appPath = join(home, 'no-such-app')
+    await settle({ installed: version })
+    const r = await runAgentSetup({ appVersion: '1.2.0' })
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('could not be copied')
+    expect(await ran()).toEqual([])
+  })
+
+  it('--agent-setup prints one line and exits once it is written: 0 when current, 1 when not', async () => {
+    await actingClaude()
+    await settle()
+    const events = []
+    const write = (s, done) => (events.push(['write', s]), done())
+    await agentSetupMain({ appVersion: '1.2.0', write, exit: (code) => events.push(['exit', code]) })
+    expect(events).toHaveLength(2)
+    expect(events[0][1].endsWith('\n')).toBe(true)
+    expect(events[0][1].trim().split('\n')).toHaveLength(1)
+    expect(JSON.parse(events[0][1]).ok).toBe(true)
+    expect(events[1]).toEqual(['exit', 0])
+    // Not current: claude fails. The exit is Electron's app.exit by default,
+    // which runs no quit handler.
+    await actingClaude({ fail: true })
+    await settle({ installed: '0.0.1', marketplace: join(fake.userData, 'claude-plugin') })
+    const codes = []
+    fake.exit = (code) => codes.push(code)
+    await agentSetupMain({ appVersion: '1.2.0', write: (s, done) => done() })
+    expect(codes).toEqual([1])
+    fake.exit = null
+  })
+})
+
+// The switch's wiring in the main process, read from its source, since the
+// main process cannot be started in a test: it takes no single-instance lock,
+// so that it runs beside an open Koinographa, and the quit handler that
+// removes the app's marker does nothing in a process that holds no lock.
+describe('--agent-setup in the main process', () => {
+  it('takes no lock, and leaves the open app\'s marker alone', async () => {
+    const src = await readFile(join(import.meta.dirname, '..', 'src', 'main', 'index.js'), 'utf8')
+    expect(src).toContain("const first = agentSetupRun ? false : app.requestSingleInstanceLock()")
+    expect(src.match(/requestSingleInstanceLock/g)).toHaveLength(1)
+    expect(src).toMatch(/app\.on\('will-quit', \(\) => \{\n(\s*\/\/.*\n)*\s*if \(!first\) return\n/)
+    expect(src).toMatch(/if \(agentSetupRun\) \{\n\s*app\.dock\?\.hide\(\)\n\s*app\.whenReady\(\)\.then\(\(\) => agentSetupMain\(/)
   })
 })

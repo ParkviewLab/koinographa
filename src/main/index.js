@@ -24,7 +24,7 @@ import { mkdir } from 'node:fs/promises'
 import { VERSION } from './version.js'
 import { ICON, setDockIcon } from './icon.js'
 import { helpMenu } from './legal.js'
-import { installAgentPlugin, registerAgentIpc } from './agentSetup.js'
+import { installAgentPlugin, registerAgentIpc, agentSetupMain } from './agentSetup.js'
 import { home, pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, movePair, DRAWING, SIDECAR } from './files.js'
 import { loadSettings, updateSettings, noteRecent as recordRecent } from './settings.js'
 import { createChime } from './chime.js'
@@ -1384,10 +1384,16 @@ async function launch() {
   }
 }
 
+// `--agent-setup` installs or updates the Claude Code plugin without a window
+// and exits (see "The --agent-setup switch" in docs/decisions.md). It runs
+// beside an open Koinographa: it takes no single-instance lock, opens no
+// board, serves no board tools, and exits by app.exit, which runs none of the
+// quit handlers below (they settle boards and remove the open app's marker).
+const agentSetupRun = process.argv.includes('--agent-setup')
 // One Koinographa at a time: a second one started gives way to the first,
 // whose window in use comes to the front, so that two never write one board.
-const first = app.requestSingleInstanceLock()
-if (!first) app.quit()
+const first = agentSetupRun ? false : app.requestSingleInstanceLock()
+if (!first && !agentSetupRun) app.quit()
 // A run from source keeps Electron's own folder apart from the installed app's,
 // so that the two never share the plugin's copy (`<userData>/claude-plugin`),
 // whose marketplace each names differently (see "Agent Set-up" in
@@ -1397,6 +1403,10 @@ if (!app.isPackaged) {
   const dev = join(app.getPath('appData'), `${app.getName()}-dev`)
   mkdirSync(dev, { recursive: true })
   app.setPath('userData', dev)
+}
+if (agentSetupRun) {
+  app.dock?.hide()
+  app.whenReady().then(() => agentSetupMain({ appVersion: VERSION }))
 }
 app.on('second-instance', () => {
   const w = focusedWindow()
@@ -1464,6 +1474,8 @@ app.whenReady().then(() => {
 // The board tools' server stops, and the record of the boards open is
 // removed, so that nothing takes the app to be running.
 app.on('will-quit', () => {
+  // A second Koinographa that gave way leaves the first one's marker alone.
+  if (!first) return
   mcp.stop().catch(() => {})
   for (const w of homeWatchers) w.close()
   for (const { slot } of views.values()) slot.close()
