@@ -4,6 +4,16 @@ All notable changes to this project are recorded here.
 
 ## [Unreleased]
 
+## [v0.5.1] - 2026-12-13
+
+### Highlights
+
+`koinographa --agent-setup` now works on Linux machines with no display, such as over SSH, where it previously aborted with "Missing X server or $DISPLAY" and printed no JSON. On Linux the switch re-runs the app with `--ozone-platform=headless` and exits with that run's code; macOS and Windows are unaffected, as are command lines that already name an ozone platform.
+
+### Bug fixes
+
+- Run --agent-setup headless on Linux, so that it needs no display (#46)
+
 ## [v0.5.0] - 2026-12-12
 
 ### Highlights
