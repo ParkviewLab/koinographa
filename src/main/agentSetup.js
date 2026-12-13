@@ -13,7 +13,7 @@ import { homedir } from 'node:os'
 import { agentSetupPage } from './agentSetupPage.js'
 import { ICON } from './icon.js'
 import { lockDown } from './links.js'
-import { writeMarketplace, readPlugin, pluginStatus, marketplaceStatus, findClaude, isRunnable, commandPlan, commandTexts, actionFor, runCommands, claudeConfigDir, PLUGIN } from './agentPlugin.js'
+import { writeMarketplace, readPlugin, pluginStatus, marketplaceStatus, findClaude, isRunnable, commandPlan, commandTexts, actionFor, runCommands, claudeConfigDir, agentSetupReport, PLUGIN } from './agentPlugin.js'
 
 // The plugin's folder of its own, in the app's data folder (the same name in
 // every app of the lab, so that Claude Code reads it from one path whatever
@@ -82,7 +82,43 @@ export async function performInstall() {
   const before = await currentState()
   if (!before.action) return { ok: false, output: 'Nothing to run.\n', state: before }
   const result = await runCommands(before.claude.path, commandPlan(before.action, before.folder, before.marketplace.state, before.market, before.plugin.disabled))
-  return { ...result, state: await currentState() }
+  return { ...result, before, state: await currentState() }
+}
+
+// `--agent-setup`: what the Install or Update button does, through the same
+// code, without a window. Returns the line to print (agentSetupReport): the
+// plugin's state before and after, the commands run, and whether the plugin
+// is current. A copy that cannot be made is a failure, since Claude Code
+// would read a stale folder.
+export async function runAgentSetup({ appVersion }) {
+  try {
+    await installAgentPlugin()
+  } catch (err) {
+    const state = await currentState()
+    return agentSetupReport({ appVersion, before: state, error: `The plugin could not be copied to ${state.folder}: ${err.message}` })
+  }
+  const first = await currentState()
+  if (!first.action) return agentSetupReport({ appVersion, before: first })
+  if (!first.claude) return agentSetupReport({ appVersion, before: first, error: "Claude Code's claude command was not found." })
+  if (!first.claude.runnable) return agentSetupReport({ appVersion, before: first, error: `${first.claude.path} cannot be run without a shell.` })
+  const r = await performInstall()
+  // Where performInstall ran nothing (the copy just made left nothing to do),
+  // whether the plugin is current is read from the state alone.
+  return agentSetupReport({ appVersion, before: r.before ?? first, after: r.state, commands: r.commands ?? [], error: r.commands && !r.ok ? r.error : null })
+}
+
+// Runs the switch, prints its line on standard output and exits: 0 when the
+// plugin is current, 1 when it is not. The exit is made once the line is
+// written, so that a pipe receives all of it.
+export async function agentSetupMain({ appVersion, write = (s, done) => process.stdout.write(s, done), exit = (code) => app.exit(code) }) {
+  let report
+  try {
+    report = await runAgentSetup({ appVersion })
+  } catch (err) {
+    report = agentSetupReport({ appVersion, error: err.message })
+  }
+  write(JSON.stringify(report) + '\n', () => exit(report.ok ? 0 : 1))
+  return report
 }
 
 async function install(e) {
