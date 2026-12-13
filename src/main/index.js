@@ -24,7 +24,7 @@ import { mkdir } from 'node:fs/promises'
 import { VERSION } from './version.js'
 import { ICON, setDockIcon } from './icon.js'
 import { helpMenu } from './legal.js'
-import { installAgentPlugin, registerAgentIpc, agentSetupMain } from './agentSetup.js'
+import { installAgentPlugin, registerAgentIpc, agentSetupMain, headlessRelaunch } from './agentSetup.js'
 import { home, pairOf, isDraft, cleanName, drawingFor, readDrawing, listDrafts, occupant, removePair, exists, sameFile, saveAsTarget, draftsDir, movePair, DRAWING, SIDECAR } from './files.js'
 import { loadSettings, updateSettings, noteRecent as recordRecent } from './settings.js'
 import { createChime } from './chime.js'
@@ -1390,6 +1390,12 @@ async function launch() {
 // board, serves no board tools, and exits by app.exit, which runs none of the
 // quit handlers below (they settle boards and remove the open app's marker).
 const agentSetupRun = process.argv.includes('--agent-setup')
+// On Linux it runs again headless, so that it needs no display; this process
+// only waits for that run and exits with its code.
+if (agentSetupRun) {
+  const code = headlessRelaunch()
+  if (code !== null) process.exit(code)
+}
 // One Koinographa at a time: a second one started gives way to the first,
 // whose window in use comes to the front, so that two never write one board.
 const first = agentSetupRun ? false : app.requestSingleInstanceLock()
