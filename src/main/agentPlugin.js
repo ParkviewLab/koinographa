@@ -223,16 +223,53 @@ export const actionFor = (state, marketplace) =>
   state === 'missing' ? 'install' : state === 'version' || (state === 'ok' && marketplace === 'elsewhere') ? 'update' : null
 
 // Runs `claude` with each argument list in turn, without a shell, stopping at
-// the first that fails. `output` is what they printed, each under its command.
+// the first that fails. `output` is what they printed, each under its command;
+// `commands` is a record of each command run (its arguments as one string, and
+// whether it succeeded, with the first line of its error output where it did
+// not); `error` names the command that failed.
 export async function runCommands(claude, lists, { runCommand = run, env = process.env } = {}) {
   // A `claude` that is a script finds its interpreter on PATH, which a GUI app's lacks.
   const path = [dirname(claude), env.PATH, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean).join(delimiter)
   let output = ''
+  const commands = []
   for (const args of lists) {
     const { err, stdout, stderr } = await runCommand(claude, args, { env: { ...env, PATH: path }, timeout: 120000, maxBuffer: 4 * 1024 * 1024 })
     output += `$ claude ${args.join(' ')}\n${stdout}${stderr}`
     if (output && !output.endsWith('\n')) output += '\n'
-    if (err) return { ok: false, output: output + `Failed: ${err.message.split('\n')[0]}\n` }
+    if (err) {
+      const message = err.message.split('\n')[0]
+      const error = stderr.split('\n').map((l) => l.trim()).find(Boolean) ?? message
+      commands.push({ args: args.join(' '), ok: false, error })
+      return { ok: false, output: output + `Failed: ${message}\n`, commands, error: `claude ${args.join(' ')} failed: ${error}` }
+    }
+    commands.push({ args: args.join(' '), ok: true })
   }
-  return { ok: true, output }
+  return { ok: true, output, commands }
+}
+
+// The plugin is current when there is nothing left to run for it: installed
+// for the user at the copy's version from the app's own folder (turned off or
+// not), or newer than the app's, which is left as it is.
+export const isCurrent = (state) => !!state && actionFor(state.plugin.state, state.marketplace.state) === null
+
+// The line `--agent-setup` prints, from the state read before acting
+// (`before`, as currentState gives it), the state read afterwards (`after`),
+// the commands run, and an `error` where something stopped it. `ok` is
+// whether the plugin is current afterwards; the exit code follows it.
+export function agentSetupReport({ appVersion, before, after, commands = [], error = null }) {
+  const last = after ?? before
+  const ok = !error && isCurrent(last)
+  return {
+    app: PLUGIN,
+    appVersion,
+    pluginBefore: before?.plugin.installedVersion ?? null,
+    pluginAfter: last?.plugin.installedVersion ?? null,
+    state: before?.plugin.state ?? null,
+    marketplace: before?.marketplace.state ?? null,
+    disabled: last?.plugin.disabled ?? false,
+    action: before?.action ?? null,
+    commands,
+    ok,
+    ...(ok ? {} : { error: error ?? 'The plugin is not current.' }),
+  }
 }

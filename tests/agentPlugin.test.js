@@ -23,6 +23,8 @@ import {
   runCommands,
   claudeConfigDir,
   pluginId,
+  agentSetupReport,
+  isCurrent,
 } from '../src/main/agentPlugin.js'
 
 // The file system's writes, in order, so that the atomicity test can see how
@@ -360,6 +362,21 @@ describe.skipIf(process.platform === 'win32')('runCommands', () => {
     expect(calls).toHaveLength(1)
     expect(r.output).toContain('no such marketplace')
     expect(r.output).toContain('Failed: exit 1')
+    expect(r.commands).toEqual([{ args: 'plugin marketplace update koinographa', ok: false, error: 'no such marketplace' }])
+    expect(r.error).toBe('claude plugin marketplace update koinographa failed: no such marketplace')
+  })
+  it('records each command run, its arguments as one string', async () => {
+    const runCommand = async () => ({ err: null, stdout: '', stderr: '' })
+    const r = await runCommands('/x/claude', commandPlan('update', '/f', 'same', 'koinographa'), { runCommand })
+    expect(r.commands).toEqual([
+      { args: 'plugin marketplace update koinographa', ok: true },
+      { args: 'plugin update koinographa@koinographa', ok: true },
+    ])
+  })
+  it('gives the error\'s own first line where the command printed nothing on its error output', async () => {
+    const runCommand = async () => ({ err: new Error('spawn EACCES\nmore'), stdout: '', stderr: '' })
+    const r = await runCommands('/x/claude', [['plugin', 'install', 'x']], { runCommand })
+    expect(r.commands).toEqual([{ args: 'plugin install x', ok: false, error: 'spawn EACCES' }])
   })
   it('closes the command\'s standard input, so that a prompt reads end-of-file and cannot hang it', async () => {
     const dir = await tmp()
@@ -368,6 +385,58 @@ describe.skipIf(process.platform === 'win32')('runCommands', () => {
     await writeFile(claude, '#!/bin/sh\ncat >/dev/null\necho "read to the end"\n')
     await chmod(claude, 0o755)
     const r = await runCommands(claude, [['plugin', 'update', 'x']])
-    expect(r).toEqual({ ok: true, output: '$ claude plugin update x\nread to the end\n' })
+    expect(r).toEqual({ ok: true, output: '$ claude plugin update x\nread to the end\n', commands: [{ args: 'plugin update x', ok: true }] })
+  })
+})
+
+// The line `--agent-setup` prints, from the state before and after.
+describe('agentSetupReport', () => {
+  const state = (plugin, marketplace, { installed = null, disabled = false, version = '0.5.0' } = {}) => ({
+    plugin: { state: plugin, disabled, installedVersion: installed, version },
+    marketplace: { state: marketplace },
+    action: actionFor(plugin, marketplace),
+  })
+  const update = [
+    { args: 'plugin marketplace update koinographa', ok: true },
+    { args: 'plugin update koinographa@koinographa', ok: true },
+  ]
+
+  it('reports an update that made the plugin current, in the agreed fields and order', () => {
+    const r = agentSetupReport({ appVersion: '0.5.0', before: state('version', 'same', { installed: '0.4.0' }), after: state('ok', 'same', { installed: '0.5.0' }), commands: update })
+    expect(JSON.stringify(r)).toBe(
+      '{"app":"koinographa","appVersion":"0.5.0","pluginBefore":"0.4.0","pluginAfter":"0.5.0","state":"version","marketplace":"same","disabled":false,"action":"update","commands":[{"args":"plugin marketplace update koinographa","ok":true},{"args":"plugin update koinographa@koinographa","ok":true}],"ok":true}',
+    )
+  })
+  it('reports an install from nothing', () => {
+    const r = agentSetupReport({ appVersion: '0.5.0', before: state('missing', 'absent'), after: state('ok', 'same', { installed: '0.5.0' }), commands: [] })
+    expect(r).toMatchObject({ pluginBefore: null, pluginAfter: '0.5.0', state: 'missing', marketplace: 'absent', action: 'install', ok: true })
+  })
+  it('is ok with nothing to run where the plugin is current, or newer than the app', () => {
+    const ok = state('ok', 'same', { installed: '0.5.0' })
+    expect(agentSetupReport({ appVersion: '0.5.0', before: ok })).toMatchObject({ action: null, commands: [], ok: true, pluginAfter: '0.5.0' })
+    const newer = state('newer', 'same', { installed: '0.6.0' })
+    expect(agentSetupReport({ appVersion: '0.5.0', before: newer })).toMatchObject({ state: 'newer', action: null, ok: true })
+    expect(agentSetupReport({ appVersion: '0.5.0', before: newer }).error).toBeUndefined()
+  })
+  it('counts a plugin turned off as current, and says it is off', () => {
+    const off = state('ok', 'same', { installed: '0.5.0', disabled: true })
+    expect(agentSetupReport({ appVersion: '0.5.0', before: off })).toMatchObject({ disabled: true, ok: true })
+  })
+  it('is not ok where something stopped it, and says what', () => {
+    const r = agentSetupReport({ appVersion: '0.5.0', before: state('missing', 'absent'), error: "Claude Code's claude command was not found." })
+    expect(r).toMatchObject({ action: 'install', commands: [], ok: false, error: "Claude Code's claude command was not found.", pluginAfter: null })
+  })
+  it('is not ok where the plugin is still not current afterwards', () => {
+    const r = agentSetupReport({ appVersion: '0.5.0', before: state('version', 'same', { installed: '0.4.0' }), after: state('version', 'same', { installed: '0.4.0' }), commands: update })
+    expect(r).toMatchObject({ ok: false, error: 'The plugin is not current.' })
+  })
+  it('holds only what is known where no state could be read', () => {
+    expect(agentSetupReport({ appVersion: '0.5.0', error: 'boom' })).toEqual({ app: 'koinographa', appVersion: '0.5.0', pluginBefore: null, pluginAfter: null, state: null, marketplace: null, disabled: false, action: null, commands: [], ok: false, error: 'boom' })
+  })
+  it('takes a plugin at the right version from another folder as not current', () => {
+    expect(isCurrent(state('ok', 'elsewhere', { installed: '0.5.0' }))).toBe(false)
+    expect(isCurrent(state('ok', 'same', { installed: '0.5.0' }))).toBe(true)
+    expect(isCurrent(state('missing', 'absent'))).toBe(false)
+    expect(isCurrent(null)).toBe(false)
   })
 })
