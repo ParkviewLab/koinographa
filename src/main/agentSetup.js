@@ -10,6 +10,7 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
+import { spawnSync } from 'node:child_process'
 import { agentSetupPage } from './agentSetupPage.js'
 import { ICON } from './icon.js'
 import { lockDown } from './links.js'
@@ -105,6 +106,22 @@ export async function runAgentSetup({ appVersion }) {
   // Where performInstall ran nothing (the copy just made left nothing to do),
   // whether the plugin is current is read from the state alone.
   return agentSetupReport({ appVersion, before: r.before ?? first, after: r.state, commands: r.commands ?? [], error: r.commands && !r.ok ? r.error : null })
+}
+
+// On Linux the switch runs headless, so that it works with no display (over
+// SSH, say). Chromium picks its display platform before the main script runs,
+// so app.commandLine.appendSwitch('ozone-platform', 'headless') comes too late
+// (tried on Ubuntu, 2026-12-13: the run still aborted for want of an X
+// server). The switch therefore runs the app again with the option on its
+// command line, waits for it, and exits with its code; that run prints the
+// line. Returns the code, or null where no second run is made: elsewhere than
+// Linux, or where the command line already names a platform.
+export const HEADLESS = '--ozone-platform=headless'
+export function headlessRelaunch({ platform = process.platform, argv = process.argv, execPath = process.execPath, run = spawnSync } = {}) {
+  if (platform !== 'linux' || argv.some((a) => a.startsWith('--ozone-platform='))) return null
+  const r = run(execPath, [...argv.slice(1), HEADLESS], { stdio: 'inherit' })
+  if (r.error) process.stderr.write(`The headless run could not be started: ${r.error.message}\n`)
+  return r.status ?? 1
 }
 
 // Runs the switch, prints its line on standard output and exits: 0 when the

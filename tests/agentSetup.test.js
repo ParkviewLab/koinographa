@@ -29,7 +29,7 @@ vi.mock('electron', () => ({
 // The icon is an asset import that only the build resolves.
 vi.mock('../src/main/icon.js', () => ({ ICON: '' }))
 
-const { installAgentPlugin, currentState, performInstall, runAgentSetup, agentSetupMain } = await import('../src/main/agentSetup.js')
+const { installAgentPlugin, currentState, performInstall, runAgentSetup, agentSetupMain, headlessRelaunch, HEADLESS } = await import('../src/main/agentSetup.js')
 const { pluginId } = await import('../src/main/agentPlugin.js')
 
 // The plugin as `npm run build` assembles it, in out/plugin/ of a fake app
@@ -372,5 +372,55 @@ describe('--agent-setup in the main process', () => {
     expect(src.match(/requestSingleInstanceLock/g)).toHaveLength(1)
     expect(src).toMatch(/app\.on\('will-quit', \(\) => \{\n(\s*\/\/.*\n)*\s*if \(!first\) return\n/)
     expect(src).toMatch(/if \(agentSetupRun\) \{\n\s*app\.dock\?\.hide\(\)\n\s*app\.whenReady\(\)\.then\(\(\) => agentSetupMain\(/)
+  })
+
+  it('runs again headless before anything else, and exits with that run\'s code', async () => {
+    const src = await readFile(join(import.meta.dirname, '..', 'src', 'main', 'index.js'), 'utf8')
+    const relaunch = src.indexOf("if (agentSetupRun) {\n  const code = headlessRelaunch()\n  if (code !== null) process.exit(code)\n}")
+    expect(relaunch).toBeGreaterThan(src.indexOf("const agentSetupRun = process.argv.includes('--agent-setup')"))
+    expect(relaunch).toBeLessThan(src.indexOf('requestSingleInstanceLock'))
+    expect(relaunch).toBeLessThan(src.indexOf("app.setPath('userData'"))
+  })
+})
+
+// On Linux the switch runs the app again with Chromium's headless platform, so
+// that it needs no display; elsewhere, or where a platform is named, it does not.
+describe('headlessRelaunch', () => {
+  const runner = (result) => {
+    const calls = []
+    return { calls, run: (file, args, opts) => { calls.push({ file, args, opts }); return result } }
+  }
+
+  it('runs the app again on Linux, headless, and gives its exit code', () => {
+    const r = runner({ status: 0 })
+    expect(headlessRelaunch({ platform: 'linux', argv: ['/opt/Koinographa/koinographa', '--agent-setup'], execPath: '/opt/Koinographa/koinographa', run: r.run })).toBe(0)
+    expect(r.calls).toEqual([{ file: '/opt/Koinographa/koinographa', args: ['--agent-setup', HEADLESS], opts: { stdio: 'inherit' } }])
+    expect(HEADLESS).toBe('--ozone-platform=headless')
+  })
+
+  it('keeps every argument, the app folder of a run from source among them', () => {
+    const r = runner({ status: 1 })
+    expect(headlessRelaunch({ platform: 'linux', argv: ['/x/electron', '/x/app', '--no-sandbox', '--agent-setup'], execPath: '/x/electron', run: r.run })).toBe(1)
+    expect(r.calls[0].args).toEqual(['/x/app', '--no-sandbox', '--agent-setup', HEADLESS])
+  })
+
+  it('exits 1 when the second run was killed or could not start', () => {
+    expect(headlessRelaunch({ platform: 'linux', argv: ['/x/k', '--agent-setup'], execPath: '/x/k', run: () => ({ status: null, signal: 'SIGTERM' }) })).toBe(1)
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      expect(headlessRelaunch({ platform: 'linux', argv: ['/x/k', '--agent-setup'], execPath: '/x/k', run: () => ({ status: null, error: new Error('ENOENT') }) })).toBe(1)
+      expect(write).toHaveBeenCalledWith('The headless run could not be started: ENOENT\n')
+    } finally {
+      write.mockRestore()
+    }
+  })
+
+  it('makes no second run on macOS or Windows, or where a platform is named', () => {
+    const r = runner({ status: 0 })
+    expect(headlessRelaunch({ platform: 'darwin', argv: ['/x/k', '--agent-setup'], execPath: '/x/k', run: r.run })).toBeNull()
+    expect(headlessRelaunch({ platform: 'win32', argv: ['/x/k', '--agent-setup'], execPath: '/x/k', run: r.run })).toBeNull()
+    expect(headlessRelaunch({ platform: 'linux', argv: ['/x/k', '--agent-setup', HEADLESS], execPath: '/x/k', run: r.run })).toBeNull()
+    expect(headlessRelaunch({ platform: 'linux', argv: ['/x/k', '--agent-setup', '--ozone-platform=x11'], execPath: '/x/k', run: r.run })).toBeNull()
+    expect(r.calls).toEqual([])
   })
 })
