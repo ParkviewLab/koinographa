@@ -219,7 +219,7 @@ describe.skipIf(process.platform === 'win32').each([
   })
   // --agent-setup. The stand-in here also does what Claude Code would to its
   // files, so that the state read afterwards shows the plugin installed.
-  const actingClaude = async ({ fail = false } = {}) => {
+  const actingClaude = async ({ fail = false, failOn = null } = {}) => {
     const claude = join(home, '.local', 'bin', 'claude')
     const plugins = join(config, 'plugins')
     await writeFile(
@@ -228,6 +228,7 @@ describe.skipIf(process.platform === 'win32').each([
 cat >/dev/null
 echo "$@" >> "${log}"
 ${fail ? 'echo "marketplace not reachable" >&2; exit 1' : ''}
+${failOn ? `if [ "$2" = "${failOn}" ]; then echo "could not ${failOn}" >&2; exit 1; fi` : ''}
 mkdir -p "${plugins}"
 case "$2 $3" in
   "marketplace add") printf '{"${market}":{"source":{"source":"directory","path":"%s"}}}' "$4" > "${plugins}/known_marketplaces.json" ;;
@@ -308,6 +309,24 @@ esac
     const r = await runAgentSetup({ appVersion: '1.2.0' })
     expect(r.commands).toEqual([{ args: `plugin marketplace update ${market}`, ok: false, error: 'marketplace not reachable' }])
     expect(r).toMatchObject({ pluginAfter: '0.0.1', ok: false, error: `claude plugin marketplace update ${market} failed: marketplace not reachable` })
+  })
+
+  it('--agent-setup fails where the last disable of a move fails, though the plugin is installed', async () => {
+    await actingClaude({ failOn: 'disable' })
+    await settle({ installed: '0.0.1', marketplace: '/old/place' })
+    await writeFile(join(config, 'settings.json'), JSON.stringify({ enabledPlugins: { [id]: false } }))
+    const r = await runAgentSetup({ appVersion: '1.2.0' })
+    expect(r.commands.map((c) => c.ok)).toEqual([true, true, true, false])
+    expect(r).toMatchObject({ pluginAfter: version, ok: false, error: `claude plugin disable ${id} failed: could not disable` })
+  })
+
+  it('--agent-setup fails where the copy fails, even with the installed plugin current', async () => {
+    await installAgentPlugin()
+    await settle({ installed: version, marketplace: join(fake.userData, 'claude-plugin') })
+    fake.appPath = join(home, 'no-such-app')
+    const r = await runAgentSetup({ appVersion: '1.2.0' })
+    expect(r).toMatchObject({ state: 'ok', commands: [], ok: false })
+    expect(r.error).toContain('could not be copied')
   })
 
   it('--agent-setup fails where the plugin cannot be copied', async () => {
