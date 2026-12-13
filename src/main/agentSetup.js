@@ -110,14 +110,25 @@ export async function runAgentSetup({ appVersion }) {
 // Runs the switch, prints its line on standard output and exits: 0 when the
 // plugin is current, 1 when it is not. The exit is made once the line is
 // written, so that a pipe receives all of it.
-export async function agentSetupMain({ appVersion, write = (s, done) => process.stdout.write(s, done), exit = (code) => app.exit(code) }) {
+// A reader that has gone (a closed pipe) makes the write fail; the exit still
+// follows, and the error is caught, so that it shows no error dialog.
+const writeOut = (s, done) => {
+  process.stdout.once('error', () => done())
+  process.stdout.write(s, done)
+}
+export async function agentSetupMain({ appVersion, write = writeOut, exit = (code) => app.exit(code) }) {
   let report
   try {
     report = await runAgentSetup({ appVersion })
   } catch (err) {
     report = agentSetupReport({ appVersion, error: err.message })
   }
-  write(JSON.stringify(report) + '\n', () => exit(report.ok ? 0 : 1))
+  let exited = false
+  write(JSON.stringify(report) + '\n', () => {
+    if (exited) return
+    exited = true
+    exit(report.ok ? 0 : 1)
+  })
   return report
 }
 
