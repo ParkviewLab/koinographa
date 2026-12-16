@@ -15,6 +15,7 @@ import { watch } from 'node:fs'
 import { join, basename } from 'node:path'
 import { createHash } from 'node:crypto'
 import { INK, DEFAULT_INKS } from '../renderer/src/look.js'
+import { applyListPatch } from '../renderer/src/patch.js'
 import { pairOf, derivedDir, readDrawing, readSidecar, sidecarText, writeAtomic, movePair, exists, sameFile, removeLeftovers } from './files.js'
 
 // The board's ground, the editor's background colour.
@@ -72,11 +73,12 @@ const isPoint = (v) => isObject(v) && Number.isFinite(v.x) && Number.isFinite(v.
 // asked it, what its arm points at, and the answer once given (the agent's to
 // the person's question, the person's to the agent's). An agent's question
 // also records what it asks about: a shape's id (`shape`) or a place
-// (`point`). A picture's path (garnet-scoping's `picture`) belongs to one
+// (`point`), and, once the person's answer is sent, the time of the Review
+// that sent it (`sentAt`, the Review's `reviewAt`). A picture's path (garnet-scoping's `picture`) belongs to one
 // machine and is not kept.
 function cleanQuestion(q) {
   const agent = askedBy(q) === 'agent'
-  if (!readable(q, ['id', 'exchange'], ['text', 'about', 'follows', 'at', 'answer', 'answeredAt', ...(agent ? ['shape'] : [])], agent ? AGENT_STATUS : QUESTION_STATUS)) return null
+  if (!readable(q, ['id', 'exchange'], ['text', 'about', 'follows', 'at', 'answer', 'answeredAt', ...(agent ? ['shape', 'sentAt'] : [])], agent ? AGENT_STATUS : QUESTION_STATUS)) return null
   if (agent && q.point != null && !isPoint(q.point)) return null
   const rest = { ...q }
   delete rest.picture
@@ -239,7 +241,8 @@ export function rendition(elements, { title = null, state = NO_STATE, imagePath 
       const f = byQid.get(q.follows)
       lines.push(askedBy(f) === 'agent' ? `  follows your question [${q.follows}]` : `  follows the person's question [${q.follows}]`)
     }
-    if (sent && q.answer) lines.push(`  the person's answer: "${one(q.answer)}"`)
+    // An answer sent with the Review now asked is marked new.
+    if (sent && q.answer) lines.push(`  the person's answer${state.review && q.sentAt && q.sentAt === state.reviewAt ? ', new with this Review' : ''}: "${one(q.answer)}"`)
   }
   if (!mine.length) lines.push('- (none)')
   return lines.join('\n') + '\n'
@@ -436,14 +439,24 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
 
   // The window reports the person's signals and questions. They are kept in
   // the side-car and stated at the head of the rendition.
+  // The window sends a change to the questions or notes as a patch of the
+  // entries it changed (`questionsPatch`, `notesPatch`, from listPatch), so
+  // that what an agent added or changed meanwhile here is kept; a whole list
+  // (`questions`, `notes`) replaces the board's.
   function setState(next) {
     return run(async () => {
       const before = state
-      state = cleanState({ ...state, ...next })
-      // Asking for a review means the person has finished editing.
+      const { questionsPatch, notesPatch, ...rest } = next ?? {}
+      const merged = { ...state, ...rest }
+      if (questionsPatch) merged.questions = applyListPatch(state.questions, questionsPatch)
+      if (notesPatch) merged.notes = applyListPatch(state.notes, notesPatch)
+      state = cleanState(merged)
+      // Asking for a review means the person has finished editing. The
+      // person's answers it sends are marked with its time.
       if (state.review && !before.review) {
         state.reviewAt = now()
         state.editing = false
+        state.questions = state.questions.map((q) => (askedBy(q) === 'agent' && q.status === 'answer-sent' && !q.sentAt ? { ...q, sentAt: state.reviewAt } : q))
       }
       if (!(await writeSidecar()) && sidecarProblem) sidecarUnwritten = true
       await writeRendition()

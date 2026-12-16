@@ -22,7 +22,7 @@
 import { resolve, isAbsolute } from 'node:path'
 import { stat } from 'node:fs/promises'
 import { pairOf, drawingFor, exists, sameFile, cleanName, SIDECAR } from '../files.js'
-import { boardsOf, knownBoards, boardsNamed, newSessionBoard } from '../attachments.js'
+import { attach, boardsOf, knownBoards, boardsNamed, newSessionBoard } from '../attachments.js'
 import { readBoard, answerOnDisk } from '../agentside.js'
 import { writeRequest, waitOutcome, appState, pendingRequests, askToShow, MAX_IMAGE_BYTES } from '../requests.js'
 
@@ -62,7 +62,7 @@ export const TOOLS = [
   {
     name: 'board_answer',
     description:
-      "Answers the person's signals on a Koinographa board, and asks the person questions there: answers (to questions asked on the board, by id), reviewed (the board has been read; clears the Review request), notes (one-line notes pinned to shapes instead of stopping to ask), questions (questions for the person about the board, drawn as balloons; the person answers each on the board, and the answers reach you with the next Review). Carried out at once, by Koinographa when the board is open there and in its files otherwise; it never opens a board or brings one to the front. Without a board, acts on the one board attached to this session. " + KOINO,
+      "Answers the person's signals on a Koinographa board, and asks the person questions there: answers (to questions asked on the board, by id), reviewed (the board has been read; clears the Review request), notes (one-line notes pinned to shapes instead of stopping to ask), questions (questions for the person about the board, drawn as balloons; the person answers each on the board, and the answers reach you with the next Review, the board being attached to this session for it). Carried out at once, by Koinographa when the board is open there and in its files otherwise; it never opens a board or brings one to the front. Without a board, acts on the one board attached to this session. " + KOINO,
     inputSchema: {
       type: 'object',
       properties: {
@@ -70,7 +70,7 @@ export const TOOLS = [
         answers: { type: 'array', description: 'Answers to questions asked on the board, by question id (q…): a few lines each, placed as a note "Agent: …" joined to the question.', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } } } },
         reviewed: { type: 'boolean' },
         notes: { type: 'array', description: 'One-line notes to pin to a shape instead of stopping to ask: { on: "shape:<id>", text: "Assumed: …" }. Carry on without waiting; the answer comes as a signal.', items: { type: 'object', properties: { on: { type: 'string' }, text: { type: 'string' } } } },
-        questions: { type: 'array', description: 'Questions for the person about the board, each drawn at once as a balloon in your colours with its arm pointing at what it asks about: { text, and one of on: "shape:<id>" (a shape on the board), x and y (a place on the board), or follows: "q…" (a question sent on the board, the person\'s or your own, followed up in its exchange) }. The person answers on the board; the answers are sent with the next Review, and board_read lists them under "## Your questions". Ask a question for the person about a board here, never as plain text on the board.', items: { type: 'object', properties: { text: { type: 'string' }, on: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, follows: { type: 'string' } } } },
+        questions: { type: 'array', description: 'Questions for the person about the board, each drawn as a balloon in your colours with its arm pointing at what it asks about: { text, and one of on: "shape:<id>" (a shape on the board), x and y (a place on the board), or follows: "q…" (a question sent on the board, the person\'s or your own, followed up in its exchange) }. Drawn at once on a board open in Koinographa, and when the board is next opened otherwise. The person answers on the board; the answers are sent with the next Review, and board_read lists them under "## Your questions". The board is attached to this session, if it was not, so that the Review wakes it. Ask a question for the person about a board here, never as plain text on the board.', items: { type: 'object', properties: { text: { type: 'string' }, on: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, follows: { type: 'string' } } } },
       },
     },
   },
@@ -192,11 +192,15 @@ export function createTools({ context, waitMs = 4000, openMs = 3000 }) {
   // Sends a request to the app and waits for its outcome when the app has
   // the board open; otherwise leaves it waiting, `why` saying why.
   async function send(board, request, why) {
+    return (await sendFor(board, request, why)).text
+  }
+  // As send, with the outcome (null when there is none yet).
+  async function sendFor(board, request, why) {
     const open = await openEntry(await appState(), board)
     const id = await writeRequest(board, request)
-    if (!open) return `Queued: ${why}, so the change waits and is made when this board is next opened in Koinographa. Until then board_read shows the board without it.`
+    if (!open) return { text: `Queued: ${why}, so the change waits and is made when this board is next opened in Koinographa. Until then board_read shows the board without it.`, outcome: null }
     const o = await waitOutcome(board, id, waitMs)
-    return o ? describeOutcome(o) : 'Sent: Koinographa has not answered within four seconds. The request is kept and is carried out when the app reads it.'
+    return { text: o ? describeOutcome(o) : 'Sent: Koinographa has not answered within four seconds. The request is kept and is carried out when the app reads it.', outcome: o }
   }
 
   // Images are checked before they are sent, so that a wrong path is reported
@@ -308,13 +312,28 @@ export function createTools({ context, waitMs = 4000, openMs = 3000 }) {
     if (t.none) return `Refused: no Koinographa board is named and none is attached to ${whose(ctx)}. Name the board to answer on with "board" (its path or its name).`
     if (t.several) return listing(t.several)
     if (!Object.keys(request).length) return `${header(t.board)}\nNothing to answer.`
-    // A Review wakes only the sessions the board is attached to: an agent that
-    // asks on a board not attached to its session is told so.
-    const unattached = request.questions && !(await attachedTo(ctx, t.board)) ? `\nThis board is not attached to ${whose(ctx)}, so the person's Review will not wake it: read the board again later for the answers, or ask the person to attach the board to this session (Board menu).` : ''
     // Never opens a board: carried out by the app when the board is open
     // there, in front or not, and in its side-car otherwise.
-    if (await openEntry(await appState(), t.board)) return `${header(t.board)}\n${await send(t.board, request, 'Koinographa closed the board')}${unattached}`
-    return `${header(t.board)}\n${describeOutcome(await answerOnDisk(t.board, request))}${unattached}`
+    let r
+    if (await openEntry(await appState(), t.board)) r = await sendFor(t.board, request, 'Koinographa closed the board')
+    else {
+      const o = await answerOnDisk(t.board, request)
+      r = { text: describeOutcome(o), outcome: o }
+    }
+    return `${header(t.board)}\n${r.text}${await attachForAnswers(ctx, t.board, request, r.outcome)}`
+  }
+
+  // A Review wakes only the sessions a board is attached to, so a board on
+  // which an agent asks the person a question is attached to its session
+  // (ruled 2026-12-15), as a board it makes is; the reply says so when it was
+  // not attached already. A client with no session cannot be woken, and is
+  // told so.
+  async function attachForAnswers(ctx, board, request, outcome) {
+    if (!request.questions || (outcome && !(Number(outcome.asked) > 0))) return ''
+    if (await attachedTo(ctx, board)) return ''
+    if (!ctx.session) return `\nThis board is not attached to ${whose(ctx)}, so the person's Review will not wake it: read the board again later for the answers.`
+    await attach({ board, session: ctx.session })
+    return '\nThe board is now attached to this session, so that the Review that brings the person\'s answers wakes it.'
   }
 
   // Whether `board` is attached to the session of `ctx`.

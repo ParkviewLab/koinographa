@@ -11,7 +11,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, Footer, CaptureUpdateAction, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, qidOfPiece, lostQuestions, lostDraftAnswers, unsentAnswers, answerRemoval, reviveNote, syncDraftAnswers, sendDrafts, hasAnswer, waitingQuestions, removalFrom, applyRemoval, putBackPieces, keepRecords, syncKept, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET, HANDLE } from './questions.js'
+import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, qidOfPiece, lostQuestions, lostDraftAnswers, unsentAnswers, answerRemoval, reviveNote, removedUnseen, syncDraftAnswers, sendDrafts, hasAnswer, waitingQuestions, removalFrom, applyRemoval, putBackPieces, keepRecords, syncKept, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET, HANDLE } from './questions.js'
 import { itemColours, markInks, strangeKeys, ADD_KEYS, STYLE_KEYS } from './colours.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, bump, offStyle, straighten, tag, tagged, sceneSignature, authorOf, coloursOf, faceOf } from './look.js'
 import { placeNote, estimateNote, overlapsAny, boxesOf, viewFor } from './placing.js'
@@ -22,7 +22,8 @@ import { agentNotice, nounOf, removalNotice } from './notices.js'
 import { oneAtATime } from './queue.js'
 import { shapeSize, imageSize } from './sizing.js'
 import { restoreFor, newTracker, nextView, settleFit } from './viewing.js'
-import { withRelabel, withFreeText } from './relabel.js'
+import { withRelabel, withFreeText, withNewLabel } from './relabel.js'
+import { listPatch } from './patch.js'
 import { playAgentSound } from './sound.js'
 import '@excalidraw/excalidraw/index.css'
 
@@ -317,9 +318,19 @@ function showState(s) {
   renderWaiting()
 }
 
+// The questions and notes go to the main process as the entries changed, not
+// as whole lists, so that what an agent added or changed there meanwhile is
+// not written over (patch.js).
 function setState(next) {
+  const was = boardState
   showState({ ...boardState, ...next })
-  kg.setState(next).then(showState, (err) => setStatus(`The board's state could not be saved: ${err.message}`, true))
+  const send = { ...next }
+  for (const k of ['questions', 'notes']) {
+    if (!Array.isArray(next[k])) continue
+    send[`${k}Patch`] = listPatch(was[k] ?? [], next[k])
+    delete send[k]
+  }
+  kg.setState(send).then(showState, (err) => setStatus(`The board's state could not be saved: ${err.message}`, true))
 }
 
 // Applies a change to the board in the form of the agent's requests (shapes
@@ -443,7 +454,12 @@ export function applyRequest(req, { fit = true, plainLines = false, font = NORMA
     }
     // Free text (a text with no shape round it) is reworded in place.
     if (shape && shape.type === 'text' && !shape.containerId) {
-      els = withFreeText(els, shape, String(r.text ?? ''), convertToExcalidrawElements)
+      const next = withFreeText(els, shape, String(r.text ?? ''), convertToExcalidrawElements)
+      if (!next) {
+        done.problems.push(`relabel ${r.id}: empty text; remove it instead`)
+        continue
+      }
+      els = next
       done.relabelled += 1
       continue
     }
@@ -847,9 +863,17 @@ const failedQuestions = new Set()
 const QUESTION_GAP = 40 // between an agent's balloon and what it asks about, so that its arm shows
 function placeAgentQuestions(state) {
   if (!api) return
+  // The agent's questions whose balloon the person deleted where the record
+  // stayed (in 0.5.1 or before, which keeps the record of a question it cannot
+  // read): taken out of the side-car, as the person's removal does here.
+  const gone = removedUnseen(state.questions, elements, seenQuestions)
+  if (gone.size) {
+    setState({ questions: (boardState.questions ?? []).filter((q) => !gone.has(q.id)) })
+    return
+  }
   for (const q of state.questions ?? []) {
     if (q.by !== 'agent' || failedQuestions.has(q.id)) continue
-    // Drawn already, or taken off by the person (its record is then out of the state).
+    // Drawn already (a balloon taken off here takes its record with it).
     if (seenQuestions.has(q.id) || elements.some((e) => e.id === `b-${q.id}`)) continue
     let target = null
     let box = null
@@ -1077,10 +1101,11 @@ function withAnswerNote(b, { qid, exchange, text, by }) {
   // rename a new one.
   const dead = elements.find((e) => e.id === nid && e.isDeleted)
   const deadText = dead && (dead.boundElements ?? []).find((x) => x.type === 'text')?.id
-  if (dead && !deadText) return null
   if (dead) {
     const back = reviveNote(elements, nid)
-    elements = withRelabel(back, back.find((e) => e.id === nid), deadText, text, convertToExcalidrawElements)
+    const note = back.find((e) => e.id === nid)
+    // A note whose text was emptied has none left: it is given a new one.
+    elements = deadText && back.some((e) => e.id === deadText) ? withRelabel(back, note, deadText, text, convertToExcalidrawElements) : withNewLabel(back, note, text, { fontFamily: faceOf(by), fontSize: 20, strokeColor: c.ink }, convertToExcalidrawElements)
     elements = moveAnswer(elements, nid, placeFor(size))
   } else applyRequest({ add: [{ id: nid, kind: 'rectangle', text, ...placeFor(size), width: size.width, height: size.height }] }, { fit: false, font: faceOf(by), ink: c.ink, defer: true })
   const made = live().find((e) => e.id === nid)

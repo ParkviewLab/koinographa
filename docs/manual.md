@@ -132,7 +132,7 @@ A board's questions, answers and Review go to the sessions to which the board is
 - **Board > Attach to Session** lists the running Claude Code sessions that have the Koinographa plugin (the plugin's hooks record each session), each as its title and folder, or without a title as its folder, its start time and the beginning of its id. Choosing one attaches the board in front to it; a checked entry is attached, and choosing it again detaches the board.
 - **Board > Detach** lists the sessions the board is attached to and detaches it from the one chosen.
 - **Board > New Board for Session** makes a new draft ("Untitled", or "Untitled 2" and on, numbered against every board the computer knows) and attaches it to the session chosen.
-- A board an agent makes with the board tools is attached to that agent's session.
+- A board an agent makes with the board tools, or on which it asks a question, is attached to that agent's session, so that one's Review reaches it.
 
 A session may have several boards, and a board several sessions. A session's watcher watches the boards attached to it and no others. It starts at the end of each of the session's turns and when the session is resumed, and wakes the session as soon as one asks for a Review or answers one of its notes. A new session is watched only after its first turn has ended.
 

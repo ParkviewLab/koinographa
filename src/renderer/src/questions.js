@@ -403,10 +403,25 @@ export function answerRemoval(els, qid) {
 // its text and its outline. Excalidraw renames an element added under an id
 // that a deleted element still bears, so a note answered again after its
 // draft was removed (or undone) is brought back, never made again.
+// Its text is brought back only where the note still names it: a text the
+// person emptied is taken out of its note by Excalidraw, and the note is then
+// given a new one (withNewLabel).
 export function reviveNote(els, nid) {
+  const note = els.find((e) => e.id === nid)
+  const named = new Set((note?.boundElements ?? []).filter((b) => b.type === 'text').map((b) => b.id))
   const ids = new Set([nid])
-  for (const e of els) if (e.containerId === nid || tag(e)?.of === nid) ids.add(e.id)
+  for (const e of els) if ((e.containerId === nid && named.has(e.id)) || tag(e)?.of === nid) ids.add(e.id)
   return els.map((e) => (ids.has(e.id) && e.isDeleted ? bump(e, { isDeleted: false }) : e))
+}
+
+// The agent's questions, among `questions`, whose balloon is on the drawing
+// only as deleted and was never live on this page (`seen`): the person took
+// it off in a version that kept the record (0.5.1 and before keep a record
+// they cannot read), so the question is removed, by id.
+export function removedUnseen(questions, els, seen) {
+  const dead = new Set(els.filter((e) => e.isDeleted).map((e) => e.id))
+  const live = new Set(els.filter((e) => !e.isDeleted).map((e) => e.id))
+  return new Set((Array.isArray(questions) ? questions : []).filter((q) => q?.by === 'agent' && !seen.has(q.id) && dead.has(`b-${q.id}`) && !live.has(`b-${q.id}`)).map((q) => q.id))
 }
 
 // The agent's questions, in `questions`, kept in step with the person's

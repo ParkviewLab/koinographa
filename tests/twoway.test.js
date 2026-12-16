@@ -14,13 +14,14 @@ import { pairOf, sidecarText } from '../src/main/files.js'
 import { cleanState, unreadEntries, extraKeys, rendition, drawingText, openBoard } from '../src/main/board.js'
 import { applyAnswer, answerOnDisk, carryOutRequests } from '../src/main/agentside.js'
 import { writeRequest } from '../src/main/requests.js'
-import { attach } from '../src/main/attachments.js'
+import { attach, boardsOf } from '../src/main/attachments.js'
+import { listPatch, applyListPatch } from '../src/renderer/src/patch.js'
 import { createTools, describeOutcome } from '../src/main/mcp/tools.js'
 import { standingSignals } from '../src/main/watch.js'
 import * as v040 from './helpers/reader040.js'
 import { loadExcalidraw } from './helpers/excalidraw.js'
-import { withRelabel } from '../src/renderer/src/relabel.js'
-import { reviveNote, moveAnswer, syncDraftAnswers, sendDrafts, lostQuestions, lostDraftAnswers, answerRemoval, unsentAnswers, waitingQuestions, hasAnswer, draftNoticeHolds, chainFrom, removalFrom, asRead } from '../src/renderer/src/questions.js'
+import { withRelabel, withNewLabel } from '../src/renderer/src/relabel.js'
+import { reviveNote, removedUnseen, moveAnswer, syncDraftAnswers, sendDrafts, lostQuestions, lostDraftAnswers, answerRemoval, unsentAnswers, waitingQuestions, hasAnswer, draftNoticeHolds, chainFrom, removalFrom, asRead } from '../src/renderer/src/questions.js'
 import { QC, AC, INK, QUESTION_FONT, ANSWER_FONT, authorOf, coloursOf, faceOf } from '../src/renderer/src/look.js'
 
 const rect = (id, text) => [
@@ -216,14 +217,23 @@ describe('on disk and through the tools', () => {
   const sidecarOf = async (drawing) => JSON.parse(await readFile(pairOf(drawing).sidecar, 'utf8'))
   const tools = (session = 's1') => createTools({ context: async () => ({ session, cwd: null }), waitMs: 300, openMs: 300 })
 
-  it('writes the agent\'s question to the side-car when the board is not open, and tells an unattached session that a Review will not wake it', async () => {
+  it('writes the agent\'s question to the side-car when the board is not open, and attaches the board to the session that asked', async () => {
     const one = await makeBoard('One')
     await attach({ board: one, session: 's1' })
+    // Attached already: nothing more is said.
     expect(await tools().call('board_answer', { questions: [{ on: 'shape:a', text: 'Which?' }] })).toMatch(/Done: asked 1 question on the board\.$/)
     const q = (await sidecarOf(one)).questions[0]
     expect(q).toMatchObject({ by: 'agent', text: 'Which?', shape: 'a', status: 'asked' })
+    // Another session asks: the board is attached to it, and the reply says so.
+    expect(await boardsOf({ session: 's2' })).toEqual([])
     const other = await tools('s2').call('board_answer', { board: one, questions: [{ x: 1, y: 2, text: 'Here?' }] })
-    expect(other).toMatch(/Done: asked 1 question on the board\.\nThis board is not attached to this session, so the person's Review will not wake it/)
+    expect(other).toMatch(/Done: asked 1 question on the board\.\nThe board is now attached to this session, so that the Review that brings the person's answers wakes it\.$/)
+    expect((await boardsOf({ session: 's2' })).map((b) => b.board)).toEqual([one])
+    expect(await tools('s2').call('board_answer', { board: one, questions: [{ x: 3, y: 4, text: 'Again?' }] })).toMatch(/Done: asked 1 question on the board\.$/)
+    // A question refused attaches nothing; a client with no session is told it will not be woken.
+    expect(await tools('s3').call('board_answer', { board: one, questions: [{ on: 'shape:zz', text: 'x' }] })).not.toMatch(/attached/)
+    expect(await boardsOf({ session: 's3' })).toEqual([])
+    expect(await tools(null).call('board_answer', { board: one, questions: [{ x: 1, y: 2, text: 'x' }] })).toMatch(/This board is not attached to this client, which has no session, so the person's Review will not wake it/)
     expect(await answerOnDisk(one, { questions: [{ on: 'shape:zz', text: 'x' }] })).toMatchObject({ asked: 0, questionsRefused: 1 })
   })
 
@@ -240,10 +250,34 @@ describe('on disk and through the tools', () => {
   })
 
   it('wakes the session with a Review that says the person has answered its questions', async () => {
-    const one = await makeBoard('One', { review: true, reviewAt: 'T9', questions: mixed().questions.map((q) => (q.status === 'draft' ? { ...q, status: 'open' } : q)) })
+    // q3's answer was sent with this Review; q4's with an earlier one.
+    const questions = mixed().questions.map((q) => (q.status === 'draft' ? { ...q, status: 'open' } : q.id === 'q3' ? { ...q, status: 'answer-sent', sentAt: 'T9' } : q.id === 'q4' ? { ...q, sentAt: 'T1' } : q))
+    const one = await makeBoard('One', { review: true, reviewAt: 'T9', questions })
     const { signals } = await standingSignals([{ board: one }])
     expect(signals[0].text).toMatch(/It holds 2 questions for you, under "## Questions"/)
-    expect(signals[0].text).toMatch(/1 of your questions has the person's answer, under "## Your questions"\./)
+    expect(signals[0].text).toMatch(/It brings the person's answer to 1 of your questions, under "## Your questions", marked new\./)
+    const text = rendition([], { state: cleanState({ review: true, reviewAt: 'T9', questions }) })
+    expect(text).toMatch(/\[q3\][^\n]*\n(?: {2}[^\n]*\n)* {2}the person's answer, new with this Review: "Not yet sent"/)
+    expect(text).toMatch(/ {2}the person's answer: "Blue"/)
+  })
+
+  it('marks the answers a Review sends with its time, and keeps what an agent added while the window changed the questions', async () => {
+    const one = await makeBoard('One', { questions: cleanState(mixed()).questions.map((q) => (q.id === 'q4' ? { ...q, sentAt: 'T1' } : q)) })
+    const b = openBoard(one)
+    await b.load()
+    const seen = (await b.state()).questions
+    // An agent asks meanwhile, in the main process.
+    await b.update((state, elements) => applyAnswer(state, { questions: [{ on: 'shape:a', text: 'Meanwhile?' }], answers: [{ id: 'q1', text: 'Because' }] }, { elements }))
+    // The window, from its older copy, sends the Review with its drafts.
+    const next = sendDrafts(seen)
+    const s = await b.setState({ review: true, questionsPatch: listPatch(seen, next) })
+    expect(s.questions.find((q) => q.text === 'Meanwhile?')).toMatchObject({ by: 'agent', status: 'asked' })
+    expect(s.questions.find((q) => q.id === 'q1')).toMatchObject({ status: 'answered', answer: 'Because' })
+    expect(s.questions.find((q) => q.id === 'q3')).toMatchObject({ status: 'answer-sent', sentAt: s.reviewAt })
+    // q4 was sent with an earlier Review, and keeps that Review's mark.
+    expect(s.questions.find((q) => q.id === 'q4').sentAt).toBe('T1')
+    expect(s.questions.find((q) => q.id === 'q5').status).toBe('open')
+    b.close()
   })
 })
 
@@ -286,6 +320,24 @@ describe('the person\'s draft answers', () => {
     expect([...lostQuestions(els)]).toEqual(['q2'])
     // What removing the answer alone takes: the note, its text and its outline.
     expect([...answerRemoval(note('q2', 'Grid'), 'q2').ids].sort()).toEqual(['a-q2', 'a-q2-sides', 'a-q2-wedge', 'ta-q2'])
+  })
+
+  it('whose balloon an older version deleted, keeping the record, are removed rather than counted for ever', () => {
+    const els = [{ id: 'b-q2', isDeleted: true }, { id: 'b-q3', isDeleted: false }, { id: 'b-q4', isDeleted: true }]
+    // q2: deleted and never seen here; q3: live; q4: deleted after being seen live here (its record goes with it as usual).
+    expect([...removedUnseen(qs(), els, new Set(['q4']))]).toEqual(['q2'])
+    expect([...removedUnseen(qs(), [], new Set())]).toEqual([])
+  })
+
+  it('go to the main process as the entries changed, so that an entry changed there meanwhile is kept', () => {
+    const before = [{ id: 'a', v: 1 }, { id: 'b', v: 1 }, { id: 'c', v: 1 }]
+    const after = [{ id: 'a', v: 1 }, { id: 'n', v: 1 }, { id: 'c', v: 2 }]
+    const patch = listPatch(before, after)
+    expect(patch).toEqual({ set: [{ id: 'n', v: 1 }, { id: 'c', v: 2 }], remove: ['b'], order: ['a', 'n', 'c'] })
+    // Meanwhile the main process changed a and added m.
+    const main = [{ id: 'a', v: 9 }, { id: 'b', v: 1 }, { id: 'c', v: 1 }, { id: 'm', v: 1 }]
+    expect(applyListPatch(main, patch)).toEqual([{ id: 'a', v: 9 }, { id: 'n', v: 1 }, { id: 'c', v: 2 }, { id: 'm', v: 1 }])
+    expect(applyListPatch([{ id: 'z' }], { set: [{ id: 'first' }], order: ['first'] })).toEqual([{ id: 'first' }, { id: 'z' }])
   })
 
   it('count the agent\'s questions still waiting, and those with an answer', () => {
@@ -339,6 +391,20 @@ describe('each piece in the colours and face of whoever wrote it', () => {
     expect(live.find((e) => e.id === textId)).toMatchObject({ originalText: 'Second', fontFamily: QUESTION_FONT, containerId: 'a-q2' })
     expect(live.find((e) => e.id === 'a-q2')).toMatchObject({ x: 500, y: 40 })
     expect(syncDraftAnswers(cleanState(mixed()).questions, live).find((q) => q.id === 'q2')).toMatchObject({ status: 'answer-draft', answer: 'Second' })
+  })
+
+  it('gives a removed draft answer whose text the person emptied a new text when it is brought back', () => {
+    const [note] = X.convertToExcalidrawElements([{ type: 'rectangle', id: 'a-q2', x: 0, y: 0, width: 300, height: 70 }], { regenerateIds: false })
+    // Excalidraw took the emptied text out of the note; the text is left deleted.
+    const removed = [{ ...note, boundElements: [], isDeleted: true, ...k({ role: 'answer', qid: 'q2', exchange: 'x2', by: 'person' }) }, { ...base, id: 'old-t', type: 'text', containerId: 'a-q2', text: '', originalText: '', isDeleted: true }]
+    const back = reviveNote(removed, 'a-q2')
+    expect(back.find((e) => e.id === 'old-t').isDeleted).toBe(true)
+    const els = withNewLabel(back, back.find((e) => e.id === 'a-q2'), 'Again', { fontFamily: QUESTION_FONT, fontSize: 20, strokeColor: QC.ink }, X.convertToExcalidrawElements)
+    const live = X.restoreElements(els, null).filter((e) => !e.isDeleted)
+    const t = live.find((e) => e.type === 'text')
+    expect(t).toMatchObject({ containerId: 'a-q2', originalText: 'Again', fontFamily: QUESTION_FONT })
+    expect(live.find((e) => e.id === 'a-q2').boundElements).toEqual([{ id: t.id, type: 'text' }])
+    expect(syncDraftAnswers(cleanState(mixed()).questions, live).find((q) => q.id === 'q2')).toMatchObject({ status: 'answer-draft', answer: 'Again' })
   })
 
   it('knows the writer by the tag, and by the role where the tag has none', () => {

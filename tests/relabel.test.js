@@ -119,3 +119,19 @@ describe('rewording free text', () => {
     expect(byId(out, 'r')).toBe(other)
   })
 })
+
+describe('rewording free text, refused and wrapped', () => {
+  it('refuses an empty text, which is removed rather than emptied', () => {
+    const [t] = X.convertToExcalidrawElements([{ type: 'text', id: 'f', x: 0, y: 0, text: 'x', fontFamily: 2, fontSize: 20 }], { regenerateIds: false })
+    expect(withFreeText([t], t, '  ', X.convertToExcalidrawElements)).toBeNull()
+  })
+  it('keeps the width of a text of a fixed width, wrapping the new text within it', () => {
+    const [made] = X.convertToExcalidrawElements([{ type: 'text', id: 'w', x: 10, y: 20, text: 'short', fontFamily: 2, fontSize: 20 }], { regenerateIds: false })
+    const t = { ...made, width: 100, autoResize: false }
+    const n = byId(withFreeText([t], t, 'one two three four', X.convertToExcalidrawElements), 'w')
+    expect(n).toMatchObject({ x: 10, y: 20, width: 100, originalText: 'one two three four', autoResize: false })
+    expect(n.text.split('\n').length).toBeGreaterThan(1)
+    expect(Math.max(...n.text.split('\n').map((l) => l.length * 10))).toBeLessThanOrEqual(100)
+    expect(n.height).toBeGreaterThan(t.height)
+  })
+})
