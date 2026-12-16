@@ -86,7 +86,7 @@ export function createSlot(drawing, { send, flushTimeoutMs = 10000, askTimeoutMs
         if (!ready || closed || paused) break
         const generation = gate.current()
         const current = () => ready && !closed && !paused && gate.current() === generation
-        await carryOutRequests({ board, askWindow: windowAsk.ask(board.paths.drawing, generation), current, told: waitingTold, changed: onAgentChange }).catch(() => {})
+        await carryOutRequests({ board, askWindow: windowAsk.ask(board.paths.drawing, generation), current, told: waitingTold, changed: onAgentChange, flush: () => flush() }).catch(() => {})
       } while (takeAgain)
     })().finally(() => {
       taking = null

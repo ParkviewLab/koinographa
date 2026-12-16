@@ -4,7 +4,8 @@
 // The watcher of a session's boards (those attached to it, and no others):
 // it waits until the person gives a new
 // signal on one of them (Review, which brings the questions asked since the
-// last; or an answer to a note the agent pinned), and then answers what it
+// last and the answers to the agent's questions; or an answer to a note the
+// agent pinned), and then answers what it
 // saw. A signal already reported is not reported again; one no longer
 // standing is forgotten, so that a signal given again is new. Run by the app
 // for the plugin's watcher hook (mcp/hooks.js), which wakes the session with
@@ -13,7 +14,7 @@
 import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pairOf, readSidecar, writeAtomic } from './files.js'
-import { cleanState } from './board.js'
+import { cleanState, askedBy } from './board.js'
 import { boardsOf } from './attachments.js'
 import { sessionsDir } from './sessions.js'
 import { alive } from './lock.js'
@@ -34,11 +35,13 @@ export async function standingSignals(boards) {
     const s = cleanState(sc.raw)
     const name = pairOf(board).name
     if (s.review) {
-      const asked = s.questions.filter((q) => q.status === 'open').length
+      const asked = s.questions.filter((q) => askedBy(q) === 'person' && q.status === 'open').length
+      // The answers sent with this Review, not those sent before.
+      const answered = s.questions.filter((q) => askedBy(q) === 'agent' && q.status === 'answer-sent' && q.sentAt && q.sentAt === s.reviewAt).length
       out.push({
         key: ['review', board, s.reviewAt ?? ''].join('\t'),
         board,
-        text: `Review on the board ${name} (${board}): read it now with board_read.${asked ? ` It holds ${asked} question${asked === 1 ? '' : 's'} for you, under "## Questions": answer each with board_answer (answers).` : ''} Then send board_answer with reviewed: true.`,
+        text: `Review on the board ${name} (${board}): read it now with board_read.${asked ? ` It holds ${asked} question${asked === 1 ? '' : 's'} for you, under "## Questions": answer each with board_answer (answers).` : ''}${answered ? ` It brings the person's answer${answered === 1 ? '' : 's'} to ${answered} of your questions, under "## Your questions", marked new.` : ''} Then send board_answer with reviewed: true.`,
       })
     }
     for (const n of s.notes) {

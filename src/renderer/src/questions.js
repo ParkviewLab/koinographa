@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Gary Frattarola <garyf@parkviewlab.ai>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Questions and answers on the board. A question is a speech balloon whose
-// arm is part of its outline; an answer is a note with a pointer to its
-// question. Each is a nearly invisible rectangle that holds its text, and two
+// Questions and answers on the board, asked both ways: the person asks the
+// agent and the agent answers, and the agent asks the person and the person
+// answers. A question is a speech balloon whose arm is part of its outline;
+// an answer is a note with a pointer to its question. Each piece is drawn in
+// the colours and face of whoever wrote it (its tag's `by`). Each is a nearly invisible rectangle that holds its text, and two
 // locked line elements that draw it: `-wedge`, the filled outline, and
 // `-sides`, the stroked outline, both following one closed path.
 
-import { tag, tagged, bump, QC, AC, SEE_THROUGH, PLAIN, QUESTION_FONT, ANSWER_FONT } from './look.js'
+import { tag, tagged, bump, AC, SEE_THROUGH, PLAIN, authorOf, coloursOf, faceOf } from './look.js'
 import { placeNote, boxesOf, overlapsAny, coverage, MARGIN } from './placing.js'
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
@@ -355,15 +357,121 @@ export function chainFrom(questions, qid) {
 // with an arm or a tip whose balloon or answer is gone (`of` is `b-<qid>` or
 // `a-<qid>`), or a link whose balloon or answer is gone. What the person
 // deleted of a question (a balloon, an answer) is known by it.
-export function lostQuestions(els) {
+//
+// The answer of a question in `unsent` (an agent's question whose answer has
+// not been sent: unsentAnswers) is not counted: the person may remove a draft
+// answer alone, and the question stays (lostDraftAnswers).
+export function lostQuestions(els, unsent = new Set()) {
   const ids = new Set(els.map((e) => e.id))
   const out = new Set()
   for (const e of els) {
     const g = tag(e)
-    if ((g?.role === 'arm' || g?.role === 'tip') && typeof g.of === 'string' && /^[ba]-./.test(g.of) && !ids.has(g.of)) out.add(g.of.slice(2))
+    if ((g?.role === 'arm' || g?.role === 'tip') && typeof g.of === 'string' && /^[ba]-./.test(g.of) && !ids.has(g.of) && !(g.of.startsWith('a-') && unsent.has(g.of.slice(2)))) out.add(g.of.slice(2))
     if (g?.role === 'link' && g.qid && !(ids.has(`b-${g.qid}`) && ids.has(`a-${g.qid}`))) out.add(g.qid)
   }
   return out
+}
+
+// The agent's questions, among `questions`, whose answer is not yet sent
+// (asked, or with a draft answer), by id.
+export const unsentAnswers = (questions) => new Set((Array.isArray(questions) ? questions : []).filter((q) => q?.by === 'agent' && (q.status === 'asked' || q.status === 'answer-draft')).map((q) => q.id))
+
+// The questions of `unsent` whose draft answer's note is gone (the person
+// deleted it) while a piece of it (its outline) is still live, among the live
+// elements `els`: those pieces are to be taken off, and the question stays.
+export function lostDraftAnswers(els, unsent) {
+  const ids = new Set(els.map((e) => e.id))
+  const out = new Set()
+  for (const e of els) {
+    const of = tag(e)?.of
+    if (typeof of === 'string' && of.startsWith('a-') && unsent.has(of.slice(2)) && !ids.has(of)) out.add(of.slice(2))
+  }
+  return out
+}
+
+// What removing the answer of the question `qid` alone takes: the ids of its
+// live note, the note's text and its outline. The question stays.
+export function answerRemoval(els, qid) {
+  const live = els.filter((e) => !e.isDeleted)
+  const nid = `a-${qid}`
+  const gone = new Set(live.filter((e) => e.id === nid || tag(e)?.of === nid).map((e) => e.id))
+  for (const e of live) if (e.containerId && gone.has(e.containerId)) gone.add(e.id)
+  return { ids: gone }
+}
+
+// The elements with the deleted note `nid` brought back under its own id, with
+// its text and its outline. Excalidraw renames an element added under an id
+// that a deleted element still bears, so a note answered again after its
+// draft was removed (or undone) is brought back, never made again.
+// Its text is brought back only where the note still names it: a text the
+// person emptied is taken out of its note by Excalidraw, and the note is then
+// given a new one (withNewLabel).
+export function reviveNote(els, nid) {
+  const note = els.find((e) => e.id === nid)
+  const named = new Set((note?.boundElements ?? []).filter((b) => b.type === 'text').map((b) => b.id))
+  const ids = new Set([nid])
+  for (const e of els) if ((e.containerId === nid && named.has(e.id)) || tag(e)?.of === nid) ids.add(e.id)
+  return els.map((e) => (ids.has(e.id) && e.isDeleted ? bump(e, { isDeleted: false }) : e))
+}
+
+// The agent's questions, among `questions`, whose balloon is on the drawing
+// only as deleted and was never live on this page (`seen`): the person took
+// it off in a version that kept the record (0.5.1 and before keep a record
+// they cannot read), so the question is removed, by id.
+export function removedUnseen(questions, els, seen) {
+  const dead = new Set(els.filter((e) => e.isDeleted).map((e) => e.id))
+  const live = new Set(els.filter((e) => !e.isDeleted).map((e) => e.id))
+  return new Set((Array.isArray(questions) ? questions : []).filter((q) => q?.by === 'agent' && !seen.has(q.id) && dead.has(`b-${q.id}`) && !live.has(`b-${q.id}`)).map((q) => q.id))
+}
+
+// The agent's questions, in `questions`, kept in step with the person's
+// answers on the board (`els`, the live elements): a question not yet answered
+// and sent has a draft answer exactly when its note (`a-<qid>`) is live, and
+// that answer is the note's text, as the person typed it or edited it since. A
+// question whose note is gone (removed, or undone) is waiting again. Answers
+// the same list when nothing changes.
+export function syncDraftAnswers(questions, els, at = new Date().toISOString().replace(/\.\d+Z$/, 'Z')) {
+  const list = Array.isArray(questions) ? questions : []
+  const byId = new Map(els.filter((e) => !e.isDeleted).map((e) => [e.id, e]))
+  let changed = false
+  const out = list.map((q) => {
+    if (q?.by !== 'agent' || (q.status !== 'asked' && q.status !== 'answer-draft')) return q
+    const note = byId.get(`a-${q.id}`)
+    const t = note ? (note.boundElements ?? []).map((b) => byId.get(b.id)).find((x) => x?.type === 'text') : null
+    const text = t ? String(t.originalText ?? t.text ?? '').trim() : ''
+    const want = text ? { status: 'answer-draft', answer: text } : { status: 'asked', answer: null }
+    if (q.status === want.status && (q.answer ?? null) === want.answer) return q
+    changed = true
+    return { ...q, ...want, answeredAt: text ? at : null }
+  })
+  return changed ? out : list
+}
+
+// The questions as a Review sends them: the person's drafts become open, and
+// the person's draft answers to the agent's questions are sent.
+export const sendDrafts = (questions) =>
+  (Array.isArray(questions) ? questions : []).map((q) => (q?.status === 'draft' ? { ...q, status: 'open' } : q?.by === 'agent' && q.status === 'answer-draft' ? { ...q, status: 'answer-sent' } : q))
+
+// Whether a question has an answer on the board: the agent's to the person's
+// question, or the person's to the agent's, sent or a draft.
+export const hasAnswer = (q) => Boolean(q?.answer) && ['answered', 'answer-draft', 'answer-sent'].includes(q.status)
+
+// The agent's questions still waiting for the person's answer; with the
+// elements `els`, only those whose balloon is on the board, so that a
+// question that is not drawn is never counted.
+export function waitingQuestions(questions, els = null) {
+  const live = els ? new Set(els.filter((e) => !e.isDeleted).map((e) => e.id)) : null
+  return (Array.isArray(questions) ? questions : []).filter((q) => q?.by === 'agent' && q.status === 'asked' && (!live || live.has(`b-${q.id}`)))
+}
+
+// Whether what an agent's question `q` asks about is gone from the board,
+// among the ids of its live elements `liveIds`: the shape it asks about, or
+// both the answer and the balloon of the question it follows (the person took
+// that chain off). A question about a place always has its subject.
+export function subjectGone(q, liveIds) {
+  if (q?.follows) return !liveIds.has(`a-${q.follows}`) && !liveIds.has(`b-${q.follows}`)
+  if (q?.shape) return !liveIds.has(q.shape)
+  return !q?.point
 }
 
 // What a person's removal from the question `qid` takes: the ids of the live
@@ -459,9 +567,9 @@ export function syncKept(questions, kept, liveQids, seen) {
   return { questions: out, kept: next }
 }
 
-// The notice that a question was added speaks of a draft: it lasts only
-// whilst some question of the board is still a draft.
-export const draftNoticeHolds = (questions) => (Array.isArray(questions) ? questions : []).some((q) => q?.status === 'draft')
+// The notice that a question or an answer was added speaks of a draft: it
+// lasts only whilst some question or answer of the board is still a draft.
+export const draftNoticeHolds = (questions) => (Array.isArray(questions) ? questions : []).some((q) => q?.status === 'draft' || (q?.by === 'agent' && q.status === 'answer-draft'))
 
 // What the person sees of a shape in place of its id: its label, trimmed
 // ("Plan"), else its kind ("a rectangle"). `label` is the text bound to it.
@@ -577,17 +685,18 @@ export function exchangeChanges(els) {
   }
   for (const e of els) {
     const g = tag(e)
+    // In the colours of whoever wrote it: the person's tan, the agent's grey-green.
+    const c = coloursOf(authorOf(g))
     if (g?.role === 'question') {
-      set(e, { strokeColor: 'transparent', backgroundColor: `${QC.fill}01`, fillStyle: 'solid', opacity: 100 })
-      set(byId.get(`${e.id}-tip`), { strokeColor: QC.line, backgroundColor: QC.line, opacity: SEE_THROUGH })
-      if (g.tip) outline(e, balloonPath(balloonBox(e), tipPoint(e, byId)), QC)
+      set(e, { strokeColor: 'transparent', backgroundColor: `${c.fill}01`, fillStyle: 'solid', opacity: 100 })
+      set(byId.get(`${e.id}-tip`), { strokeColor: c.line, backgroundColor: c.line, opacity: SEE_THROUGH })
+      if (g.tip) outline(e, balloonPath(balloonBox(e), tipPoint(e, byId)), c)
     } else if (g?.role === 'answer') {
-      set(e, { strokeColor: 'transparent', backgroundColor: `${AC.fill}01`, fillStyle: 'solid', opacity: 100 })
+      set(e, { strokeColor: 'transparent', backgroundColor: `${c.fill}01`, fillStyle: 'solid', opacity: 100 })
       // The pointer meets the balloon as drawn, round its rectangle, clear of its arm.
       const qb = byId.get(`b-${g.qid}`)
-      outline(e, notePath(e, pointerTip(qb ? balloonBox(qb) : null, e, qb && tag(qb)?.tip ? tipPoint(qb, byId) : null)), AC)
-    } else if (g?.role === 'question-text') set(e, { strokeColor: QC.ink, opacity: 100 })
-    else if (g?.role === 'answer-text') set(e, { strokeColor: AC.ink, opacity: 100 })
+      outline(e, notePath(e, pointerTip(qb ? balloonBox(qb) : null, e, qb && tag(qb)?.tip ? tipPoint(qb, byId) : null)), c)
+    } else if (g?.role === 'question-text' || g?.role === 'answer-text') set(e, { strokeColor: c.ink, opacity: 100 })
     else if (g?.role === 'link') set(e, { isDeleted: true })
   }
   const same = (k, a, b) => (k === 'points' ? JSON.stringify(a.map((q) => q.map(Math.round))) === JSON.stringify(b.map((q) => q.map(Math.round))) : typeof a === 'number' && typeof b === 'number' && ['x', 'y', 'width', 'height'].includes(k) ? Math.abs(a - b) < 0.5 : a === b)
@@ -630,7 +739,8 @@ export function withOutlines(els, convert) {
   return add.length ? els.concat(add) : els
 }
 
-// A question's text in Nunito and an answer's in Cascadia: every such text is
+// What the person writes in Nunito and what the agent writes in Cascadia
+// (a question's text or an answer's, by its tag's `by`): every such text is
 // measured again in its face, within its note's width, as the board is read,
 // and taken as measured wherever it differs (a text made before the faces
 // were set, or measured whilst its face was not loaded, in a stand-in face
@@ -638,11 +748,11 @@ export function withOutlines(els, convert) {
 // it.
 // Excalidraw neither does this when a drawing is read nor when a face loads.
 export function withExchangeFaces(els, convert) {
-  const want = { 'question-text': QUESTION_FONT, 'answer-text': ANSWER_FONT }
   const byId = new Map(els.map((e) => [e.id, e]))
   const changed = new Map()
   for (const t of els) {
-    const face = want[tag(t)?.role]
+    const g = tag(t)
+    const face = g?.role === 'question-text' || g?.role === 'answer-text' ? faceOf(authorOf(g)) : null
     const box = t.containerId ? byId.get(t.containerId) : null
     if (t.isDeleted || t.type !== 'text' || !face || !box) continue
     const made = convert([{ type: 'rectangle', x: box.x, y: box.y, width: box.width, height: box.height, label: { text: t.originalText ?? t.text, fontFamily: face, fontSize: t.fontSize, strokeColor: t.strokeColor } }])
