@@ -330,9 +330,14 @@ export function createTools({ context, waitMs = 4000, openMs = 3000 }) {
   // told so.
   async function attachForAnswers(ctx, board, request, outcome) {
     if (!request.questions || (outcome && !(Number(outcome.asked) > 0))) return ''
-    if (await attachedTo(ctx, board)) return ''
-    if (!ctx.session) return `\nThis board is not attached to ${whose(ctx)}, so the person's Review will not wake it: read the board again later for the answers.`
-    await attach({ board, session: ctx.session })
+    try {
+      if (await attachedTo(ctx, board)) return ''
+      if (!ctx.session) return `\nThis board is not attached to ${whose(ctx)}, so the person's Review will not wake it: read the board again later for the answers.`
+      await attach({ board, session: ctx.session })
+    } catch (err) {
+      // The questions are asked; only the attachment failed.
+      return `\nThe questions were asked, but the board could not be attached to this session (${err.message}), so the person's Review will not wake it: read the board again later for the answers, or ask the person to attach it (Board menu).`
+    }
     return '\nThe board is now attached to this session, so that the Review that brings the person\'s answers wakes it.'
   }
 

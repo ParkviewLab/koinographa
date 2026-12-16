@@ -452,7 +452,9 @@ export function openBoard(drawingPath, { onExternal, onState, onSidecar } = {}) 
       if (notesPatch) merged.notes = applyListPatch(state.notes, notesPatch)
       state = cleanState(merged)
       // Asking for a review means the person has finished editing. The
-      // person's answers it sends are marked with its time.
+      // person's answers it sends are marked with its time; a Review withdrawn
+      // takes its mark off them, so that the next Review marks them again.
+      if (!state.review && before.review) state.questions = state.questions.map((q) => (askedBy(q) === 'agent' && q.sentAt && q.sentAt === before.reviewAt ? { ...q, sentAt: null } : q))
       if (state.review && !before.review) {
         state.reviewAt = now()
         state.editing = false

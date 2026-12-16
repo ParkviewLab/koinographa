@@ -11,7 +11,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, Footer, CaptureUpdateAction, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, qidOfPiece, lostQuestions, lostDraftAnswers, unsentAnswers, answerRemoval, reviveNote, removedUnseen, syncDraftAnswers, sendDrafts, hasAnswer, waitingQuestions, removalFrom, applyRemoval, putBackPieces, keepRecords, syncKept, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET, HANDLE } from './questions.js'
+import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, qidOfPiece, lostQuestions, lostDraftAnswers, unsentAnswers, answerRemoval, reviveNote, removedUnseen, subjectGone, syncDraftAnswers, sendDrafts, hasAnswer, waitingQuestions, removalFrom, applyRemoval, putBackPieces, keepRecords, syncKept, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET, HANDLE } from './questions.js'
 import { itemColours, markInks, strangeKeys, ADD_KEYS, STYLE_KEYS } from './colours.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, bump, offStyle, straighten, tag, tagged, sceneSignature, authorOf, coloursOf, faceOf } from './look.js'
 import { placeNote, estimateNote, overlapsAny, boxesOf, viewFor } from './placing.js'
@@ -871,10 +871,20 @@ function placeAgentQuestions(state) {
     setState({ questions: (boardState.questions ?? []).filter((q) => !gone.has(q.id)) })
     return
   }
+  // Questions whose subject is gone (the shape asked about, or the chain a
+  // follow-up was asked in, taken off by the person) cannot be drawn: they are
+  // taken out as removed by the person, so that neither the count nor the
+  // agent waits on them. Judged in order, so that a follow-up of a question
+  // drawn just before it finds that question's balloon.
+  const subjectless = new Set()
   for (const q of state.questions ?? []) {
     if (q.by !== 'agent' || failedQuestions.has(q.id)) continue
     // Drawn already (a balloon taken off here takes its record with it).
     if (seenQuestions.has(q.id) || elements.some((e) => e.id === `b-${q.id}`)) continue
+    if (subjectGone(q, new Set(live().map((e) => e.id)))) {
+      subjectless.add(q.id)
+      continue
+    }
     let target = null
     let box = null
     let tip = null
@@ -892,11 +902,7 @@ function placeAgentQuestions(state) {
       box = { x: q.point.x - 1, y: q.point.y - 1, width: 2, height: 2 }
       tip = { x: q.point.x, y: q.point.y }
     }
-    if (!tip) {
-      failedQuestions.add(q.id)
-      setStatus(`The agent asked a question about ${q.follows ? 'a question' : 'a shape'} that is no longer on the board, so it is not drawn; the agent can see it in board_read.`, true)
-      continue
-    }
+    if (!tip) continue
     const O = { x: 16, y: 14 } // the balloon is drawn round its rectangle with this margin (balloonBox)
     const size = estimateNote(q.text)
     const outer = { width: size.width + 2 * O.x, height: size.height + 2 * O.y }
@@ -927,6 +933,10 @@ function placeAgentQuestions(state) {
     const shown = live().find((e) => e.id === `b-${q.id}`)
     if (shown) showTogether([shown, box])
     setStatus('The agent asked you a question on the board: right-click its balloon and choose Answer.')
+  }
+  if (subjectless.size) {
+    setState({ questions: (boardState.questions ?? []).filter((q) => !subjectless.has(q.id)) })
+    setStatus(`The agent asked ${subjectless.size === 1 ? 'a question' : `${subjectless.size} questions`} about what is no longer on the board; ${subjectless.size === 1 ? 'it is' : 'they are'} taken off, as removed.`)
   }
   renderWaiting()
 }
@@ -1302,13 +1312,13 @@ let waitingButton = null
 let waitingNext = 0
 function renderWaiting() {
   if (!waitingButton) return
-  const n = waitingQuestions(boardState.questions).length
+  const n = waitingQuestions(boardState.questions, elements).length
   waitingButton.hidden = !n
   waitingButton.textContent = `Questions (${n})`
   waitingButton.title = n === 1 ? 'A question from the agent waits for your answer: click to show it' : `${n} questions from the agent wait for your answer: click to show the next`
 }
 function showNextWaiting() {
-  const balloons = waitingQuestions(boardState.questions)
+  const balloons = waitingQuestions(boardState.questions, elements)
     .map((q) => live().find((e) => e.id === `b-${q.id}`))
     .filter(Boolean)
   if (!balloons.length || !api) return setStatus('No question from the agent waiting for your answer is on the board.', true)

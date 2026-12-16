@@ -456,8 +456,23 @@ export const sendDrafts = (questions) =>
 // question, or the person's to the agent's, sent or a draft.
 export const hasAnswer = (q) => Boolean(q?.answer) && ['answered', 'answer-draft', 'answer-sent'].includes(q.status)
 
-// The agent's questions still waiting for the person's answer.
-export const waitingQuestions = (questions) => (Array.isArray(questions) ? questions : []).filter((q) => q?.by === 'agent' && q.status === 'asked')
+// The agent's questions still waiting for the person's answer; with the
+// elements `els`, only those whose balloon is on the board, so that a
+// question that is not drawn is never counted.
+export function waitingQuestions(questions, els = null) {
+  const live = els ? new Set(els.filter((e) => !e.isDeleted).map((e) => e.id)) : null
+  return (Array.isArray(questions) ? questions : []).filter((q) => q?.by === 'agent' && q.status === 'asked' && (!live || live.has(`b-${q.id}`)))
+}
+
+// Whether what an agent's question `q` asks about is gone from the board,
+// among the ids of its live elements `liveIds`: the shape it asks about, or
+// both the answer and the balloon of the question it follows (the person took
+// that chain off). A question about a place always has its subject.
+export function subjectGone(q, liveIds) {
+  if (q?.follows) return !liveIds.has(`a-${q.follows}`) && !liveIds.has(`b-${q.follows}`)
+  if (q?.shape) return !liveIds.has(q.shape)
+  return !q?.point
+}
 
 // What a person's removal from the question `qid` takes: the ids of the live
 // pieces tagged as belonging to the question and every follow-up after it

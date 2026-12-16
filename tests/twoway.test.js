@@ -11,6 +11,7 @@ import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pairOf, sidecarText } from '../src/main/files.js'
+import { settingsFile } from '../src/main/settings.js'
 import { cleanState, unreadEntries, extraKeys, rendition, drawingText, openBoard } from '../src/main/board.js'
 import { applyAnswer, answerOnDisk, carryOutRequests } from '../src/main/agentside.js'
 import { writeRequest } from '../src/main/requests.js'
@@ -21,7 +22,7 @@ import { standingSignals } from '../src/main/watch.js'
 import * as v040 from './helpers/reader040.js'
 import { loadExcalidraw } from './helpers/excalidraw.js'
 import { withRelabel, withNewLabel } from '../src/renderer/src/relabel.js'
-import { reviveNote, removedUnseen, moveAnswer, syncDraftAnswers, sendDrafts, lostQuestions, lostDraftAnswers, answerRemoval, unsentAnswers, waitingQuestions, hasAnswer, draftNoticeHolds, chainFrom, removalFrom, asRead } from '../src/renderer/src/questions.js'
+import { reviveNote, removedUnseen, subjectGone, moveAnswer, syncDraftAnswers, sendDrafts, lostQuestions, lostDraftAnswers, answerRemoval, unsentAnswers, waitingQuestions, hasAnswer, draftNoticeHolds, chainFrom, removalFrom, asRead } from '../src/renderer/src/questions.js'
 import { QC, AC, INK, QUESTION_FONT, ANSWER_FONT, authorOf, coloursOf, faceOf } from '../src/renderer/src/look.js'
 
 const rect = (id, text) => [
@@ -237,6 +238,35 @@ describe('on disk and through the tools', () => {
     expect(await answerOnDisk(one, { questions: [{ on: 'shape:zz', text: 'x' }] })).toMatchObject({ asked: 0, questionsRefused: 1 })
   })
 
+  it('says the questions were asked when the board cannot be attached, rather than failing', async () => {
+    const one = await makeBoard('One')
+    await mkdir(process.env.KOINOGRAPHA_HOME, { recursive: true })
+    await writeFile(settingsFile(), '{"attachments": [ broken')
+    const out = await tools('s2').call('board_answer', { board: one, questions: [{ x: 1, y: 2, text: 'Here?' }] })
+    expect(out).toMatch(/Done: asked 1 question on the board\.\nThe questions were asked, but the board could not be attached to this session \(.*cannot be read.*\), so the person's Review will not wake it/)
+    expect((await sidecarOf(one)).questions[0]).toMatchObject({ by: 'agent', text: 'Here?' })
+  })
+
+  it('marks again, at the next Review, the answers sent with a Review that was withdrawn', async () => {
+    const one = await makeBoard('One', { questions: cleanState(mixed()).questions })
+    const b = openBoard(one)
+    await b.load()
+    const seen = (await b.state()).questions
+    let s = await b.setState({ review: true, questionsPatch: listPatch(seen, sendDrafts(seen)) })
+    const first = s.reviewAt
+    expect(s.questions.find((q) => q.id === 'q3').sentAt).toBe(first)
+    // Withdrawn: the mark goes.
+    s = await b.setState({ review: false })
+    expect(s.questions.find((q) => q.id === 'q3').sentAt).toBeNull()
+    await new Promise((r) => setTimeout(r, 1100))
+    s = await b.setState({ review: true })
+    expect(s.reviewAt).not.toBe(first)
+    expect(s.questions.find((q) => q.id === 'q3').sentAt).toBe(s.reviewAt)
+    const { signals } = await standingSignals([{ board: one }])
+    expect(signals[0].text).toMatch(/It brings the person's answers to 2 of your questions/)
+    b.close()
+  })
+
   it('tells the open board of a question asked, so that it chimes as for an answer', async () => {
     const one = await makeBoard('One')
     const b = openBoard(one)
@@ -327,6 +357,18 @@ describe('the person\'s draft answers', () => {
     // q2: deleted and never seen here; q3: live; q4: deleted after being seen live here (its record goes with it as usual).
     expect([...removedUnseen(qs(), els, new Set(['q4']))]).toEqual(['q2'])
     expect([...removedUnseen(qs(), [], new Set())]).toEqual([])
+  })
+
+  it('whose subject is gone cannot be drawn, are not counted, and are taken off', () => {
+    const live = new Set(['a', 'b-q1'])
+    expect(subjectGone({ shape: 'a' }, live)).toBe(false)
+    expect(subjectGone({ shape: 'zz' }, live)).toBe(true)
+    expect(subjectGone({ follows: 'q1' }, live)).toBe(false)
+    expect(subjectGone({ follows: 'q9' }, live)).toBe(true)
+    expect(subjectGone({ point: { x: 1, y: 2 } }, live)).toBe(false)
+    // Only a question whose balloon is on the board is counted as waiting.
+    const qsx = [{ id: 'q2', by: 'agent', status: 'asked' }, { id: 'q7', by: 'agent', status: 'asked' }]
+    expect(waitingQuestions(qsx, [{ id: 'b-q2', isDeleted: false }, { id: 'b-q7', isDeleted: true }]).map((q) => q.id)).toEqual(['q2'])
   })
 
   it('go to the main process as the entries changed, so that an entry changed there meanwhile is kept', () => {
