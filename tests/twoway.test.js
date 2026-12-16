@@ -267,6 +267,27 @@ describe('on disk and through the tools', () => {
     b.close()
   })
 
+  it('finds a shape the agent added a moment before, still unsaved in the window, by having the window write its scene first', async () => {
+    const one = await makeBoard('One')
+    const b = openBoard(one)
+    const { base } = await b.load()
+    // The window holds the shape `server` that an earlier board_change added; its save is not yet due.
+    const flush = () => b.save({ elements: [...rect('a', 'One'), ...rect('server', 'Server')], base })
+    const ask = { questions: [{ on: 'shape:server', text: 'Which port?' }], notes: [{ on: 'shape:server', text: 'Assumed: one instance.' }] }
+    // Without the flush, the drawing as last written lacks it.
+    await writeRequest(one, ask)
+    await carryOutRequests({ board: b, askWindow: async () => ({}) })
+    expect((await b.state()).questions).toEqual([])
+    await writeRequest(one, ask)
+    await carryOutRequests({ board: b, askWindow: async () => ({}), flush })
+    const s = await b.state()
+    expect(s.questions).toHaveLength(1)
+    expect(s.questions[0]).toMatchObject({ shape: 'server', about: '[server] rectangle "Server"' })
+    expect(s.notes).toHaveLength(1)
+    expect(s.notes[0].shape).toBe('server')
+    b.close()
+  })
+
   it('tells the open board of a question asked, so that it chimes as for an answer', async () => {
     const one = await makeBoard('One')
     const b = openBoard(one)

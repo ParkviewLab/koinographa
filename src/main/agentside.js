@@ -188,7 +188,12 @@ const has = (req, keys) => keys.some((k) => (k === 'reviewed' ? req[k] === true 
 // the drawing (shapes added, relabelled, recoloured, removed). A part refused
 // in full, left to wait or that changed nothing calls nothing, and a
 // `changed` that throws is ignored.
-export async function carryOutRequests({ board, askWindow, current = () => true, told = new Set(), changed = () => {} }) {
+// `flush()`, when given, has the window write its scene to the board before a
+// note is pinned or a question asked of a shape, so that the shape is looked
+// for in the drawing as the window has it: one an agent added a moment before
+// is written only after the save's delay. A flush that fails is ignored.
+const SHAPE_PARTS = ['notes', 'questions']
+export async function carryOutRequests({ board, askWindow, current = () => true, told = new Set(), changed = () => {}, flush = null }) {
   const drawing = board.paths.drawing
   // Telling of a change never affects carrying the request out.
   const tell = () => {
@@ -214,6 +219,7 @@ export async function carryOutRequests({ board, askWindow, current = () => true,
         // The board's own state, through the board's own object: its files
         // whatever happens to the board's page meanwhile.
         let reviewWas = false
+        if (flush && has(request, SHAPE_PARTS)) await Promise.resolve(flush()).catch(() => {})
         const o = await board.update((state, elements) => ((reviewWas = state.review === true), applyAnswer(state, request, { elements })))
         Object.assign(outcome, o, { problems: [...outcome.problems, ...(o.problems ?? [])] })
         rest = Object.fromEntries(Object.entries(request).filter(([k]) => !STATE_PARTS.includes(k)))
