@@ -13,16 +13,25 @@ export const GROUND = '#0b1226'
 export const INK = '#f7f0d2'
 // Black, and an earlier, deeper yellow, are replaced by the board's ink.
 export const DEFAULT_INKS = new Set(['#1e1e1e', '#000000', '#f2e2a0'])
-// The colours of the person's questions (tan) and the agent's answers (a
-// grey-green: the teal at a tenth of its saturation, its fill deepened).
+// The colours of the person's questions and answers (tan) and the agent's
+// (a grey-green: the teal at a tenth of its saturation, its fill deepened).
+// Named for the pieces they were first used for: the person's questions and
+// the agent's answers.
 export const QC = { fill: '#faeeda', ink: '#633806', line: '#ba7517' }
 export const AC = { fill: '#bcc2c0', ink: '#28302e', line: '#576460' }
 // The faces of their text, in the file format's font numbering: Nunito for
-// the person's questions, Cascadia for the agent's answers. Both are among
+// what the person writes, Cascadia for what the agent writes. Both are among
 // the fonts Excalidraw carries, so that any program that opens the board
 // draws them.
 export const QUESTION_FONT = 6
 export const ANSWER_FONT = 3
+// Who wrote a piece of an exchange, by its tag: its `by` where it has one,
+// else its role, as before questions were asked both ways (a question is the
+// person's, an answer the agent's).
+export const authorOf = (g) => (g?.by === 'agent' || g?.by === 'person' ? g.by : g?.role === 'question' || g?.role === 'question-text' ? 'person' : 'agent')
+// The colours and the face of what the person or the agent wrote.
+export const coloursOf = (by) => (by === 'agent' ? AC : QC)
+export const faceOf = (by) => (by === 'agent' ? ANSWER_FONT : QUESTION_FONT)
 // Questions and answers are see-through, so that they read as something other
 // than the drawing and the drawing shows through where there is no free space
 // for them: the balloon with its arm and tip, and the answer's note with its

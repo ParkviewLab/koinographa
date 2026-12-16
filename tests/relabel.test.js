@@ -7,7 +7,7 @@
 // figures are those of the stand-in, not of a real face.
 import { describe, it, expect, beforeAll } from 'vitest'
 import { loadExcalidraw } from './helpers/excalidraw.js'
-import { withRelabel } from '../src/renderer/src/relabel.js'
+import { withRelabel, withFreeText } from '../src/renderer/src/relabel.js'
 
 let X
 beforeAll(async () => {
@@ -103,5 +103,19 @@ describe('relabelling a label', () => {
     expect(t).toMatchObject({ strokeColor: '#e03131', fontFamily: 3, text: 'bb' })
     const blank = byId(withRelabel(els, shape, old.id, '', X.convertToExcalidrawElements), old.id)
     expect(blank).toMatchObject({ text: '', originalText: '', width: old.width, height: old.height, x: old.x, y: old.y })
+  })
+})
+
+describe('rewording free text', () => {
+  it('measures the new text in its own face and size, and keeps its id and place', () => {
+    const [t] = X.convertToExcalidrawElements([{ type: 'text', id: 'q1', x: 40, y: 60, text: 'Which layout?', fontFamily: 2, fontSize: 20, strokeColor: '#f7f0d2' }], { regenerateIds: false })
+    const other = { id: 'r', type: 'rectangle', x: 0, y: 0, width: 10, height: 10, version: 1 }
+    const out = withFreeText([t, other], t, 'Decided: the grid\nwith two columns', X.convertToExcalidrawElements)
+    const n = byId(out, 'q1')
+    expect(n).toMatchObject({ id: 'q1', x: 40, y: 60, text: 'Decided: the grid\nwith two columns', originalText: 'Decided: the grid\nwith two columns', fontFamily: 2, fontSize: 20, strokeColor: '#f7f0d2', containerId: null })
+    expect(n.width).toBeCloseTo(170, 5)
+    expect(n.height).toBeCloseTo(2 * t.height, 5)
+    expect(n.version).toBeGreaterThan(t.version)
+    expect(byId(out, 'r')).toBe(other)
   })
 })

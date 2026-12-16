@@ -52,18 +52,36 @@ export const extraKeys = (raw) => Object.fromEntries(Object.entries(raw ?? {}).f
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 const optText = (v) => v == null || typeof v === 'string'
 const readable = (x, ids, texts, statuses) => isObject(x) && ids.every((k) => typeof x[k] === 'string') && texts.every((k) => optText(x[k])) && (x.status === undefined || statuses.includes(x.status))
-// draft: asked but not yet sent (the person sends with Review); open: sent;
-// answered: the agent has answered it.
+// The person's questions: draft, asked but not yet sent (the person sends with
+// Review); open, sent; answered, the agent has answered it.
 const QUESTION_STATUS = ['draft', 'open', 'answered']
+// An agent's questions (`by: "agent"`): asked, waiting for the person's
+// answer; answer-draft, the person has written an answer, not yet sent;
+// answer-sent, the answer went with a Review. None of them is a status of the
+// person's questions, so that a version that does not know an agent's
+// questions (0.5.1 and before) leaves such an entry out and writes it back
+// unchanged, rather than reading it as a question of the person's.
+export const AGENT_STATUS = ['asked', 'answer-draft', 'answer-sent']
 const NOTE_STATUS = ['open', 'confirmed', 'corrected', 'dismissed']
-// A question the person asked on the board: its text, the exchange it belongs
-// to, what its arm points at, and the agent's answer once given. A picture's
-// path (garnet-scoping's `picture`) belongs to one machine and is not kept.
+// Who asked a question: the agent when `by` says so, else the person (a
+// question written before questions were asked both ways has no `by`).
+export const askedBy = (q) => (q?.by === 'agent' ? 'agent' : 'person')
+// A place on the board an agent's question asks about: { x, y }, in numbers.
+const isPoint = (v) => isObject(v) && Number.isFinite(v.x) && Number.isFinite(v.y)
+// A question asked on the board: its text, the exchange it belongs to, who
+// asked it, what its arm points at, and the answer once given (the agent's to
+// the person's question, the person's to the agent's). An agent's question
+// also records what it asks about: a shape's id (`shape`) or a place
+// (`point`). A picture's path (garnet-scoping's `picture`) belongs to one
+// machine and is not kept.
 function cleanQuestion(q) {
-  if (!readable(q, ['id', 'exchange'], ['text', 'about', 'follows', 'at', 'answer', 'answeredAt'], QUESTION_STATUS)) return null
+  const agent = askedBy(q) === 'agent'
+  if (!readable(q, ['id', 'exchange'], ['text', 'about', 'follows', 'at', 'answer', 'answeredAt', ...(agent ? ['shape'] : [])], agent ? AGENT_STATUS : QUESTION_STATUS)) return null
+  if (agent && q.point != null && !isPoint(q.point)) return null
   const rest = { ...q }
   delete rest.picture
-  return { ...rest, text: q.text ?? '', about: q.about ?? null, follows: q.follows ?? null, at: q.at ?? null, status: q.status ?? 'open', answer: q.answer ?? null, answeredAt: q.answeredAt ?? null }
+  const own = agent ? { shape: q.shape ?? null, point: q.point ?? null } : {}
+  return { ...rest, text: q.text ?? '', about: q.about ?? null, follows: q.follows ?? null, at: q.at ?? null, ...own, status: q.status ?? (agent ? 'asked' : 'open'), answer: q.answer ?? null, answeredAt: q.answeredAt ?? null }
 }
 // A note the agent pinned to a shape: the shape's id, its one line, and the
 // person's answer (confirmed, corrected with a line, or dismissed).
@@ -97,7 +115,19 @@ const SHAPES = new Set(['rectangle', 'ellipse', 'diamond'])
 const hash = (s) => createHash('sha1').update(s).digest('hex')
 // A piece of a question's exchange (balloon, arm, answer, link), tagged in the
 // element's customData; boards carried over from garnet-scoping use its tag.
-const exchangePiece = (e) => Boolean(e.customData?.koinographa ?? e.customData?.garnet)
+export const exchangePiece = (e) => Boolean(e.customData?.koinographa ?? e.customData?.garnet)
+
+// A shape as an agent's question names it in `about`, as the board names the
+// shape of a person's question: its id, its kind and its text.
+export function describeElement(elements, id) {
+  const e = elements.find((x) => x.id === id && !x.isDeleted)
+  if (!e) return `[${id}]`
+  const bound = (e.boundElements ?? []).map((b) => elements.find((x) => x.id === b.id)).find((x) => x?.type === 'text')
+  const t = e.type === 'text' ? e : bound
+  const words = t ? ` "${String(t.originalText ?? t.text ?? '').replace(/\n/g, ' ').slice(0, 80)}"` : ''
+  const kind = e.type === 'arrow' && e.startArrowhead === null && e.endArrowhead === null ? 'line' : e.type
+  return `[${e.id}] ${kind}${words}`
+}
 
 // The board as text: the person's signals, each shape with its id, kind, text
 // and position, each connection as "A → B", free text, images, the agent's
@@ -136,8 +166,13 @@ export function rendition(elements, { title = null, state = NO_STATE, imagePath 
       return ns.length ? `${ns.length - answered} awaiting the person, ${answered} answered (listed under "## Notes" below)` : 'none'
     })()}`,
     `Questions: ${(() => {
-      const open = (state.questions ?? []).filter((q) => q.status === 'open')
+      const open = (state.questions ?? []).filter((q) => askedBy(q) === 'person' && q.status === 'open')
       return open.length ? `${open.length} open (asked on the board; listed under "## Questions" below)` : 'nothing open'
+    })()}`,
+    `Your questions: ${(() => {
+      const mine = (state.questions ?? []).filter((q) => askedBy(q) === 'agent')
+      const answered = mine.filter((q) => q.status === 'answer-sent').length
+      return mine.length ? `${mine.length - answered} waiting for the person, ${answered} answered (listed under "## Your questions" below)` : 'none'
     })()}`,
     '',
     "This file is written by Koinographa from the board's two files whenever the board changes; do not edit it.",
@@ -176,18 +211,37 @@ export function rendition(elements, { title = null, state = NO_STATE, imagePath 
   lines.push('', '## Notes')
   for (const n of state.notes ?? []) lines.push(`- [${n.id}] on ${label(n.shape)}: "${n.text.replace(/\s+/g, ' ')}" (${n.status}${n.reply ? `: "${n.reply.replace(/\s+/g, ' ')}"` : ''})`)
   if (!(state.notes ?? []).length) lines.push('- (none)')
-  // Questions not yet sent are the person's still.
-  const qs = (state.questions ?? []).filter((q) => q.status !== 'draft')
+  // The person's questions not yet sent are the person's still.
+  const asked = state.questions ?? []
+  const byQid = new Map(asked.map((q) => [q.id, q]))
+  const one = (t) => String(t ?? '').replace(/\n/g, ' ')
+  const qs = asked.filter((q) => askedBy(q) === 'person' && q.status !== 'draft')
   lines.push('', '## Questions')
   for (const q of qs) {
-    lines.push(`- [${q.id}] in exchange [${q.exchange}], ${q.status}${q.at ? ` (asked ${q.at})` : ''}: "${q.text.replace(/\n/g, ' ')}"`)
+    lines.push(`- [${q.id}] in exchange [${q.exchange}], ${q.status}${q.at ? ` (asked ${q.at})` : ''}: "${one(q.text)}"`)
     if (q.about) lines.push(`  about: ${q.about}`)
-    if (q.follows) lines.push(`  follows your answer to [${q.follows}]`)
+    if (q.follows) lines.push(askedBy(byQid.get(q.follows)) === 'agent' ? `  follows your question [${q.follows}]` : `  follows your answer to [${q.follows}]`)
     const picture = picturePath?.(q.id)
     if (picture) lines.push(`  picture of that area: ${picture}`)
-    if (q.answer) lines.push(`  your answer: "${q.answer.replace(/\n/g, ' ')}"`)
+    if (q.answer) lines.push(`  your answer: "${one(q.answer)}"`)
   }
   if (!qs.length) lines.push('- (none)')
+  // The agent's own questions, apart: open or answered, with the person's
+  // answer once a Review has sent it. An answer still a draft is the
+  // person's, and is not shown.
+  const mine = asked.filter((q) => askedBy(q) === 'agent')
+  lines.push('', '## Your questions')
+  for (const q of mine) {
+    const sent = q.status === 'answer-sent'
+    lines.push(`- [${q.id}] in exchange [${q.exchange}], ${sent ? 'answered' : 'waiting for the person'}${q.at ? ` (asked ${q.at})` : ''}: "${one(q.text)}"`)
+    if (q.about) lines.push(`  about: ${q.about}`)
+    if (q.follows) {
+      const f = byQid.get(q.follows)
+      lines.push(askedBy(f) === 'agent' ? `  follows your question [${q.follows}]` : `  follows the person's question [${q.follows}]`)
+    }
+    if (sent && q.answer) lines.push(`  the person's answer: "${one(q.answer)}"`)
+  }
+  if (!mine.length) lines.push('- (none)')
   return lines.join('\n') + '\n'
 }
 

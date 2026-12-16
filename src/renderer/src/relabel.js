@@ -38,3 +38,14 @@ export function withRelabel(els, shape, textId, text, convert) {
   changes.set(textId, { text: n.text, originalText: n.originalText ?? text, width: n.width, height: n.height, lineHeight: n.lineHeight, x: n.x, y: n.y })
   return els.map((e) => (changes.has(e.id) ? bump(e, changes.get(e.id)) : e))
 }
+
+// `els` with the free text `t` (a text with no container) showing `text`,
+// measured as Excalidraw measures a text typed on the board, in its own face
+// and size; its id and its place (x, y) are kept, and so is everything else.
+export function withFreeText(els, t, text, convert) {
+  const plain = () => els.map((e) => (e.id === t.id ? bump(e, { text, originalText: text }) : e))
+  if (!text.trim()) return plain()
+  const [n] = convert([{ type: 'text', x: t.x, y: t.y, text, fontFamily: t.fontFamily, fontSize: t.fontSize, strokeColor: t.strokeColor, ...(t.textAlign ? { textAlign: t.textAlign } : {}) }], { regenerateIds: true })
+  if (!n || n.type !== 'text') return plain()
+  return els.map((e) => (e.id === t.id ? bump(e, { text: n.text, originalText: n.originalText ?? text, width: n.width, height: n.height, lineHeight: n.lineHeight }) : e))
+}

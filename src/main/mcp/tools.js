@@ -38,13 +38,13 @@ export const TOOLS = [
   {
     name: 'board_read',
     description:
-      "Reads a Koinographa board (a drawing file Name.excalidraw with its side-car Name.board.json) as text: every shape with its id, kind, text and position, the connections, images, the notes you pinned, the questions the person asked, and the person's signals (Editing, Review). Without a board: the one board attached to this session; when several are attached, a list of them; when none is, a list of the Koinographa boards this machine knows. " + KOINO,
+      "Reads a Koinographa board (a drawing file Name.excalidraw with its side-car Name.board.json) as text: every shape with its id, kind, text and position, the connections, free text, images, the notes you pinned, the questions the person asked (under \"## Questions\"), the questions you asked the person, open or answered, with the person's answers once a Review has sent them (under \"## Your questions\"), and the person's signals (Editing, Review). Without a board: the one board attached to this session; when several are attached, a list of them; when none is, a list of the Koinographa boards this machine knows. " + KOINO,
     inputSchema: { type: 'object', properties: { board: BOARD } },
   },
   {
     name: 'board_change',
     description:
-      "Changes a Koinographa board's drawing: add shapes, text, images and connections (a shape takes an optional width and height: equal width and height make a circle from an ellipse and a square from a rectangle; with neither, the default size); relabel, recolour (style) or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or why the change waits. Koinographa opens each board in a tab: for a change the person asked for, it opens the board in a tab in front, or brings its tab to the front; for one that is your own initiative (say unasked), it opens the board in a tab behind the one in use, or makes the change where the board is. A change waits only when another board of the same name is open in Koinographa, or when the person must first choose between their edits and the copy on disk. Without a board, acts on the one board attached to this session. To make a new board, give newBoard, a name that says what the board is for. " + KOINO,
+      "Changes a Koinographa board's drawing: add shapes, text, images and connections (a shape takes an optional width and height: equal width and height make a circle from an ellipse and a square from a rectangle; with neither, the default size); relabel shapes or reword free text, recolour (style) or remove shapes by id; remove settled question exchanges. Answers with what changed, why something was refused, or why the change waits. Koinographa opens each board in a tab: for a change the person asked for, it opens the board in a tab in front, or brings its tab to the front; for one that is your own initiative (say unasked), it opens the board in a tab behind the one in use, or makes the change where the board is. A change waits only when another board of the same name is open in Koinographa, or when the person must first choose between their edits and the copy on disk. Without a board, acts on the one board attached to this session. To make a new board, give newBoard, a name that says what the board is for. " + KOINO,
     inputSchema: {
       type: 'object',
       properties: {
@@ -53,7 +53,7 @@ export const TOOLS = [
         unasked: { type: 'boolean', description: 'True when the person did not ask for this change and it is your own initiative: Koinographa then brings nothing to the front, opening a board that is not open in a tab behind the one in use. Leave it out for a change the person asked for: Koinographa then opens the board in a tab in front, or brings its tab to the front.' },
         add: { type: 'array', description: 'Items: { id?, kind: rectangle|ellipse|diamond|text|image|arrow|line, text?, x?, y?, path? (image: an absolute path to a png, jpg, gif, webp or svg), width?, color?, fill? (HTML hex codes #rgb, #rgba, #rrggbb or #rrggbbaa, any case, the last digits being the transparency, as in #00112277: color for the outline and label, the letters of a text, the stroke of a line or arrow; fill for the inside of a rectangle, ellipse or diamond; a shape given neither keeps the ink of the board, a code not of those forms is not taken and is said under Problems), height? (rectangle, ellipse, diamond, image: in board units, at most 20000 a side; a value that is not a number above 0 is not taken, and one over 20000 is cut to it, each said under Problems in the reply; give both and equal for a circle or a square; an image given one of the two keeps its proportions, given both is drawn at exactly that size and may be distorted), from?, to? (arrow, line: shape ids); a key not listed here is ignored and named under Problems in the reply, the rest of the item being applied }', items: { type: 'object' } },
         style: { type: 'array', description: 'Recolour shapes already on the board: { id, color?, fill? }, the same hex codes as in add. color is the outline and the label (the letters of a text, the stroke of a line or arrow); fill is the inside of a rectangle, ellipse or diamond. A key other than these is ignored and named under Problems in the reply.', items: { type: 'object', properties: { id: { type: 'string' }, color: { type: 'string' }, fill: { type: 'string' } } } },
-        relabel: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } } } },
+        relabel: { type: 'array', description: 'New text for shapes already on the board, by id: { id, text }. The id of a shape or connection with a label gives its label the text; the id of free text (a text with no shape round it) rewords it, keeping its id and place. A part of a question or an answer is refused.', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } } } },
         remove: { type: 'array', description: 'Shape ids to remove. A part of a question or an answer is refused: use removeExchange.', items: { type: 'string' } },
         removeExchange: { type: 'array', description: 'Exchange ids (x…) of settled questions to remove from the board, with every balloon, answer and link in them; say in the conversation which and why.', items: { type: 'string' } },
       },
@@ -62,7 +62,7 @@ export const TOOLS = [
   {
     name: 'board_answer',
     description:
-      "Answers the person's signals on a Koinographa board: answers (to questions asked on the board, by id), reviewed (the board has been read; clears the Review request), notes (one-line notes pinned to shapes instead of stopping to ask). Carried out at once, by Koinographa when the board is open there and in its files otherwise; it never opens a board or brings one to the front. Without a board, acts on the one board attached to this session. " + KOINO,
+      "Answers the person's signals on a Koinographa board, and asks the person questions there: answers (to questions asked on the board, by id), reviewed (the board has been read; clears the Review request), notes (one-line notes pinned to shapes instead of stopping to ask), questions (questions for the person about the board, drawn as balloons; the person answers each on the board, and the answers reach you with the next Review). Carried out at once, by Koinographa when the board is open there and in its files otherwise; it never opens a board or brings one to the front. Without a board, acts on the one board attached to this session. " + KOINO,
     inputSchema: {
       type: 'object',
       properties: {
@@ -70,6 +70,7 @@ export const TOOLS = [
         answers: { type: 'array', description: 'Answers to questions asked on the board, by question id (q…): a few lines each, placed as a note "Agent: …" joined to the question.', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } } } },
         reviewed: { type: 'boolean' },
         notes: { type: 'array', description: 'One-line notes to pin to a shape instead of stopping to ask: { on: "shape:<id>", text: "Assumed: …" }. Carry on without waiting; the answer comes as a signal.', items: { type: 'object', properties: { on: { type: 'string' }, text: { type: 'string' } } } },
+        questions: { type: 'array', description: 'Questions for the person about the board, each drawn at once as a balloon in your colours with its arm pointing at what it asks about: { text, and one of on: "shape:<id>" (a shape on the board), x and y (a place on the board), or follows: "q…" (a question sent on the board, the person\'s or your own, followed up in its exchange) }. The person answers on the board; the answers are sent with the next Review, and board_read lists them under "## Your questions". Ask a question for the person about a board here, never as plain text on the board.', items: { type: 'object', properties: { text: { type: 'string' }, on: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, follows: { type: 'string' } } } },
       },
     },
   },
@@ -93,6 +94,8 @@ export function describeOutcome(o) {
   if (o.answered) parts.push(`placed ${plural(o.answered, 'answer')} on the board`)
   if (o.pinned) parts.push(`pinned ${plural(o.pinned, 'note')}`)
   if (o.notesRefused) parts.push(`refused ${plural(o.notesRefused, 'note')}`)
+  if (o.asked) parts.push(`asked ${plural(o.asked, 'question')} on the board`)
+  if (o.questionsRefused) parts.push(`refused ${plural(o.questionsRefused, 'question')}`)
   const did = parts.length ? `Done: ${parts.join(', ')}.` : 'Nothing changed.'
   return o.problems?.length ? `${did} Problems: ${o.problems.join('; ')}.` : did
 }
@@ -299,15 +302,26 @@ export function createTools({ context, waitMs = 4000, openMs = 3000 }) {
     if (Array.isArray(args.answers) && args.answers.length) request.answers = args.answers
     if (args.reviewed === true) request.reviewed = true
     if (Array.isArray(args.notes) && args.notes.length) request.notes = args.notes
+    if (Array.isArray(args.questions) && args.questions.length) request.questions = args.questions
     const t = await target(args.board, ctx)
     if (t.error) return `Refused: ${t.error}`
     if (t.none) return `Refused: no Koinographa board is named and none is attached to ${whose(ctx)}. Name the board to answer on with "board" (its path or its name).`
     if (t.several) return listing(t.several)
     if (!Object.keys(request).length) return `${header(t.board)}\nNothing to answer.`
+    // A Review wakes only the sessions the board is attached to: an agent that
+    // asks on a board not attached to its session is told so.
+    const unattached = request.questions && !(await attachedTo(ctx, t.board)) ? `\nThis board is not attached to ${whose(ctx)}, so the person's Review will not wake it: read the board again later for the answers, or ask the person to attach the board to this session (Board menu).` : ''
     // Never opens a board: carried out by the app when the board is open
     // there, in front or not, and in its side-car otherwise.
-    if (await openEntry(await appState(), t.board)) return `${header(t.board)}\n${await send(t.board, request, 'Koinographa closed the board')}`
-    return `${header(t.board)}\n${describeOutcome(await answerOnDisk(t.board, request))}`
+    if (await openEntry(await appState(), t.board)) return `${header(t.board)}\n${await send(t.board, request, 'Koinographa closed the board')}${unattached}`
+    return `${header(t.board)}\n${describeOutcome(await answerOnDisk(t.board, request))}${unattached}`
+  }
+
+  // Whether `board` is attached to the session of `ctx`.
+  async function attachedTo(ctx, board) {
+    if (!ctx.session) return false
+    for (const b of await boardsOf(ctx)) if (b.board === resolve(board) || (await sameFile(b.board, board))) return true
+    return false
   }
 
   const handlers = { board_read: read, board_change: change, board_answer: answer }

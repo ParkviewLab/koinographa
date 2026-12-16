@@ -11,26 +11,29 @@
 import { mkdir, access } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { readDrawing, readSidecar, sidecarText, writeAtomic, home, derivedDir } from './files.js'
-import { boardPaths, cleanState, extraKeys, unreadEntries, noteTarget, rendition, imageFile, pictureFile, NO_STATE } from './board.js'
+import { boardPaths, cleanState, extraKeys, unreadEntries, noteTarget, rendition, imageFile, pictureFile, askedBy, exchangePiece, describeElement, NO_STATE } from './board.js'
 import { withLock } from './lock.js'
 import { pendingRequests, finishRequest, requeueRequest, reportWaiting, readImage } from './requests.js'
 
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z')
 const MAX_TEXT = 4000
-const noteId = (i) => `n${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}${i}`
+const idOf = (p, i) => `${p}${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}${i}`
+const noteId = (i) => idOf('n', i)
 
 // Applies the agent's answers to the board's state: `answers` to questions
 // sent to it, `reviewed` (the board has been read; the Review request is
-// cleared), and `notes` pinned to shapes by id ("shape:<id>"). `elements`, when
-// given, is the drawing's, so that a note is pinned only to a shape on it.
+// cleared), `notes` pinned to shapes by id ("shape:<id>"), and `questions`
+// the agent asks the person. `elements`, when given, is the drawing's, so that
+// a note is pinned, and a question asked, only of a shape on it.
 // Answers the new state and what became of each part.
 export function applyAnswer(state, req, { elements = null, at = now() } = {}) {
-  const outcome = { answered: 0, reviewed: false, pinned: 0, notesRefused: 0, problems: [] }
+  const outcome = { answered: 0, reviewed: false, pinned: 0, notesRefused: 0, asked: 0, questionsRefused: 0, problems: [] }
   const next = { ...state, questions: [...(state.questions ?? [])], notes: [...(state.notes ?? [])] }
   for (const a of Array.isArray(req?.answers) ? req.answers : []) {
     const text = typeof a?.text === 'string' ? a.text.trim().slice(0, MAX_TEXT) : ''
     const i = next.questions.findIndex((q) => q.id === a?.id)
     if (!text) outcome.problems.push(`answer to ${a?.id ?? '(no id)'}: it has no text`)
+    else if (i >= 0 && askedBy(next.questions[i]) === 'agent') outcome.problems.push(`answer to ${a.id}: that is your own question; the person answers it on the board`)
     else if (i < 0 || next.questions[i].status === 'draft') outcome.problems.push(`answer to ${a?.id ?? '(no id)'}: no question with that id has been sent to you`)
     else {
       next.questions[i] = { ...next.questions[i], status: 'answered', answer: text, answeredAt: at }
@@ -58,7 +61,49 @@ export function applyAnswer(state, req, { elements = null, at = now() } = {}) {
     next.notes.push({ id: noteId(i), shape, text, at, status: 'open', reply: null, answeredAt: null })
     outcome.pinned += 1
   })
+  ;(Array.isArray(req?.questions) ? req.questions : []).forEach((q, i) => {
+    const r = askQuestion(next.questions, q, { elements, live, at, i })
+    if (r.problem) {
+      outcome.questionsRefused += 1
+      outcome.problems.push(`question ${i + 1}: ${r.problem}`)
+      return
+    }
+    next.questions.push(r.question)
+    outcome.asked += 1
+  })
   return { state: cleanState(next), outcome }
+}
+
+// An agent's question for the person, `q`: { text, and one of on:
+// "shape:<id>" (a shape on the board), x and y (a place on the board), or
+// follows: "q…" (a question sent on the board, the person's or the agent's
+// own, which it follows in its exchange) }. Answers { question } to add to
+// `questions`, or { problem }. It is not a draft: it stands on the board as
+// soon as it is asked, waiting for the person's answer.
+export function askQuestion(questions, q, { elements = null, live = null, at = now(), i = 0 } = {}) {
+  const text = typeof q?.text === 'string' ? q.text.trim().slice(0, MAX_TEXT) : ''
+  const hasPlace = q?.x !== undefined || q?.y !== undefined
+  const given = [q?.on !== undefined, hasPlace, q?.follows !== undefined].filter(Boolean).length
+  if (!text) return { problem: 'it has no text' }
+  if (given !== 1) return { problem: 'give one of "on" ("shape:<id>"), "x" and "y" (a place on the board), or "follows" (the id of a question on the board)' }
+  const id = idOf('q', i)
+  const base = { id, by: 'agent', text, at, status: 'asked', answer: null, answeredAt: null }
+  if (q.follows !== undefined) {
+    const f = questions.find((x) => x.id === q.follows)
+    if (!f || f.status === 'draft') return { problem: `no question ${q.follows} has been sent on the board` }
+    return { question: { ...base, exchange: f.exchange, about: null, follows: f.id, shape: null, point: null } }
+  }
+  const exchange = idOf('x', i)
+  if (hasPlace) {
+    if (!Number.isFinite(q.x) || !Number.isFinite(q.y)) return { problem: '"x" and "y" must both be numbers, a place on the board' }
+    return { question: { ...base, exchange, about: `a spot on the board at (${Math.round(q.x)}, ${Math.round(q.y)})`, follows: null, shape: null, point: { x: q.x, y: q.y } } }
+  }
+  const shape = noteTarget(q.on)
+  if (!shape) return { problem: '"on" must be "shape:<id>"' }
+  if (live && !live.has(shape)) return { problem: `shape ${shape} is not on the board` }
+  const el = elements?.find((e) => e.id === shape && !e.isDeleted)
+  if (el && exchangePiece(el)) return { problem: `${shape} is a part of a question or an answer; to ask about a question, give "follows" with its id` }
+  return { question: { ...base, exchange, about: elements ? describeElement(elements, shape) : `[${shape}]`, follows: null, shape, point: null } }
 }
 
 // Applies the agent's answers straight to the board's side-car, for when the
@@ -122,7 +167,7 @@ export async function readBoard(drawingPath) {
 }
 
 
-const STATE_PARTS = ['answers', 'reviewed', 'notes']
+const STATE_PARTS = ['answers', 'reviewed', 'notes', 'questions']
 const DRAWING_PARTS = ['add', 'relabel', 'style', 'remove', 'removeExchange']
 const has = (req, keys) => keys.some((k) => (k === 'reviewed' ? req[k] === true : Array.isArray(req[k]) && req[k].length))
 
@@ -139,10 +184,10 @@ const has = (req, keys) => keys.some((k) => (k === 'reviewed' ? req[k] === true 
 // requests whose waiting has been reported, so that it is reported once.
 // `changed()` is called for each part of a request that altered what the open
 // board shows, as the part is carried out: an answer placed, a note pinned, a
-// Review request cleared, and each kind of change made to the drawing (shapes
-// added, relabelled, recoloured, removed). A part refused in full, left to
-// wait or that changed nothing calls nothing, and a `changed` that throws is
-// ignored.
+// question asked, a Review request cleared, and each kind of change made to
+// the drawing (shapes added, relabelled, recoloured, removed). A part refused
+// in full, left to wait or that changed nothing calls nothing, and a
+// `changed` that throws is ignored.
 export async function carryOutRequests({ board, askWindow, current = () => true, told = new Set(), changed = () => {} }) {
   const drawing = board.paths.drawing
   // Telling of a change never affects carrying the request out.
@@ -158,7 +203,7 @@ export async function carryOutRequests({ board, askWindow, current = () => true,
       continue
     }
     const before = request.partial && typeof request.partial === 'object' ? request.partial : {}
-    const outcome = { added: 0, relabelled: 0, restyled: 0, removed: 0, answered: 0, reviewed: false, pinned: 0, notesRefused: 0, ...before, problems: Array.isArray(before.problems) ? [...before.problems] : [] }
+    const outcome = { added: 0, relabelled: 0, restyled: 0, removed: 0, answered: 0, reviewed: false, pinned: 0, notesRefused: 0, asked: 0, questionsRefused: 0, ...before, problems: Array.isArray(before.problems) ? [...before.problems] : [] }
     let rest = request
     // The request left to be carried out later, with what was done so far.
     const leave = async () => {
@@ -173,10 +218,11 @@ export async function carryOutRequests({ board, askWindow, current = () => true,
         Object.assign(outcome, o, { problems: [...outcome.problems, ...(o.problems ?? [])] })
         rest = Object.fromEntries(Object.entries(request).filter(([k]) => !STATE_PARTS.includes(k)))
         // Each part that changed what the board shows is told: an answer
-        // placed, a note pinned, a Review request cleared (the button
+        // placed, a note pinned, a question asked, a Review request cleared (the button
         // returns to rest; a Review that was not asked changes nothing).
         if (Number(o.answered) > 0) tell()
         if (Number(o.pinned) > 0) tell()
+        if (Number(o.asked) > 0) tell()
         if (o.reviewed === true && reviewWas) tell()
       }
       if (has(rest, DRAWING_PARTS)) {

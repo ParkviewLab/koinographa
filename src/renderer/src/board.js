@@ -11,9 +11,9 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, Footer, CaptureUpdateAction, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, qidOfPiece, lostQuestions, removalFrom, applyRemoval, putBackPieces, keepRecords, syncKept, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET, HANDLE } from './questions.js'
+import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, qidOfPiece, lostQuestions, lostDraftAnswers, unsentAnswers, answerRemoval, syncDraftAnswers, sendDrafts, hasAnswer, waitingQuestions, removalFrom, applyRemoval, putBackPieces, keepRecords, syncKept, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET, HANDLE } from './questions.js'
 import { itemColours, markInks, strangeKeys, ADD_KEYS, STYLE_KEYS } from './colours.js'
-import { NORMAL_FONT, QUESTION_FONT, ANSWER_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, QC, AC, bump, offStyle, straighten, tag, tagged, sceneSignature } from './look.js'
+import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, bump, offStyle, straighten, tag, tagged, sceneSignature, authorOf, coloursOf, faceOf } from './look.js'
 import { placeNote, estimateNote, overlapsAny, boxesOf, viewFor } from './placing.js'
 import { loadFaces } from './faces.js'
 import { createSessionChip } from './sessionchip.js'
@@ -22,7 +22,7 @@ import { agentNotice, nounOf, removalNotice } from './notices.js'
 import { oneAtATime } from './queue.js'
 import { shapeSize, imageSize } from './sizing.js'
 import { restoreFor, newTracker, nextView, settleFit } from './viewing.js'
-import { withRelabel } from './relabel.js'
+import { withRelabel, withFreeText } from './relabel.js'
 import { playAgentSound } from './sound.js'
 import '@excalidraw/excalidraw/index.css'
 
@@ -149,7 +149,10 @@ function showFromDisk(scene, from) {
   savedSig = sceneSignature(els, currentFiles())
   rebase = true
   queueArms()
-  queueMicrotask(() => placeAnswers(boardState))
+  queueMicrotask(() => {
+    placeAnswers(boardState)
+    placeAgentQuestions(boardState)
+  })
 }
 
 async function onChangedOnDisk() {
@@ -300,7 +303,10 @@ function showState(s) {
   // The notice about a draft question goes with the draft: when Review sends
   // it, or it is discarded or removed.
   if (draftNotice && !draftNoticeHolds(s.questions)) setStatus('')
-  queueMicrotask(() => placeAnswers(s))
+  queueMicrotask(() => {
+    placeAnswers(s)
+    placeAgentQuestions(s)
+  })
   if (editingBox) editingBox.checked = s.editing
   if (reviewButton) {
     reviewButton.classList.toggle('active', s.review)
@@ -308,6 +314,7 @@ function showState(s) {
     reviewButton.title = s.review ? 'Waiting for the agent to read the board; click to withdraw the request' : 'Ask the agent to read the board now'
   }
   renderNotes()
+  renderWaiting()
 }
 
 function setState(next) {
@@ -331,7 +338,7 @@ export function applyRequest(req, { fit = true, plainLines = false, font = NORMA
       done.removed += 1
       done.seen.removedExchanges += 1
       done.seen.removedQuestions += asked.length
-      done.seen.removedAnswers += asked.filter((q) => q.status === 'answered' && q.answer).length
+      done.seen.removedAnswers += asked.filter(hasAnswer).length
     }
   }
   let els = [...elements]
@@ -434,9 +441,15 @@ export function applyRequest(req, { fit = true, plainLines = false, font = NORMA
       done.problems.push(`relabel ${r.id}: ${PIECE_REFUSAL}`)
       continue
     }
+    // Free text (a text with no shape round it) is reworded in place.
+    if (shape && shape.type === 'text' && !shape.containerId) {
+      els = withFreeText(els, shape, String(r.text ?? ''), convertToExcalidrawElements)
+      done.relabelled += 1
+      continue
+    }
     const textId = shape?.boundElements?.find((b) => b.type === 'text')?.id
     if (!shape || !textId) {
-      done.problems.push(`relabel ${r.id}: no labelled shape with that id`)
+      done.problems.push(`relabel ${r.id}: no labelled shape or free text with that id`)
       continue
     }
     els = withRelabel(els, shape, textId, String(r.text ?? ''), convertToExcalidrawElements)
@@ -584,9 +597,17 @@ function queueArms() {
 const placed = new Map() // handle id -> where the app last put it
 function updateArms() {
   const byId = new Map(live().map((e) => [e.id, e]))
+  // A draft answer of the person's that they deleted goes alone: its outline
+  // follows it, and the agent's question waits for an answer again.
+  const unsent = unsentAnswers(boardState.questions)
+  const lostDrafts = lostDraftAnswers(live(), unsent)
+  if (lostDrafts.size) {
+    sweepDraftAnswers(lostDrafts)
+    return
+  }
   // A question or answer the person deleted is removed from its question, with
   // the answer and the follow-ups, as the menu's item does.
-  const lost = lostQuestions(live())
+  const lost = lostQuestions(live(), unsent)
   if (lost.size) {
     sweepLost(lost)
     return
@@ -663,7 +684,8 @@ function showMenu(ev, items) {
 }
 
 // The right-click menu: Add question, and Remove from this question on any
-// piece of one; "More…" opens the editor's own menu.
+// piece of one; Answer on an agent's question waiting for one, and Remove this
+// answer on the person's draft answer; "More…" opens the editor's own menu.
 function onContextMenu(ev) {
   if (ev.koinographaPass || !api) return
   ev.preventDefault()
@@ -672,8 +694,16 @@ function onContextMenu(ev) {
   const target = hit(p)
   const g = tag(target)
   const items = []
-  if (g?.role === 'answer') items.push(['Add question', () => typeQuestion(p, target, true)])
+  const q = g?.qid ? (boardState.questions ?? []).find((x) => x.id === g.qid) : null
+  const agents = g?.role === 'question' && authorOf(g) === 'agent'
+  // An agent's question is answered in a note; while the answer is a draft,
+  // the person may remove it alone.
+  if (agents && q?.status === 'asked') items.push(['Answer', () => typeAnswer(target, q)])
+  // On an answer, or on an agent's question, Add question asks a follow-up in
+  // its chain.
+  if (g?.role === 'answer' || agents) items.push(['Add question', () => typeQuestion(p, target, true)])
   else items.push(['Add question', () => typeQuestion(p, target, false)])
+  if (g?.role === 'answer' && authorOf(g) === 'person' && q?.status === 'answer-draft') items.push(['Remove this answer', () => removeAnswer(g.qid)])
   if (g?.exchange) {
     const qid = qidOfPiece(target, elements) ?? (boardState.questions ?? []).find((q) => q.exchange === g.exchange && !q.follows)?.id
     if (qid) items.push(['Remove from this question', () => removeFromQuestion(qid)])
@@ -734,46 +764,213 @@ function typeQuestion(p, target, follow) {
   box.addEventListener('blur', () => setTimeout(close, 150))
 }
 
-async function askQuestion(text, anchor, p, target, follow) {
-  const g = tag(target)
-  const exchange = follow ? g.exchange : uid('x')
-  const qid = uid('q')
+const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z')
+
+// The elements with a question's balloon drawn at `anchor` (its rectangle's
+// top left, `size` its first size), its arm pointing where `tip` says (`at`
+// the point it reaches now), in the colours and face of `by`, the person or
+// the agent who asked it. Prepared only (deferred): the caller gives it to the
+// editor in one update. Null, with nothing of it left, when the balloon did
+// not come out under its id.
+function withBalloon({ qid, exchange, text, anchor, size = { width: 240, height: 70 }, tip, at, by }) {
   const bid = `b-${qid}`
-  const tip = follow ? { target: target.id, edge: true } : target ? { target: target.id, fx: (p.x - target.x) / (target.width || 1), fy: (p.y - target.y) / (target.height || 1) } : { x: p.x, y: p.y }
-  applyRequest({ add: [{ id: bid, kind: 'rectangle', text, x: anchor.x, y: anchor.y, width: 240, height: 70 }] }, { fit: false, font: QUESTION_FONT, ink: QC.ink, defer: true })
+  const c = coloursOf(by)
+  const before = elements
+  applyRequest({ add: [{ id: bid, kind: 'rectangle', text, x: anchor.x, y: anchor.y, width: size.width, height: size.height }] }, { fit: false, font: faceOf(by), ink: c.ink, defer: true })
   const made = new Map(live().map((e) => [e.id, e]))
+  if (!made.has(bid)) {
+    elements = before
+    return null
+  }
   const textId = (made.get(bid)?.boundElements ?? []).find((b) => b.type === 'text')?.id
   const arms = convertToExcalidrawElements(
     [
-      { type: 'line', id: `${bid}-wedge`, x: anchor.x, y: anchor.y, points: [[0, 0], [1, 1], [0, 0]], strokeColor: 'transparent', backgroundColor: QC.fill, fillStyle: 'solid', ...PLAIN },
-      { type: 'line', id: `${bid}-sides`, x: anchor.x, y: anchor.y, points: [[0, 0], [1, 1]], strokeColor: QC.line, strokeWidth: 2, ...PLAIN },
+      { type: 'line', id: `${bid}-wedge`, x: anchor.x, y: anchor.y, points: [[0, 0], [1, 1], [0, 0]], strokeColor: 'transparent', backgroundColor: c.fill, fillStyle: 'solid', ...PLAIN },
+      { type: 'line', id: `${bid}-sides`, x: anchor.x, y: anchor.y, points: [[0, 0], [1, 1]], strokeColor: c.line, strokeWidth: 2, ...PLAIN },
     ],
     { regenerateIds: false },
   ).map((e) => ({ ...e, locked: true, ...tagged({ role: 'arm', of: bid, exchange }) }))
   // The tip's handle: the one piece of the arm the person moves.
-  const [handle] = convertToExcalidrawElements([{ type: 'ellipse', id: `${bid}-tip`, x: p.x - HANDLE / 2, y: p.y - HANDLE / 2, width: HANDLE, height: HANDLE, strokeColor: QC.line, backgroundColor: QC.line, fillStyle: 'solid', ...PLAIN }], { regenerateIds: false })
+  const [handle] = convertToExcalidrawElements([{ type: 'ellipse', id: `${bid}-tip`, x: at.x - HANDLE / 2, y: at.y - HANDLE / 2, width: HANDLE, height: HANDLE, strokeColor: c.line, backgroundColor: c.line, fillStyle: 'solid', ...PLAIN }], { regenerateIds: false })
   arms.push({ ...handle, ...tagged({ role: 'tip', of: bid, exchange }) })
   const look = (e) =>
     e.id === bid
-      ? { strokeColor: QC.line, backgroundColor: QC.fill, fillStyle: 'solid', strokeWidth: 2, roundness: { type: 3 }, ...tagged({ role: 'question', qid, exchange, tip }) }
-      : { strokeColor: QC.ink, ...tagged({ role: 'question-text', exchange }) }
+      ? { strokeColor: c.line, backgroundColor: c.fill, fillStyle: 'solid', strokeWidth: 2, roundness: { type: 3 }, ...tagged({ role: 'question', qid, exchange, tip, by }) }
+      : { strokeColor: c.ink, ...tagged({ role: 'question-text', exchange, by }) }
   // The balloon is tagged first, since only a tagged balloon has its arm's
   // pieces put just under it, so that its text is drawn over them.
+  return orderPieces(elements.map((e) => (e.id === bid || e.id === textId ? bump(e, look(e)) : e)).concat(arms))
+}
+
+async function askQuestion(text, anchor, p, target, follow) {
+  const g = tag(target)
+  const exchange = follow ? g.exchange : uid('x')
+  const qid = uid('q')
+  const tip = follow ? { target: target.id, edge: true } : target ? { target: target.id, fx: (p.x - target.x) / (target.width || 1), fy: (p.y - target.y) / (target.height || 1) } : { x: p.x, y: p.y }
+  const next = withBalloon({ qid, exchange, text, anchor, tip, at: p, by: 'person' })
+  if (!next) return setStatus('The question could not be placed on the board.', true)
   // Adding a question is the person's own change: one step of the undo history.
-  // The balloon made just above was only prepared (deferred), so that it reaches
+  // The balloon made in withBalloon was only prepared (deferred), so that it reaches
   // the editor in this one update with its look and arm: Excalidraw captures each
   // updateScene at once, and a balloon given to it separately would be left
   // behind, bare, by Cmd/Ctrl-Z. Cmd/Ctrl-Shift-Z puts the whole question back.
-  replaceScene(orderPieces(elements.map((e) => (e.id === bid || e.id === textId ? bump(e, look(e)) : e)).concat(arms)), { undoable: true })
+  replaceScene(next, { undoable: true })
   updateArms()
-  const about = follow ? `your answer to ${g.qid}` : target ? describeShape(target) : `a spot on the board at (${Math.round(p.x)}, ${Math.round(p.y)})`
+  // A follow-up names what it follows: the agent's answer to the person's
+  // question, the agent's own question, or the person's answer to it.
+  const followed = follow ? (boardState.questions ?? []).find((q) => q.id === g.qid) : null
+  const about = follow
+    ? followed?.by === 'agent'
+      ? g.role === 'answer'
+        ? `the person's answer to your question ${g.qid}`
+        : `your question ${g.qid}`
+      : `your answer to ${g.qid}`
+    : target
+      ? describeShape(target)
+      : `a spot on the board at (${Math.round(p.x)}, ${Math.round(p.y)})`
   await pictureOf(areaOf(tip, target), qid)
   // A question waits, with the board marked as being edited, until the
   // person presses Review, which sends it.
-  const q = { id: qid, exchange, text, about, follows: follow ? g.qid : null, at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), status: 'draft' }
+  const q = { id: qid, exchange, by: 'person', text, about, follows: follow ? g.qid : null, at: stamp(), status: 'draft' }
   setState({ questions: [...(boardState.questions ?? []), q], editing: true })
   setStatus('Question added. Press Review when you are done, to send it to the agent.')
   draftNotice = true
+}
+
+// The agent's questions are drawn from the board's state, as answers are:
+// when one is asked on the open board, and when a board with questions asked
+// while it was closed is opened. Each balloon goes in the nearest free space
+// beside what it asks about (a shape, a place, or the question it follows,
+// whose answer it points at if it has one), its arm pointing there. Questions
+// that could not be drawn are not tried again whilst the board is open.
+const failedQuestions = new Set()
+const QUESTION_GAP = 40 // between an agent's balloon and what it asks about, so that its arm shows
+function placeAgentQuestions(state) {
+  if (!api) return
+  for (const q of state.questions ?? []) {
+    if (q.by !== 'agent' || failedQuestions.has(q.id)) continue
+    // Drawn already, or taken off by the person (its record is then out of the state).
+    if (seenQuestions.has(q.id) || elements.some((e) => e.id === `b-${q.id}`)) continue
+    let target = null
+    let box = null
+    let tip = null
+    if (q.follows) {
+      const note = live().find((e) => e.id === `a-${q.follows}`)
+      const fb = live().find((e) => e.id === `b-${q.follows}`)
+      target = note ?? fb ?? null
+      box = note ? { x: note.x - NOTE_OUTSET.left, y: note.y - NOTE_OUTSET.top, width: note.width + NOTE_OUTSET.left + NOTE_OUTSET.right, height: note.height + NOTE_OUTSET.top + NOTE_OUTSET.bottom } : fb ? balloonBox(fb) : null
+      if (target) tip = { target: target.id, edge: true }
+    } else if (q.shape) {
+      target = live().find((e) => e.id === q.shape) ?? null
+      box = target
+      if (target) tip = { target: target.id, edge: true }
+    } else if (q.point) {
+      box = { x: q.point.x - 1, y: q.point.y - 1, width: 2, height: 2 }
+      tip = { x: q.point.x, y: q.point.y }
+    }
+    if (!tip) {
+      failedQuestions.add(q.id)
+      setStatus(`The agent asked a question about ${q.follows ? 'a question' : 'a shape'} that is no longer on the board, so it is not drawn; the agent can see it in board_read.`, true)
+      continue
+    }
+    const O = { x: 16, y: 14 } // the balloon is drawn round its rectangle with this margin (balloonBox)
+    const size = estimateNote(q.text)
+    const outer = { width: size.width + 2 * O.x, height: size.height + 2 * O.y }
+    const others = live().filter((e) => !e.containerId && e.id !== target?.id).flatMap((e) => boxesOf(e))
+    const spot = placeNote({ balloon: box, size: outer, others, margin: QUESTION_GAP })
+    const anchor = { x: spot.x + O.x, y: spot.y + O.y }
+    const at = target ? tipOf(tip, target, { ...anchor, ...size }) : { x: tip.x, y: tip.y }
+    let next = withBalloon({ qid: q.id, exchange: q.exchange, text: q.text, anchor, size, tip, at, by: 'agent' })
+    if (!next) {
+      failedQuestions.add(q.id)
+      setStatus('A question of the agent\'s could not be placed on the board.', true)
+      continue
+    }
+    // The balloon grows to its text: where it then covers something, it is
+    // moved (its own id and tags kept) to the place its real size fits.
+    const b = next.find((e) => e.id === `b-${q.id}` && !e.isDeleted)
+    if (b && (b.height > size.height + 1 || b.width > size.width + 1)) {
+      const real = { width: b.width + 2 * O.x, height: b.height + 2 * O.y }
+      if (overlapsAny({ x: b.x - O.x, y: b.y - O.y, ...real }, others, 8)) {
+        const again = placeNote({ balloon: box, size: real, others, margin: QUESTION_GAP })
+        next = moveAnswer(next, b.id, { x: again.x + O.x, y: again.y + O.y })
+      }
+    }
+    // The agent's change: not a step of the person's undo history.
+    replaceScene(next)
+    seenQuestions.add(q.id)
+    updateArms()
+    const shown = live().find((e) => e.id === `b-${q.id}`)
+    if (shown) showTogether([shown, box])
+    setStatus('The agent asked you a question on the board: right-click its balloon and choose Answer.')
+  }
+  renderWaiting()
+}
+
+// The view moved by the least that shows every box wholly (zooming out only
+// when they cannot all fit).
+function showTogether(boxes) {
+  if (!api) return
+  const st = api.getAppState()
+  const v = viewFor({ view: { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, width: st.width, height: st.height }, boxes })
+  if (v) api.updateScene({ appState: { scrollX: v.scrollX, scrollY: v.scrollY, zoom: { value: v.zoom } } })
+}
+
+// A note to type the person's answer into, beside the agent's balloon `b`,
+// until Return (the answer is added) or Escape, or a click elsewhere (it is
+// discarded). Shift-Return starts a new line.
+function typeAnswer(b, q) {
+  const at = toClient({ x: b.x, y: b.y + b.height + 40 })
+  const r = overlayEl.getBoundingClientRect()
+  const box = document.createElement('textarea')
+  box.className = 'answer-typing'
+  box.dataset.ui = 'answer-typing'
+  box.placeholder = 'Your answer, then Enter'
+  box.style.left = `${at.x - r.left}px`
+  box.style.top = `${at.y - r.top}px`
+  overlayEl.append(box)
+  box.focus()
+  const close = () => box.remove()
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') return close()
+    if (e.key !== 'Enter' || e.shiftKey) return
+    e.preventDefault()
+    const text = box.value.trim()
+    if (!text) return setStatus('Type an answer first, or Escape to discard it.', true)
+    close()
+    answerQuestion(q, text)
+  })
+  box.addEventListener('blur', () => setTimeout(close, 150))
+}
+
+// The person's answer to the agent's question `q`: a note in the person's
+// colours, with a pointer to the balloon, placed in free space as the agent's
+// answers are. It is a draft until the next Review sends it; until then the
+// person can edit its text in place, or remove it. Adding it is one step of the
+// person's undo history.
+function answerQuestion(q, text) {
+  const b = live().find((e) => e.id === `b-${q.id}`)
+  if (!b) return setStatus('That question is no longer on the board.', true)
+  const next = withAnswerNote(b, { qid: q.id, exchange: q.exchange, text, by: 'person' })
+  if (!next) return setStatus('The answer could not be placed on the board.', true)
+  replaceScene(next, { undoable: true })
+  updateArms()
+  setState({ questions: (boardState.questions ?? []).map((x) => (x.id === q.id ? { ...x, status: 'answer-draft', answer: text, answeredAt: stamp() } : x)), editing: true })
+  setStatus('Answer added. Press Review when you are done, to send it to the agent.')
+  draftNotice = true
+  const shown = live().find((e) => e.id === `a-${q.id}`)
+  if (shown) showTogether([b, shown])
+}
+
+// The person removes their draft answer to the agent's question `qid`: the
+// note alone goes, and the question waits for an answer again. One step of
+// the undo history.
+function removeAnswer(qid) {
+  const plan = answerRemoval(elements, qid)
+  if (!plan.ids.size) return
+  replaceScene(applyRemoval(elements, plan).elements, { undoable: true })
+  setState({ questions: syncDraftAnswers(boardState.questions, live()) })
+  setStatus('Answer removed. Cmd/Ctrl-Z brings it back.')
 }
 
 // The words a shape is named by for the person, never its id.
@@ -829,68 +1026,74 @@ const failedAnswers = new Set()
 function placeAnswers(state) {
   if (!api) return
   for (const q of state.questions ?? []) {
-    if (q.status !== 'answered' || !q.answer) continue
+    if (q.by === 'agent' || q.status !== 'answered' || !q.answer) continue
     if (failedAnswers.has(q.id) || live().some((e) => tag(e)?.role === 'answer' && tag(e).qid === q.id)) continue
     const b = live().find((e) => tag(e)?.role === 'question' && tag(e).qid === q.id)
     if (!b) continue
-    const nid = `a-${q.id}`
-    const text = `Agent: ${q.answer}`
-    // The note goes in the nearest free space beside its question. Its size is
-    // known only once the text is laid out, so it is placed with an estimate,
-    // and, if its real size makes it cover something, moved once to the place
-    // its real size fits (see below).
-    const others = live().filter((e) => !e.containerId && e.id !== b.id).flatMap((e) => boxesOf(e))
-    const before = new Set(elements.map((e) => e.id))
-    const make = (spot, size) => applyRequest({ add: [{ id: nid, kind: 'rectangle', text, x: spot.x, y: spot.y, width: size.width, height: size.height }] }, { fit: false, font: ANSWER_FONT, ink: AC.ink })
-    // It is placed by the box round its outline, and kept clear of the
-    // balloon as drawn.
-    const O = NOTE_OUTSET
-    const outer = (s) => ({ width: s.width + O.left + O.right, height: s.height + O.top + O.bottom })
-    const placeFor = (s) => {
-      const p = placeNote({ balloon: balloonBox(b), size: outer(s), others })
-      return { x: p.x + O.left, y: p.y + O.top }
-    }
-    const size = estimateNote(text)
-    let spot = placeFor(size)
-    make(spot, size)
-    let made = live().find((e) => e.id === nid)
-    if (!made) {
+    const next = withAnswerNote(b, { qid: q.id, exchange: q.exchange, text: `Agent: ${q.answer}`, by: 'agent' })
+    if (!next) {
       // The note did not come out under its id: nothing of it is left half-made,
       // and the question stays as it is.
-      replaceScene(elements.filter((e) => before.has(e.id)))
       failedAnswers.add(q.id)
       setStatus(`The answer to a question could not be placed on the board; the question is kept.`, true)
       continue
     }
-    // The note grows to its text: its real size may now cover something, and
-    // then the note itself (with its text, and its own id and tags) is moved;
-    // it is never taken off and made again.
-    if (made.height > size.height + 1 || made.width > size.width + 1) {
-      const real = { width: made.width, height: made.height }
-      if (overlapsAny({ x: made.x - O.left, y: made.y - O.top, ...outer(real) }, others, 8)) {
-        spot = placeFor(real)
-        replaceScene(moveAnswer(elements, nid, spot))
-      }
-    }
-    const note = live().find((e) => e.id === nid)
-    const textId = (note?.boundElements ?? []).find((x) => x.type === 'text')?.id
-    patch(new Set([nid, textId].filter(Boolean)), (e) =>
-      e.id === nid
-        ? { strokeColor: AC.line, backgroundColor: AC.fill, fillStyle: 'solid', strokeWidth: 2, ...tagged({ role: 'answer', qid: q.id, exchange: q.exchange }) }
-        : { strokeColor: AC.ink, ...tagged({ role: 'answer-text', exchange: q.exchange }) },
-    )
-    // The note's outline and its pointer to the question, laid just under the
-    // note, so that its text lies over them.
-    replaceScene(withExchangeLook(withOutlines(elements, convertToExcalidrawElements)))
+    replaceScene(next)
     // The question and its answer are brought wholly into view, by the least
     // movement of the view (zooming out only when both cannot fit).
-    const shown = live().find((e) => e.id === nid)
-    if (shown) {
-      const st = api.getAppState()
-      const v = viewFor({ view: { scrollX: st.scrollX, scrollY: st.scrollY, zoom: st.zoom.value, width: st.width, height: st.height }, boxes: [b, shown] })
-      if (v) api.updateScene({ appState: { scrollX: v.scrollX, scrollY: v.scrollY, zoom: { value: v.zoom } } })
-    }
+    const shown = live().find((e) => e.id === `a-${q.id}`)
+    if (shown) showTogether([b, shown])
   }
+  renderWaiting()
+}
+
+// The elements with a note for an answer, `text`, to the question whose
+// balloon is `b`, in the colours and face of `by` (the agent answering the
+// person, or the person answering the agent), with its outline and its pointer
+// to the balloon. The note goes in the nearest free space beside its question.
+// Its size is known only once the text is laid out, so it is placed with an
+// estimate, and, if its real size makes it cover something, moved once to the
+// place its real size fits; it is never taken off and made again. Prepared
+// only (deferred): the caller gives it to the editor in one update. Null, with
+// nothing of it left, when the note did not come out under its id.
+function withAnswerNote(b, { qid, exchange, text, by }) {
+  const nid = `a-${qid}`
+  const c = coloursOf(by)
+  const others = live().filter((e) => !e.containerId && e.id !== b.id).flatMap((e) => boxesOf(e))
+  const before = elements
+  // It is placed by the box round its outline, and kept clear of the
+  // balloon as drawn.
+  const O = NOTE_OUTSET
+  const outer = (sz) => ({ width: sz.width + O.left + O.right, height: sz.height + O.top + O.bottom })
+  const placeFor = (sz) => {
+    const p = placeNote({ balloon: balloonBox(b), size: outer(sz), others })
+    return { x: p.x + O.left, y: p.y + O.top }
+  }
+  const size = estimateNote(text)
+  applyRequest({ add: [{ id: nid, kind: 'rectangle', text, ...placeFor(size), width: size.width, height: size.height }] }, { fit: false, font: faceOf(by), ink: c.ink, defer: true })
+  const made = live().find((e) => e.id === nid)
+  if (!made) {
+    elements = before
+    return null
+  }
+  let els = elements
+  // The note grows to its text: its real size may now cover something, and
+  // then the note itself (with its text, and its own id and tags) is moved.
+  if (made.height > size.height + 1 || made.width > size.width + 1) {
+    const real = { width: made.width, height: made.height }
+    if (overlapsAny({ x: made.x - O.left, y: made.y - O.top, ...outer(real) }, others, 8)) els = moveAnswer(els, nid, placeFor(real))
+  }
+  const textId = (made.boundElements ?? []).find((x) => x.type === 'text')?.id
+  els = els.map((e) =>
+    e.id === nid
+      ? bump(e, { strokeColor: c.line, backgroundColor: c.fill, fillStyle: 'solid', strokeWidth: 2, ...tagged({ role: 'answer', qid, exchange, by }) })
+      : e.id === textId
+        ? bump(e, { strokeColor: c.ink, ...tagged({ role: 'answer-text', exchange, by }) })
+        : e,
+  )
+  // The note's outline and its pointer to the question, laid just under the
+  // note, so that its text lies over them.
+  return withExchangeLook(withOutlines(els, convertToExcalidrawElements))
 }
 
 // A person's removal: the question `qid`, its answer and every follow-up after
@@ -905,7 +1108,7 @@ function removeFromQuestion(qid) {
   keptQuestions = keepRecords(keptQuestions, plan.records, boardState.questions)
   replaceScene(applyRemoval(elements, plan).elements, { undoable: true })
   setState({ questions: (boardState.questions ?? []).filter((q) => !plan.qids.has(q.id)) })
-  setStatus(removalNotice(plan.records.length || plan.qids.size, plan.records.filter((q) => q.status === 'answered' && q.answer).length))
+  setStatus(removalNotice(plan.records.length || plan.qids.size, plan.records.filter(hasAnswer).length))
   return plan.ids.size
 }
 
@@ -934,7 +1137,20 @@ function sweepLost(lost) {
   // A record the sync had already taken out is counted from what is kept.
   const all = new Map(records.map((r) => [r.id, r]))
   for (const qid of lost) if (!all.has(qid) && keptQuestions.get(qid)) all.set(qid, keptQuestions.get(qid).record)
-  if (all.size) setStatus(removalNotice(all.size, [...all.values()].filter((q) => q.status === 'answered' && q.answer).length))
+  if (all.size) setStatus(removalNotice(all.size, [...all.values()].filter(hasAnswer).length))
+}
+
+// The person deleted the note of a draft answer (the Delete key's step holds
+// the note alone): its outline is swept off with it, and put back with it by
+// Cmd/Ctrl-Z (restoreSwept). The question stays.
+function sweepDraftAnswers(qids) {
+  let els = elements
+  for (const qid of qids) {
+    const res = applyRemoval(els, answerRemoval(els, qid))
+    els = res.elements
+    swept.push({ lost: [`a-${qid}`], before: res.before })
+  }
+  if (els !== elements) replaceScene(els)
 }
 
 // What a sweep took, put back when the piece the person deleted is live again
@@ -1042,6 +1258,28 @@ function renderNotes() {
   notesPanel.replaceChildren(el('h2', null, 'Notes from the agent'), ...[...notes].reverse().map(noteItem))
 }
 
+// ---- the agent's questions waiting for the person's answer ----
+// Counted on a button beside Notes, which appears while there are any; each
+// click shows and selects the next of their balloons.
+let waitingButton = null
+let waitingNext = 0
+function renderWaiting() {
+  if (!waitingButton) return
+  const n = waitingQuestions(boardState.questions).length
+  waitingButton.hidden = !n
+  waitingButton.textContent = `Questions (${n})`
+  waitingButton.title = n === 1 ? 'A question from the agent waits for your answer: click to show it' : `${n} questions from the agent wait for your answer: click to show the next`
+}
+function showNextWaiting() {
+  const balloons = waitingQuestions(boardState.questions)
+    .map((q) => live().find((e) => e.id === `b-${q.id}`))
+    .filter(Boolean)
+  if (!balloons.length || !api) return setStatus('No question from the agent waiting for your answer is on the board.', true)
+  const b = balloons[waitingNext++ % balloons.length]
+  api.scrollToContent([b], { animate: true })
+  api.updateScene({ appState: { selectedElementIds: { [b.id]: true } } })
+}
+
 // ---- the board's name and place ----
 let place = null
 let nameEl = null
@@ -1102,9 +1340,9 @@ export async function mountBoard(container) {
   reviewButton.type = 'button'
   reviewButton.dataset.ui = 'board-review'
   // Asking for a review ends editing, and sends the questions added since the
-  // last one.
+  // last one, and the answers to the agent's questions, as their notes read now.
   reviewButton.addEventListener('click', () =>
-    setState(boardState.review ? { review: false } : { review: true, editing: false, questions: (boardState.questions ?? []).map((q) => (q.status === 'draft' ? { ...q, status: 'open' } : q)) }),
+    setState(boardState.review ? { review: false } : { review: true, editing: false, questions: sendDrafts(syncDraftAnswers(boardState.questions, live())) }),
   )
   notesButton = el('button', 'board-notes-button', 'Notes')
   notesButton.type = 'button'
@@ -1115,8 +1353,13 @@ export async function mountBoard(container) {
     renderNotes()
     requestAnimationFrame(() => api?.refresh())
   })
+  waitingButton = el('button', 'board-waiting-button', 'Questions')
+  waitingButton.type = 'button'
+  waitingButton.dataset.ui = 'board-waiting'
+  waitingButton.hidden = true
+  waitingButton.addEventListener('click', showNextWaiting)
   const signals = el('span', 'board-signals')
-  signals.append(editing, reviewButton, notesButton)
+  signals.append(editing, reviewButton, notesButton, waitingButton)
   const sessionChip = createSessionChip(kg, container)
   head.append(signals, placeBox, statusEl, sessionChip.chip)
   const holder = el('div', 'board-canvas')
@@ -1207,7 +1450,10 @@ export async function mountBoard(container) {
         api = a
         if (first) {
           kg.ready()
-          queueMicrotask(() => placeAnswers(boardState))
+          queueMicrotask(() => {
+            placeAnswers(boardState)
+            placeAgentQuestions(boardState)
+          })
           // Arms left by an exchange deleted elsewhere are cleared.
           queueArms()
           requestAnimationFrame(() => refreshPictures())
@@ -1238,9 +1484,11 @@ export async function mountBoard(container) {
         const liveQids = new Set(elements.filter((e) => !e.isDeleted && tag(e)?.role === 'question').map((e) => tag(e).qid))
         const r = syncKept(boardState.questions, keptQuestions, liveQids, seenQuestions)
         for (const qid of liveQids) seenQuestions.add(qid)
-        if (r.kept !== keptQuestions || r.questions !== (boardState.questions ?? r.questions)) {
+        // The person's draft answers to the agent's questions are their notes' text.
+        const synced = syncDraftAnswers(r.questions, elements)
+        if (r.kept !== keptQuestions || synced !== (boardState.questions ?? synced)) {
           keptQuestions = r.kept
-          setState({ questions: r.questions })
+          setState({ questions: synced })
         }
         queueArms()
         scheduleSave()
