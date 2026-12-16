@@ -399,6 +399,16 @@ export function answerRemoval(els, qid) {
   return { ids: gone }
 }
 
+// The elements with the deleted note `nid` brought back under its own id, with
+// its text and its outline. Excalidraw renames an element added under an id
+// that a deleted element still bears, so a note answered again after its
+// draft was removed (or undone) is brought back, never made again.
+export function reviveNote(els, nid) {
+  const ids = new Set([nid])
+  for (const e of els) if (e.containerId === nid || tag(e)?.of === nid) ids.add(e.id)
+  return els.map((e) => (ids.has(e.id) && e.isDeleted ? bump(e, { isDeleted: false }) : e))
+}
+
 // The agent's questions, in `questions`, kept in step with the person's
 // answers on the board (`els`, the live elements): a question not yet answered
 // and sent has a draft answer exactly when its note (`a-<qid>`) is live, and

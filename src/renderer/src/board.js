@@ -11,7 +11,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Excalidraw, Footer, CaptureUpdateAction, convertToExcalidrawElements, restoreElements, getSceneVersion, exportToBlob } from '@excalidraw/excalidraw'
-import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, qidOfPiece, lostQuestions, lostDraftAnswers, unsentAnswers, answerRemoval, syncDraftAnswers, sendDrafts, hasAnswer, waitingQuestions, removalFrom, applyRemoval, putBackPieces, keepRecords, syncKept, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET, HANDLE } from './questions.js'
+import { armGeometry, tipOf, tipPoint, edgePoint, centre, moveAnswer, orderPieces, isPiece, PIECE_REFUSAL, orphanedExchanges, draftNoticeHolds, shapeName, exchangeChanges, qidOfPiece, lostQuestions, lostDraftAnswers, unsentAnswers, answerRemoval, reviveNote, syncDraftAnswers, sendDrafts, hasAnswer, waitingQuestions, removalFrom, applyRemoval, putBackPieces, keepRecords, syncKept, withExchangeLook, withOutlines, asRead, balloonBox, NOTE_OUTSET, HANDLE } from './questions.js'
 import { itemColours, markInks, strangeKeys, ADD_KEYS, STYLE_KEYS } from './colours.js'
 import { NORMAL_FONT, GROUND, PLAIN, PLAIN_APP_STATE, EXPLICIT, bump, offStyle, straighten, tag, tagged, sceneSignature, authorOf, coloursOf, faceOf } from './look.js'
 import { placeNote, estimateNote, overlapsAny, boxesOf, viewFor } from './placing.js'
@@ -698,12 +698,12 @@ function onContextMenu(ev) {
   const agents = g?.role === 'question' && authorOf(g) === 'agent'
   // An agent's question is answered in a note; while the answer is a draft,
   // the person may remove it alone.
-  if (agents && q?.status === 'asked') items.push(['Answer', () => typeAnswer(target, q)])
+  if (agents && q?.status === 'asked' && !live().some((e) => e.id === `a-${q.id}`)) items.push(['Answer', () => typeAnswer(target, q)])
   // On an answer, or on an agent's question, Add question asks a follow-up in
   // its chain.
   if (g?.role === 'answer' || agents) items.push(['Add question', () => typeQuestion(p, target, true)])
   else items.push(['Add question', () => typeQuestion(p, target, false)])
-  if (g?.role === 'answer' && authorOf(g) === 'person' && q?.status === 'answer-draft') items.push(['Remove this answer', () => removeAnswer(g.qid)])
+  if (g?.role === 'answer' && authorOf(g) === 'person' && q?.by === 'agent' && q.status !== 'answer-sent') items.push(['Remove this answer', () => removeAnswer(g.qid)])
   if (g?.exchange) {
     const qid = qidOfPiece(target, elements) ?? (boardState.questions ?? []).find((q) => q.exchange === g.exchange && !q.follows)?.id
     if (qid) items.push(['Remove from this question', () => removeFromQuestion(qid)])
@@ -953,6 +953,8 @@ function answerQuestion(q, text) {
   if (!b) return setStatus('That question is no longer on the board.', true)
   const next = withAnswerNote(b, { qid: q.id, exchange: q.exchange, text, by: 'person' })
   if (!next) return setStatus('The answer could not be placed on the board.', true)
+  // A note brought back is not to be put back again by an earlier sweep's undo.
+  swept = swept.filter((x) => !x.lost.includes(`a-${q.id}`))
   replaceScene(next, { undoable: true })
   updateArms()
   setState({ questions: (boardState.questions ?? []).map((x) => (x.id === q.id ? { ...x, status: 'answer-draft', answer: text, answeredAt: stamp() } : x)), editing: true })
@@ -1070,7 +1072,17 @@ function withAnswerNote(b, { qid, exchange, text, by }) {
     return { x: p.x + O.left, y: p.y + O.top }
   }
   const size = estimateNote(text)
-  applyRequest({ add: [{ id: nid, kind: 'rectangle', text, ...placeFor(size), width: size.width, height: size.height }] }, { fit: false, font: faceOf(by), ink: c.ink, defer: true })
+  // A note of this id removed before (a draft answer taken away, or undone)
+  // is brought back under its id, with the new text, since Excalidraw would
+  // rename a new one.
+  const dead = elements.find((e) => e.id === nid && e.isDeleted)
+  const deadText = dead && (dead.boundElements ?? []).find((x) => x.type === 'text')?.id
+  if (dead && !deadText) return null
+  if (dead) {
+    const back = reviveNote(elements, nid)
+    elements = withRelabel(back, back.find((e) => e.id === nid), deadText, text, convertToExcalidrawElements)
+    elements = moveAnswer(elements, nid, placeFor(size))
+  } else applyRequest({ add: [{ id: nid, kind: 'rectangle', text, ...placeFor(size), width: size.width, height: size.height }] }, { fit: false, font: faceOf(by), ink: c.ink, defer: true })
   const made = live().find((e) => e.id === nid)
   if (!made) {
     elements = before

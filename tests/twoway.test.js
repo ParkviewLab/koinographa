@@ -19,7 +19,8 @@ import { createTools, describeOutcome } from '../src/main/mcp/tools.js'
 import { standingSignals } from '../src/main/watch.js'
 import * as v040 from './helpers/reader040.js'
 import { loadExcalidraw } from './helpers/excalidraw.js'
-import { syncDraftAnswers, sendDrafts, lostQuestions, lostDraftAnswers, answerRemoval, unsentAnswers, waitingQuestions, hasAnswer, draftNoticeHolds, chainFrom, removalFrom, asRead } from '../src/renderer/src/questions.js'
+import { withRelabel } from '../src/renderer/src/relabel.js'
+import { reviveNote, moveAnswer, syncDraftAnswers, sendDrafts, lostQuestions, lostDraftAnswers, answerRemoval, unsentAnswers, waitingQuestions, hasAnswer, draftNoticeHolds, chainFrom, removalFrom, asRead } from '../src/renderer/src/questions.js'
 import { QC, AC, INK, QUESTION_FONT, ANSWER_FONT, authorOf, coloursOf, faceOf } from '../src/renderer/src/look.js'
 
 const rect = (id, text) => [
@@ -320,6 +321,25 @@ describe('each piece in the colours and face of whoever wrote it', () => {
     const t2 = { ...t1, id: 't2', containerId: 'a-q1', text: 'This one', originalText: 'This one', fontFamily: ANSWER_FONT, strokeColor: AC.ink, ...k({ role: 'answer-text', exchange: 'x1', by: 'person' }) }
     return [s1, b, t1, wedge, sides, handle, a, t2]
   }
+
+  it('brings a removed draft answer back under its own id when the person answers again, which a new note could not keep', () => {
+    const made = X.convertToExcalidrawElements([{ type: 'rectangle', id: 'a-q2', x: 0, y: 0, width: 300, height: 70, label: { text: 'First', fontFamily: QUESTION_FONT, fontSize: 20 } }], { regenerateIds: false })
+    const tags = (e) => (e.type === 'text' ? k({ role: 'answer-text', exchange: 'x2', by: 'person' }) : k({ role: 'answer', qid: 'q2', exchange: 'x2', by: 'person' }))
+    const outline = ['wedge', 'sides'].map((p) => ({ ...base, id: `a-q2-${p}`, type: 'line', x: 0, y: 0, width: 1, height: 1, points: [[0, 0], [1, 1]], ...k({ role: 'arm', of: 'a-q2', exchange: 'x2' }) }))
+    const removed = [...made.map((e) => ({ ...e, ...tags(e) })), ...outline].map((e) => ({ ...e, isDeleted: true }))
+    // A new note of the same id is renamed by Excalidraw: why the note is brought back instead.
+    const [fresh] = X.convertToExcalidrawElements([{ type: 'rectangle', id: 'a-q2', x: 400, y: 0, width: 300, height: 70 }], { regenerateIds: false })
+    expect(X.restoreElements([...removed, fresh], null).filter((e) => !e.isDeleted).map((e) => e.id)).not.toContain('a-q2')
+    const back = reviveNote(removed, 'a-q2')
+    const textId = made.find((e) => e.type === 'text').id
+    let els = withRelabel(back, back.find((e) => e.id === 'a-q2'), textId, 'Second', X.convertToExcalidrawElements)
+    els = moveAnswer(els, 'a-q2', { x: 500, y: 40 })
+    const live = X.restoreElements(els, null).filter((e) => !e.isDeleted)
+    expect(live.map((e) => e.id).sort()).toEqual(['a-q2', 'a-q2-sides', 'a-q2-wedge', textId].sort())
+    expect(live.find((e) => e.id === textId)).toMatchObject({ originalText: 'Second', fontFamily: QUESTION_FONT, containerId: 'a-q2' })
+    expect(live.find((e) => e.id === 'a-q2')).toMatchObject({ x: 500, y: 40 })
+    expect(syncDraftAnswers(cleanState(mixed()).questions, live).find((q) => q.id === 'q2')).toMatchObject({ status: 'answer-draft', answer: 'Second' })
+  })
 
   it('knows the writer by the tag, and by the role where the tag has none', () => {
     expect(authorOf({ role: 'question', by: 'agent' })).toBe('agent')
