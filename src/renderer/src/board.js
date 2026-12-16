@@ -24,6 +24,7 @@ import { shapeSize, imageSize } from './sizing.js'
 import { restoreFor, newTracker, nextView, settleFit } from './viewing.js'
 import { withRelabel, withFreeText, withNewLabel } from './relabel.js'
 import { listPatch } from './patch.js'
+import { saveTrack, readIn, appChanged, reported } from './saving.js'
 import { playAgentSound } from './sound.js'
 import '@excalidraw/excalidraw/index.css'
 
@@ -46,9 +47,9 @@ let savedSig = null
 // save: a save from another than the drawing on disk is refused.
 let base = null
 // Set when a scene is loaded or reloaded: the editor's first report of it,
-// unchanged by the person, is taken as saved, so that the editor's own
-// normalising of the elements is not written as an edit.
-let rebase = false
+// unchanged by the person or the app, is taken as saved, so that the editor's
+// own normalising of the elements is not written as an edit (saving.js).
+let rebase = saveTrack()
 
 // Where the board is looked at, kept per machine by the main process and
 // restored when the board next opens (viewing.js, which also holds the rules
@@ -148,7 +149,7 @@ function showFromDisk(scene, from) {
   knownVersion = getSceneVersion(els)
   api?.updateScene({ elements: els, captureUpdate: CaptureUpdateAction.NEVER })
   savedSig = sceneSignature(els, currentFiles())
-  rebase = true
+  rebase = readIn(rebase)
   queueArms()
   queueMicrotask(() => {
     placeAnswers(boardState)
@@ -280,6 +281,9 @@ function replaceScene(next, { undoable = false, defer = false } = {}) {
   // once, so two updates would be two steps, or a step and a snapshot).
   if (defer) return
   knownVersion = getSceneVersion(elements)
+  // A change made before the editor's first report of a scene read is not
+  // taken as saved with that report: it is written.
+  rebase = appChanged(rebase)
   if (api) api.updateScene({ elements, captureUpdate: undoable ? CaptureUpdateAction.IMMEDIATELY : CaptureUpdateAction.NEVER })
   scheduleSave()
 }
@@ -1466,7 +1470,7 @@ export async function mountBoard(container) {
   for (const e of elements) if (!e.isDeleted && tag(e)?.role === 'question') seenQuestions.add(tag(e).qid)
   // The scene as read is the scene saved, so that opening writes nothing.
   savedSig = sceneSignature(elements, initialFiles)
-  rebase = true
+  rebase = readIn(rebase)
   knownVersion = getSceneVersion(elements)
 
   // The view the board was left in, put in place from the first frame when the
@@ -1514,10 +1518,9 @@ export async function mountBoard(container) {
         viewStep(st)
         // A change the app did not make is the person's: they are editing.
         const v = getSceneVersion(els)
-        if (rebase) {
-          rebase = false
-          if (v === knownVersion) savedSig = sceneSignature(els, currentFiles())
-        }
+        const first = reported(rebase, { version: v, knownVersion })
+        rebase = first.track
+        if (first.saved) savedSig = sceneSignature(els, currentFiles())
         if (v !== knownVersion) {
           knownVersion = v
           if (!boardState.editing) setState({ editing: true })
