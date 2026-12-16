@@ -4,6 +4,16 @@ All notable changes to this project are recorded here.
 
 ## [Unreleased]
 
+## [v0.6.0] - 2026-12-15
+
+### Highlights
+
+Agents can now ask the person questions on a board: `board_answer` accepts a `questions` list, each drawn as a balloon in the agent's colours at a point, on a shape, or following an earlier question, and the person replies by right-clicking and choosing Answer, which attaches a note in their own colours that stays a draft until the next Review sends it. A Questions button counts the agent's questions still unanswered, `board_read` lists them under "## Your questions" and marks newly arrived answers, and follow-ups and chain removal work in both directions. A new `relabel` call rewords free text while keeping its id and position, and the plug-in's rules now direct agents to ask on the board rather than in plain text; boards written by this version are left unchanged by readers from 0.4.0 through 0.5.1, which do not recognise the new statuses.
+
+### Features
+
+- Questions both ways: an agent asks the person on the board (#48)
+
 ## [v0.5.1] - 2026-12-13
 
 ### Highlights
