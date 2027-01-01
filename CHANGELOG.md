@@ -4,6 +4,21 @@ All notable changes to this project are recorded here.
 
 ## [Unreleased]
 
+## [v0.6.1] - 2027-01-01
+
+### Highlights
+
+The app itself is unchanged from 0.6.0. This is the first release made by Koinographa's new release process: a release is now a pull request into `main`, and after its merge GitHub makes the tag, builds and signs the installers, and publishes them together with the documentation site. The in-flight ideas gain one entry, on two people sharing a board during a call.
+
+### Docs
+
+- README status for 0.6.0 (#50)
+- In-flight idea, two people on one board during a call (#51)
+
+### Maintenance
+
+- Release by pull request into main (#52)
+
 ## [v0.6.0] - 2026-12-15
 
 ### Highlights
