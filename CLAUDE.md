@@ -6,8 +6,9 @@ This repo follows the [ParkviewLab handbook](https://github.com/ParkviewLab/hand
 **If present, read `docs/northstar.md` before working.** It states the project's intent and is authoritative.
 
 ## Shared-state writes need explicit authorization
-- **Merging a feature PR into `develop` is the user's call.** A broad directive ("fix all that", "finish it") authorizes work on the branch, not the merge. The back-merge pull request of a release is merged under that release's ask; nothing else is inferred from it.
-- **Tagging, cutting a release, force-pushing, or pushing to a protected branch each need an explicit, per-action go-ahead**: never inferred from a descriptive label (e.g. "→ v0.1.1"). One release ask covers the whole CLI release flow, `git back-merge` included: its merge of the back-merge pull request once `develop`'s required checks have passed on the head, and the force push of its own `back-merge-<tag>` branch where it refreshes it.
+- **Merging into `develop`: the account decides.** An agent under the agents' own account merges a pull request once its required checks have passed. One under a person's account needs that person's word: a broad directive ("fix all that", "finish it") authorizes work on the branch, not the merge, though a release ask covers that release's back-merge pull request.
+- **`main` and `live` change only by the owner's merge, and a tag is made only by GitHub's release step.** An agent opens the pull request into them and does not merge it, and makes no tag.
+- **Cutting a release, force-pushing, or pushing to a protected branch each need an explicit, per-action go-ahead**: never inferred from a descriptive label (e.g. "→ v0.1.1"). One release ask covers the agent's whole part: the release branch, its pull request into `main`, re-runs and repairs, and `git back-merge`.
 
 ## Workflow basics
 - Work in an ephemeral, prefixed worktree off `develop` (`feature-`/`fix-`/`doc-`/…); don't commit on `develop`/`main` directly. Open a PR into `develop`.

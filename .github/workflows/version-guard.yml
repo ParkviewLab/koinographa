@@ -1,11 +1,12 @@
 name: Version guard
 
-# The one required context `no-version-change`, in one job with two modes (see
-# the handbook's releases.md and ci.md).
+# Two jobs, one for each base branch (see the handbook's releases.md and ci.md):
+# the required context `no-version-change`, in one job with two modes, for a pull
+# request into `develop`, and `release-version` for one into `main`.
 #
 # Ordinary mode, for every pull request into `develop` but a back-merge: a feature
-# PR must NOT change the version source-of-truth; the bump happens at release, on
-# `main`. It compares the project's own version with the base's: [project].version
+# PR must NOT change the version source-of-truth; the bump happens at release, on the
+# release branch. It compares the project's own version with the base's: [project].version
 # in pyproject.toml and the top-level version in package.json, as back-merge-check
 # reads them; in Cargo.toml, which back-merge-check does not read,
 # [package].version (or [workspace.package].version, in a workspace); and
@@ -24,16 +25,24 @@ name: Version guard
 #
 # A repository that has not yet switched to merge commits ends its release with
 # the direct back-merge, which this check does not see.
+#
+# A second job, `release-version`, runs on a pull request into `main`, the
+# release pull request, and finds before the merge what tag-on-merge.yml and the
+# release gate would refuse after it. `edited` is among the triggers so that a
+# pull request moved from `main` to `develop` is checked again, rather than
+# keeping a skipped, and so passing, `no-version-change`.
 
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
 
 jobs:
   no-version-change:
+    if: github.base_ref == 'develop'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -55,7 +64,7 @@ jobs:
           BASE: ${{ github.base_ref }}
         run: |
           fail=0
-          flag() { echo "::error::$1 changed in a feature PR — version bumps happen at release on main, not in feature work (handbook releases.md)."; fail=1; }
+          flag() { echo "::error::$1 changed in a feature PR; version bumps happen at release, on the release branch, not in feature work (handbook releases.md)."; fail=1; }
           new_file() { echo "$1 is new in this PR (origin/$BASE has none): a first introduction is not a bump."; }
           # The project's own version in a TOML file: [project].version in
           # pyproject.toml; in Cargo.toml [package].version, or
@@ -129,7 +138,7 @@ jobs:
         if: steps.mode.outputs.mode == 'back-merge'
         with:
           repository: ParkviewLab/dev-tools
-          ref: d774e44c5fb289277481d28592456879cf8d01ed # v1.5.1
+          ref: 1f831d8e73c4a13e8d9e59ec3bcdfb8c64d5ddab # v1.6.0
           path: dev-tools
       - name: The back-merge brings the release and nothing else
         if: steps.mode.outputs.mode == 'back-merge'
@@ -139,3 +148,50 @@ jobs:
         # The base is the synthetic merge's first parent, the develop tip this run
         # was tested against; the head is the pull request's head, never HEAD.
         run: dev-tools/scripts/back-merge-check "$(git rev-parse HEAD^1)" "$HEAD_SHA" origin/main "${HEAD_REF#back-merge-}"
+  release-version:
+    if: github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0        # main, and all tags
+      - name: The release version and its changelog section
+        run: |
+          if [ -f pyproject.toml ]; then
+            FILE=pyproject.toml
+            VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          elif [ -f package.json ]; then
+            FILE=package.json
+            VERSION=$(jq -r .version package.json)
+          elif [ -f VERSION.txt ]; then
+            FILE=VERSION.txt
+            VERSION=$(tr -d '[:space:]' < VERSION.txt)
+          else
+            echo "no version file: expected pyproject.toml, package.json or VERSION.txt"
+            exit 1
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$FILE version '$VERSION' is not a release version (X.Y.Z): set it with git bump on the release branch"
+            exit 1
+          fi
+          TAG="v$VERSION"
+          PREV=$(git tag --list 'v*' | sort -V | tail -n 1)
+          if [ -n "$PREV" ] && { [ "$PREV" = "$TAG" ] || [ "$(printf '%s\n' "$PREV" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; }; then
+            echo "tag $TAG is not greater than the previous release tag $PREV"
+            echo "versions only ever increase; bump past $PREV on the release branch"
+            exit 1
+          fi
+          if [ ! -f CHANGELOG.md ]; then
+            if git cat-file -e origin/main:CHANGELOG.md 2>/dev/null \
+                || grep -q 'release-body[.]md' .github/workflows/release.yml 2>/dev/null; then
+              echo "::error::no CHANGELOG.md, and the release job takes its notes from it"
+              echo "the section is written on the release branch (the handbook's releases.md)"
+              exit 1
+            fi
+            echo "no CHANGELOG.md: nothing to check"
+          elif ! awk -v head="## [$TAG]" 'index($0, head) == 1 { found = 1 } END { exit !found }' CHANGELOG.md; then
+            echo "::error::CHANGELOG.md holds no section for $TAG"
+            echo "the section is written on the release branch (the handbook's releases.md)"
+            exit 1
+          fi
