@@ -36,14 +36,38 @@ jobs:
             echo "no version file: expected pyproject.toml, package.json or VERSION.txt"
             exit 1
           fi
-          # A dev version is never released: the promotion carries develop's
-          # placeholder onto main, and `git bump release` drops it before the tag.
+          # A dev version is never released: the release branch carries develop's
+          # placeholder until `git bump` drops it.
           case "$VERSION" in
             *.dev[0-9]*|*-dev[0-9]*)
-              echo "::error::$FILE version '$VERSION' is a dev version; finalize the cycle with git bump release before tagging"; exit 1 ;;
+              echo "::error::$FILE version '$VERSION' is a dev version; finalize the cycle with git bump release on the release branch"; exit 1 ;;
           esac
           if [ "$TAG" != "$VERSION" ]; then
             echo "tag $TAG != $FILE $VERSION"
+            exit 1
+          fi
+
+      # The release job takes its notes from the tag's section of CHANGELOG.md, so
+      # a missing section, or a missing file, stops the release here, before
+      # anything is published. A repository that keeps no changelog (the documents
+      # target) has neither the file nor a job that reads it.
+      - name: Verify CHANGELOG.md holds the tag's section
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          if [ ! -f CHANGELOG.md ]; then
+            # The release job that reads the file writes its notes to a file of this
+            # name; the bracket keeps this line from matching itself.
+            if grep -q 'release-body[.]md' .github/workflows/release.yml; then
+              echo "::error::no CHANGELOG.md at $TAG, and the release job takes its notes from it"
+              echo "the section is written on the release branch (the handbook's releases.md)"
+              exit 1
+            fi
+            echo "no CHANGELOG.md at $TAG: nothing to check"
+            exit 0
+          fi
+          if ! awk -v head="## [$TAG]" 'index($0, head) == 1 { found = 1 } END { exit !found }' CHANGELOG.md; then
+            echo "::error::CHANGELOG.md holds no section for $TAG"
+            echo "the section is written on the release branch (the handbook's releases.md)"
             exit 1
           fi
 
@@ -52,7 +76,7 @@ jobs:
           git fetch --no-tags origin main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "tagged commit $GITHUB_SHA is not on origin/main"
-            echo "release tags must come from main — back-merge through, then re-tag from main"
+            echo "release tags must come from main, where tag-on-merge.yml makes them"
             exit 1
           fi
 
@@ -66,7 +90,7 @@ jobs:
           fi
           if [ "$(printf '%s\n' "$PREV" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
             echo "tag $TAG is not greater than the previous release tag $PREV"
-            echo "versions only ever increase — bump past $PREV, then re-tag from main"
+            echo "versions only ever increase; bump past $PREV on a release branch"
             exit 1
           fi
 
@@ -75,11 +99,14 @@ jobs:
   # (docs/decisions.md); the part builds one. The
   # part's contract is its artifacts: every leg uploads `installers-<os>`, and the
   # job that creates the GitHub Release attaches them to it. The steps below are
-  # electron-builder's; another build may replace them, keeping that contract. The
-  # macOS build is signed and notarized when the
-  # Apple secrets are present, else unsigned.
+  # electron-builder's; another build may replace them, keeping that contract.
+  # The macOS build is signed and notarized with the Apple secrets of the GitHub
+  # environment `release`, which the repository's owner limits to the branch `main`
+  # and the tags `v*`; they are kept there and in no organisation or repository secret. Without the
+  # environment, or without its secrets, the macOS leg does not sign.
   installers:
     needs: gate
+    environment: release
     strategy:
       fail-fast: false
       matrix:
@@ -90,7 +117,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24.x
-          cache: npm
+          # No Actions cache: a run at a tag can restore one that a run on develop wrote.
+          package-manager-cache: false
       - run: npm ci
       # electron 43 ships no install script, so `npm ci` does not extract its prebuilt.
       # dist/ is otherwise filled lazily on first require, which `npm run legal` never
@@ -131,87 +159,56 @@ jobs:
             dist/*.AppImage
             dist/*.deb
 
-  # Generate the Highlights paragraph + categorized list, commit the new
-  # CHANGELOG.md section back to main, and create the GitHub Release. Runs
-  # AFTER the target jobs so the Release page points at artifacts that already
-  # exist. Two-phase invocation of dev-tools' generate-changelog keeps the LLM
-  # call to a single round-trip even though the commit-back happens onto a
-  # fresh main checkout.
-  changelog:
+  # Create the GitHub Release for the tag, its notes the tag's section of
+  # CHANGELOG.md, which is written on the release branch (the handbook's
+  # releases.md). Runs AFTER the target jobs so the Release page points at
+  # artifacts that already exist. It writes nothing to the repository:
+  # `contents: write` is for the Release. Idempotent: a re-run, or a Release
+  # already made by hand, finds it published and does nothing more; a draft, left
+  # by an interrupted upload, fails the job.
+  release:
     needs: [gate, installers]
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # scoped here — only this job commits CHANGELOG.md back to main
-      pull-requests: read   # the merged pull requests the list is built from
+      contents: write   # scoped here: only this job creates the Release
     steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0          # every branch and tag: the rule searches them all
-          # default ref = the tag, which is what we want for `--mode=generate`
-
-      # The changelog script: dev-tools at a release pinned by its commit SHA,
-      # the tag in the comment (the handbook's ci.md, "Shared dev scripts").
-      - uses: actions/checkout@v6
-        with:
-          repository: ParkviewLab/dev-tools
-          ref: d774e44c5fb289277481d28592456879cf8d01ed # v1.5.1
-          path: dev-tools
-
-      # Installers target only: omit this step where the release builds none.
-      - name: Download all built installers
-        uses: actions/download-artifact@v7
-        with:
-          path: artifacts
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
-
-      - name: Generate release-body.md (LLM call happens here)
-        env:
-          # Set at the ParkviewLab org level — inherited by every repo
-          # under the org. Missing key → script writes a placeholder
-          # paragraph and the release still ships.
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # reads the merged pull requests
-          GITHUB_REF: ${{ github.ref }}
-        # `uv run --script` installs the exact anthropic SDK the script declares,
-        # for just this invocation, without touching the project's dependencies.
-        # --reuse-committed takes a section already on main, so a re-run after a
-        # partial failure makes no second model call.
-        run: uv run --script dev-tools/scripts/generate-changelog --mode=generate --reuse-committed
-
-      - name: Switch to fresh origin/main and insert into CHANGELOG.md
-        run: |
-          # Stash the just-generated release body so it survives the checkout.
-          cp release-body.md /tmp/release-body.md
-          git fetch origin main
-          git checkout origin/main
-          mv /tmp/release-body.md release-body.md
-          # Re-runs only the file-manipulation half, so it makes no model call.
-          # `uv run --script` still installs the SDK the script declares, unused here.
-          uv run --script dev-tools/scripts/generate-changelog --mode=insert
-
-      - name: Commit CHANGELOG.md back to main
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add CHANGELOG.md
-          if git diff --staged --quiet; then
-            echo "no changelog change to commit"
-            exit 0
-          fi
-          TAG="${GITHUB_REF#refs/tags/}"
-          # [skip ci] guards against any future non-tag-triggered workflows;
-          # this release workflow only fires on `push: tags` so isn't at risk
-          # of recursing, but the marker is cheap insurance.
-          git commit -m "docs(changelog): $TAG [skip ci]"
-          git push origin HEAD:main
-
-      - name: Create GitHub Release
+      - name: Check for an existing Release
+        id: existing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
+          if DRAFT=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$DRAFT" != false ]; then
+              echo "::error::release $TAG is a draft, left by an interrupted upload: delete the draft and re-run this job"
+              exit 1
+            fi
+            echo "release $TAG already exists: nothing to do"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v6   # the tag, with CHANGELOG.md as released
+        if: steps.existing.outputs.published != 'true'
+
+      # Installers target only: omit this step where the release builds none.
+      - name: Download all built installers
+        if: steps.existing.outputs.published != 'true'
+        uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+
+      - name: Create GitHub Release
+        if: steps.existing.outputs.published != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          # the tag's section: its heading, down to the next "## " heading
+          awk -v head="## [$TAG]" '/^## / { found = index($0, head) == 1 } found' CHANGELOG.md > release-body.md
+          if [ ! -s release-body.md ]; then
+            echo "::error::CHANGELOG.md holds no section for $TAG"
+            exit 1
+          fi
           shopt -s globstar nullglob
           files=()                                  # regular files only — the
           for f in artifacts/**/*; do               # per-OS dirs are not assets
@@ -222,3 +219,36 @@ jobs:
             --notes-file release-body.md \
             --target main \
             "${files[@]}"
+
+  # Tell the organisation's web site that a release is out, so that it rebuilds its
+  # list. The last job: it runs only after the gate, every target job and the job
+  # that creates the Release have succeeded. The token is the release App's, limited
+  # to the site's repository (the handbook's releases.md, "The signal to the web
+  # site"). Only in a repository whose releases the site lists.
+  # The App is installed on the site's repository as well as on this one.
+  site:
+    needs: release
+    # The release is out by now, so a failed signal neither fails the run nor
+    # holds up the back-merge; the site's nightly build brings its list up to date.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - name: Mint the release App's token for the site's repository
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          owner: ParkviewLab
+          repositories: parkviewlab.ai
+          permission-contents: write
+
+      - name: Signal the site
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          gh api -X POST repos/ParkviewLab/parkviewlab.ai/dispatches \
+            -f event_type=release-published \
+            -f "client_payload[repository]=$GITHUB_REPOSITORY" \
+            -f "client_payload[tag]=$GITHUB_REF_NAME"

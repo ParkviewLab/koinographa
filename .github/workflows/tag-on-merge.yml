@@ -1,0 +1,90 @@
+name: Release tag
+
+# Makes the release's tag on GitHub once the release pull request has merged into
+# main. The tag is made with a token of the App parkviewlab-release, not with
+# GITHUB_TOKEN, so that it starts release.yml. The App's key is held in the
+# environment `release`, which admits the branch main and the tags v*. See the
+# handbook's releases.md ("The tag after the merge").
+#
+# `workflow_dispatch` makes the tag when the merge started no run: GitHub starts
+# none on a push whose head commit's message holds a skip string such as
+# `[skip ci]`, and the merge commit's message is the pull request's description.
+# It is safe because the environment `release` admits no branch but `main`.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0        # all tags: the checks below compare with them
+
+      # The repository's one version file, read in `git bump`'s order, as the
+      # release gate reads it.
+      - name: Read the version
+        id: version
+        run: |
+          if [ -f pyproject.toml ]; then
+            FILE=pyproject.toml
+            VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          elif [ -f package.json ]; then
+            FILE=package.json
+            VERSION=$(jq -r .version package.json)
+          elif [ -f VERSION.txt ]; then
+            FILE=VERSION.txt
+            VERSION=$(tr -d '[:space:]' < VERSION.txt)
+          else
+            echo "no version file: expected pyproject.toml, package.json or VERSION.txt"
+            exit 1
+          fi
+          # A tag, once made, is the owner's to remove, so everything that would
+          # make a wrong one is refused before the App's token is minted.
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$FILE version '$VERSION' is not a release version (X.Y.Z): set it with git bump on a release branch"
+            exit 1
+          fi
+          TAG="v$VERSION"
+          if EXISTING=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}"); then
+            # on this commit it is a re-run, which the last step finds
+            if [ "$EXISTING" != "$GITHUB_SHA" ]; then
+              echo "::error::tag $TAG already exists on $EXISTING: bump the version on a release branch"
+              exit 1
+            fi
+          else
+            PREV=$(git tag --list 'v*' | sort -V | tail -n 1)
+            if [ -n "$PREV" ] && [ "$(printf '%s\n' "$PREV" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
+              echo "::error::tag $TAG is not greater than the previous release tag $PREV: bump past $PREV on a release branch"
+              exit 1
+            fi
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Mint the release App's token
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          permission-contents: write
+
+      - name: Make the tag
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          TAG="v$VERSION"
+          if ! gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"; then
+            # a re-run after the tag was made finds it on this commit
+            EXISTING=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha 2>/dev/null || true)
+            [ "$EXISTING" = "$GITHUB_SHA" ] && { echo "tag $TAG is already on $GITHUB_SHA"; exit 0; }
+            exit 1
+          fi
